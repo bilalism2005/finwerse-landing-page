@@ -4,6 +4,7 @@ import math
 import time
 import logging
 import threading
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 import pandas as pd
@@ -64,13 +65,16 @@ Article: "Company held its annual general meeting today as scheduled."
 """
 
 _groq_client = None
+_groq_client_lock = threading.Lock()
 def get_groq_client():
     global _groq_client
     if _groq_client is None:
-        api_key = os.getenv("GROQ_API_KEY")
-        if not api_key:
-            raise RuntimeError("GROQ_API_KEY environment variable not set.")
-        _groq_client = Groq(api_key=api_key)
+        with _groq_client_lock:  # concurrent workers must not build several clients
+            if _groq_client is None:
+                api_key = os.getenv("GROQ_API_KEY")
+                if not api_key:
+                    raise RuntimeError("GROQ_API_KEY environment variable not set.")
+                _groq_client = Groq(api_key=api_key)
     return _groq_client
 
 # IndianAPI's recentNews feed mixes in generic market-wide wraps (index-level
@@ -160,6 +164,31 @@ CIRCUIT_BREAKER_THRESHOLD = 5
 # headroom for AlertsProcessor + NSEFilingsScraper, which run after this
 # batch inside the same cron process (scripts/run_daily_batch.py).
 RUN_TIME_BUDGET = timedelta(hours=10, minutes=30)
+
+# Concurrent stocks per job (spec/capabilities/batch-performance.md rules 15-24).
+# 1 = sequential (the rollback lever). Read at run start so a Render env change
+# applies to the next scheduled run without a redeploy.
+BATCH_WORKERS_DEFAULT = 4
+# Each worker holds a DB session plus a concurrent usage-counter connection, so
+# peak connections ~ 2x workers against the default 15-connection pool.
+BATCH_WORKERS_MAX = 7
+
+
+def batch_workers() -> int:
+    raw = os.getenv("BATCH_WORKERS")
+    if raw is None or not str(raw).strip():
+        return BATCH_WORKERS_DEFAULT
+    try:
+        val = int(str(raw).strip())
+        if val >= 1:
+            if val > BATCH_WORKERS_MAX:
+                logger.warning(f"BATCH_WORKERS={val} exceeds the DB-pool-safe max; clamped to {BATCH_WORKERS_MAX}")
+                return BATCH_WORKERS_MAX
+            return val
+    except ValueError:
+        pass
+    logger.warning(f"Invalid BATCH_WORKERS={raw!r}; using default {BATCH_WORKERS_DEFAULT}")
+    return BATCH_WORKERS_DEFAULT
 
 
 # ---------------------------------------------------------------------------
@@ -562,9 +591,49 @@ def build_fresh_fundamentals(stock_data, bundle, df_daily):
     return {"components": components, "metrics": metrics, "price_at_fetch": price}
 
 
+_FORCE_LOGIN = object()
+
+
+@dataclass
+class StockSnapshot:
+    """Plain, thread-safe copy of the symbol_mapping fields a worker needs
+    (spec rule 16): no ORM instance ever crosses threads."""
+    stock_symbol: str
+    angel_token: str = None
+    news_tier: int = 3
+    last_news_check: datetime = None
+
+
+def assemble_sentiment_scores(raw_articles, now) -> dict:
+    """short/medium/long sentiment from cached articles (windows 3/15/30 days),
+    with the short->medium fallback (daily-batch-data-refresh.md rule 12): if
+    short is 'Not Available' and medium is not, short takes medium's value (the
+    identical 15-day-window number). Long is never changed and medium never
+    falls back. This is the ONE place the fallback is applied; it runs before
+    Overall is computed and before the stock_scores write."""
+    scores = {
+        "short": compute_timeframe_sentiment(raw_articles, 3, now),
+        "medium": compute_timeframe_sentiment(raw_articles, 15, now),
+        "long": compute_timeframe_sentiment(raw_articles, 30, now),
+    }
+    if scores["short"] == "Not Available" and scores["medium"] != "Not Available":
+        scores["short"] = scores["medium"]
+    return scores
+
+
 class BatchProcessor:
-    def __init__(self, db: Session):
-        self.db = db
+    def __init__(self, db: Session, session_factory=None):
+        # `db` is the MAIN thread's session (planning queries only). Worker
+        # threads each get their own session via the thread-local below; the
+        # `db` property resolves to whichever belongs to the calling thread.
+        self._tls = threading.local()
+        self._main_db = db
+        self._session_factory = session_factory
+        # One lock for shared mutable state (breaker counters/flags, usage
+        # counter, run totals). Reentrant: helpers call each other under it.
+        self._state_lock = threading.RLock()
+        # Serializes Angel One login/re-login (double-checked inside).
+        self._angel_login_lock = threading.Lock()
         self.angel_client = AngelOneClient()
         self.indianapi_client = IndianAPIClient()
         self._indianapi_consecutive_failures = 0
@@ -581,10 +650,28 @@ class BatchProcessor:
         # Monthly quota counter (mirror of api_usage; authoritative copy is the DB row).
         self._usage_period = None
         self._usage_calls = 0
+        # Requests reserved (cap-checked + counted in flight) but not yet
+        # persisted to api_usage; cap check = calls + inflight (rule 17).
+        self._usage_inflight = 0
         self._cap_warned = False
         # Per-stock timers/statuses of this run, for BATCH_SUMMARY.
         self.stock_timers = []
         self.stock_statuses = []
+
+    @property
+    def db(self):
+        session = getattr(self._tls, "db", None)
+        return session if session is not None else self._main_db
+
+    @db.setter
+    def db(self, value):
+        self._main_db = value
+
+    def _new_session(self):
+        if self._session_factory is None:
+            from database import SessionLocal  # lazy: needs DATABASE_URL
+            self._session_factory = SessionLocal
+        return self._session_factory()
 
     # ---- IndianAPI usage counter / monthly hard stop -------------------------
     @staticmethod
@@ -619,51 +706,72 @@ class BatchProcessor:
             return int(conn.execute(stmt).scalar())
 
     def _record_indianapi_request(self):
+        """Persist the +1 for a request that was reserved in _indianapi_call and
+        release the reservation. Durable upsert runs on its own connection,
+        outside the state lock (it does network I/O)."""
         period = self._current_period()
-        if period != self._usage_period:
-            # Month rolled over mid-run: the counter restarts for the new period.
-            self._usage_period = period
-            self._usage_calls = 0
+        persisted = None
         try:
-            self._usage_calls = self._persist_usage_increment(period)
+            persisted = self._persist_usage_increment(period)
         except Exception as e:
             # Never let a counter-write problem take down the run; keep counting locally.
-            self._usage_calls += 1
             logger.error(f"Failed to persist api_usage increment ({period}): {e}")
+        with self._state_lock:
+            if period != self._usage_period:
+                # Month rolled over mid-run: the counter restarts for the new period.
+                self._usage_period = period
+                self._usage_calls = 0
+            self._usage_inflight = max(self._usage_inflight - 1, 0)
+            if persisted is None:
+                self._usage_calls += 1
+            else:
+                # max(): concurrent workers' DB results can arrive out of order.
+                self._usage_calls = max(self._usage_calls, persisted)
 
     def _monthly_cap_reached(self) -> bool:
-        if self._usage_period is not None and self._current_period() != self._usage_period:
-            self._usage_period = self._current_period()
-            self._usage_calls = 0
-        return self._usage_calls >= INDIANAPI_MONTHLY_CAP
+        with self._state_lock:
+            if self._usage_period is not None and self._current_period() != self._usage_period:
+                self._usage_period = self._current_period()
+                self._usage_calls = 0
+            return (self._usage_calls + self._usage_inflight) >= INDIANAPI_MONTHLY_CAP
 
     def _indianapi_call(self, symbol: str, method_name: str):
         """One IndianAPI request through the cap check, circuit breaker and
         shared 1 req/s limiter. Every request actually issued is counted exactly
-        once (success, 429, error, timeout), with no automatic retry.
+        once (success, 429, error, timeout), with no automatic retry. The cap
+        check and the reservation (count in flight) happen together under the
+        state lock, so concurrent workers can never overshoot the cap.
         Returns (data, None) on success or (None, "RATE_LIMITED"|"FAILED")."""
-        if self._monthly_cap_reached():
-            if not self._cap_warned:
+        with self._state_lock:
+            if self._monthly_cap_reached():
+                warn = not self._cap_warned
                 self._cap_warned = True
+                blocked = ("RATE_LIMITED", warn, self._usage_calls)
+            elif self._indianapi_circuit_open:
+                blocked = ("RATE_LIMITED" if self._indianapi_circuit_opened_by_429 else "FAILED", False, 0)
+            else:
+                blocked = None
+                self._usage_inflight += 1  # reserve before the request is issued
+        if blocked is not None:
+            if blocked[1]:
                 logger.warning(
-                    f"monthly IndianAPI cap reached ({self._usage_calls}/{INDIANAPI_MONTHLY_CAP}) -- "
+                    f"monthly IndianAPI cap reached ({blocked[2]}/{INDIANAPI_MONTHLY_CAP}) -- "
                     f"no further IndianAPI requests this run."
                 )
-            return None, "RATE_LIMITED"  # not a failure: breaker count untouched
-        if self._indianapi_circuit_open:
-            return None, ("RATE_LIMITED" if self._indianapi_circuit_opened_by_429 else "FAILED")
+            return None, blocked[0]  # cap block is not a failure: breaker count untouched
 
-        record_limiter_wait(self._indianapi_limiter.wait())
         data = None
         error = None
         try:
+            record_limiter_wait(self._indianapi_limiter.wait())
             data = getattr(self.indianapi_client, method_name)(symbol)
         except Exception as e:  # httpx.HTTPStatusError, timeouts, bad JSON, ...
             error = e
         self._record_indianapi_request()
 
         if error is None:
-            self._indianapi_consecutive_failures = 0
+            with self._state_lock:
+                self._indianapi_consecutive_failures = 0
             return data, None
         if isinstance(error, httpx.HTTPStatusError) and error.response.status_code == 429:
             logger.warning(f"IndianAPI rate limit hit (429) for {symbol} ({method_name})")
@@ -690,29 +798,49 @@ class BatchProcessor:
         return bundle, None
 
     def _note_indianapi_failure(self, symbol: str, rate_limited: bool = False):
-        self._indianapi_consecutive_failures += 1
-        if not self._indianapi_circuit_open and self._indianapi_consecutive_failures >= CIRCUIT_BREAKER_THRESHOLD:
-            self._indianapi_circuit_open = True
-            self._indianapi_circuit_opened_by_429 = rate_limited
+        with self._state_lock:
+            self._indianapi_consecutive_failures += 1
+            opened_now = (not self._indianapi_circuit_open
+                          and self._indianapi_consecutive_failures >= CIRCUIT_BREAKER_THRESHOLD)
+            if opened_now:
+                self._indianapi_circuit_open = True
+                self._indianapi_circuit_opened_by_429 = rate_limited
+            failures = self._indianapi_consecutive_failures
+        if opened_now:  # exactly once, however many workers fail concurrently
             logger.error(
-                f"IndianAPI failed/rate-limited {self._indianapi_consecutive_failures} times in a row "
+                f"IndianAPI failed/rate-limited {failures} times in a row "
                 f"(latest: {symbol}) -- disabling fundamentals+news fetching for the rest of this run."
             )
 
     def _note_groq_sentiment_failure(self, symbol: str):
-        self._groq_sentiment_consecutive_failures += 1
-        if not self._groq_sentiment_circuit_open and self._groq_sentiment_consecutive_failures >= CIRCUIT_BREAKER_THRESHOLD:
-            self._groq_sentiment_circuit_open = True
+        with self._state_lock:
+            self._groq_sentiment_consecutive_failures += 1
+            opened_now = (not self._groq_sentiment_circuit_open
+                          and self._groq_sentiment_consecutive_failures >= CIRCUIT_BREAKER_THRESHOLD)
+            if opened_now:
+                self._groq_sentiment_circuit_open = True
+            failures = self._groq_sentiment_consecutive_failures
+        if opened_now:
             logger.error(
-                f"Groq sentiment scoring failed {self._groq_sentiment_consecutive_failures} times in a row "
+                f"Groq sentiment scoring failed {failures} times in a row "
                 f"(latest: {symbol}) -- disabling escalated sentiment scoring for the rest of this run "
                 f"(FinVADER's own score is still used for ambiguous/disagreement cases when this is open)."
             )
 
-    def _angel_login(self):
-        """Angel One login/TOTP, paced by the shared limiter."""
-        record_limiter_wait(self._angel_limiter.wait())
-        self.angel_client.login()
+    def _angel_login(self, stale_token=_FORCE_LOGIN):
+        """Angel One login/TOTP, paced by the shared limiter and serialized by
+        one lock with a re-check inside it (spec rule 18): if another worker
+        already refreshed the token (current token present and different from
+        the `stale_token` this caller saw fail), reuse it instead of logging in
+        again. stale_token=None means "no token yet"; the default (no argument)
+        forces a login."""
+        with self._angel_login_lock:
+            if stale_token is not _FORCE_LOGIN:
+                current = self.angel_client.jwt_token
+                if current and current != stale_token:
+                    return
+            record_limiter_wait(self._angel_limiter.wait())
+            self.angel_client.login()
 
     def _angel_candle_request(self, token, interval, from_date, to_date):
         """One getCandleData HTTP request, paced by the shared limiter."""
@@ -731,12 +859,13 @@ class BatchProcessor:
         after=handle_httpx_errors
     )
     def fetch_angel_candles(self, token, interval, from_date, to_date):
+        token_used = self.angel_client.jwt_token  # the token this request will carry
         res = self._angel_candle_request(token, interval, from_date, to_date)
 
         # Check if the token has expired
         if isinstance(res, dict) and (res.get('errorCode') == 'AG8001' or res.get('message') == 'Invalid Token'):
             logger.warning("Angel One session token expired (AG8001). Re-authenticating...")
-            self._angel_login()  # Force login to refresh jwt_token
+            self._angel_login(stale_token=token_used)  # no-op if a peer already refreshed it
             # Retry request once
             res = self._angel_candle_request(token, interval, from_date, to_date)
 
@@ -806,7 +935,8 @@ class BatchProcessor:
 
         try:
             groq_score = self._groq_score_article(company_name, text)
-            self._groq_sentiment_consecutive_failures = 0
+            with self._state_lock:
+                self._groq_sentiment_consecutive_failures = 0
             return groq_score
         except Exception as e:
             logger.warning(f"Groq escalation failed for {mapping_symbol}, falling back to FinVADER: {e}")
@@ -830,8 +960,9 @@ class BatchProcessor:
         finally:
             _timing_ctx.timer = None
             timer.finish()
-            self.stock_timers.append(timer)
-            self.stock_statuses.append(status)
+            with self._state_lock:
+                self.stock_timers.append(timer)
+                self.stock_statuses.append(status)
             logger.info(format_stock_timing(symbol, status, timer))
 
     def _process_stock_impl(self, mapping: models.SymbolMapping, action: "StockAction", timer: "StockTimer"):
@@ -841,7 +972,7 @@ class BatchProcessor:
         # 1. Fetch/Update Daily Candle Data in Database Cache
         timer.enter("angel_fetch")
         if not self.angel_client.jwt_token:
-            self._angel_login()
+            self._angel_login(stale_token=None)  # serialized + double-checked
             
         now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
         
@@ -1403,12 +1534,9 @@ class BatchProcessor:
                         "sentiment": {"polarity": art.polarity}
                     })
 
-                # Calculate timeframe weighted sentiment
-                sentiment_scores = {
-                    "short": compute_timeframe_sentiment(raw_articles, 3, now),
-                    "medium": compute_timeframe_sentiment(raw_articles, 15, now),
-                    "long": compute_timeframe_sentiment(raw_articles, 30, now)
-                }
+                # Calculate timeframe weighted sentiment (3/15/30-day windows),
+                # including the short->medium fallback (applied in this one place).
+                sentiment_scores = assemble_sentiment_scores(raw_articles, now)
                 logger.info(f"Computed database-cached sentiment scores for {mapping.stock_symbol}: {sentiment_scores}")
         except Exception as e:
             logger.error(f"Error calculating sentiment from database cache for {mapping.stock_symbol}: {e}")
@@ -1422,7 +1550,11 @@ class BatchProcessor:
             # /stock succeeded and its news was ingested: this is the stock's
             # news check (committed with the score write below). Set after the
             # sentiment-read block so its rollback path can't discard it.
-            mapping.last_news_check = datetime.now(IST)
+            # Keyed UPDATE in this worker's own session (no shared ORM object);
+            # committed together with the score write below.
+            self.db.query(models.SymbolMapping).filter(
+                models.SymbolMapping.stock_symbol == mapping.stock_symbol
+            ).update({"last_news_check": datetime.now(IST)}, synchronize_session=False)
 
         # 4. Overall Scores
         overall_short = compute_overall_score(tech_scores['short'], safety_scores['scores']['short'], sentiment_scores['short'] if sentiment_scores['short'] != "Not Available" else None, 'short')
@@ -1560,35 +1692,77 @@ class BatchProcessor:
                         continue
             pending.append((idx, mapping))
 
-        plan = self.build_run_plan([m for _, m in pending])
+        # Plain snapshots for the workers, taken BEFORE the planning queries
+        # (their commits expire ORM attributes; no ORM instance crosses threads).
+        pending = [
+            (idx, StockSnapshot(
+                stock_symbol=m.stock_symbol, angel_token=m.angel_token,
+                news_tier=_tier_of(m), last_news_check=m.last_news_check))
+            for idx, m in pending
+        ]
 
+        # Part 1's allowance/priority plan is computed once, up front, on the main session.
+        plan = self.build_run_plan([snap for _, snap in pending])
+
+        workers = batch_workers()
+        logger.info(f"Batch workers: {workers}")
         processed_count = 0
         critical_error_count = 0
         time_budget_stopped = False
+        stop = threading.Event()
+        executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="batch-worker")
+        inflight = {}
+
+        def log_budget_stop(idx):
+            elapsed = datetime.now(timezone.utc) - run_started_at
+            remaining = len(mappings) - idx + 1
+            logger.warning(
+                f"Time budget of {RUN_TIME_BUDGET} exceeded after {processed_count} stocks processed "
+                f"({elapsed} elapsed) -- stopping early to leave headroom for the alerts/filings "
+                f"steps and avoid Render's 12h cron hard kill. Remaining stocks left unprocessed "
+                f"this run; they'll be first in line next run since they were never computed today. "
+                f"({remaining} not started; in-flight stocks finish first.)"
+            )
 
         try:
-            for idx, mapping in pending:
-                elapsed = datetime.now(timezone.utc) - run_started_at
-                if elapsed >= RUN_TIME_BUDGET:
-                    remaining = len(mappings) - idx + 1
-                    logger.warning(
-                        f"Time budget of {RUN_TIME_BUDGET} exceeded after {processed_count} stocks processed "
-                        f"({elapsed} elapsed) -- stopping early to leave headroom for the alerts/filings "
-                        f"steps and avoid Render's 12h cron hard kill. Remaining stocks left unprocessed "
-                        f"this run; they'll be first in line next run since they were never computed today."
+            feed = iter(pending)
+            exhausted = False
+            while True:
+                # Lazy, bounded feeding: never more than `workers` stocks in
+                # flight, taken from `pending` in the same order as before.
+                while not exhausted and not stop.is_set() and len(inflight) < workers:
+                    nxt = next(feed, None)
+                    if nxt is None:
+                        exhausted = True
+                        break
+                    idx, snap = nxt
+                    if datetime.now(timezone.utc) - run_started_at >= RUN_TIME_BUDGET:
+                        time_budget_stopped = True
+                        stop.set()
+                        log_budget_stop(idx)
+                        break
+                    fut = executor.submit(
+                        self._run_stock_task, idx, len(mappings), snap,
+                        plan.actions.get(snap.stock_symbol), stop, run_started_at,
                     )
-                    time_budget_stopped = True
+                    inflight[fut] = (idx, snap)
+                if not inflight:
                     break
-
-                try:
-                    logger.info(f"[{idx}/{len(mappings)}] Processing {mapping.stock_symbol}...")
-                    self.process_stock(mapping, plan.actions.get(mapping.stock_symbol))
-                    processed_count += 1
-                except Exception as e:
-                    critical_error_count += 1
-                    logger.error(f"Critical error processing {mapping.stock_symbol}: {e}")
-                    self.db.rollback()
+                done, _ = wait(list(inflight), return_when=FIRST_COMPLETED)
+                for fut in done:
+                    idx, snap = inflight.pop(fut)
+                    outcome = fut.result()  # _run_stock_task never raises
+                    if outcome == "ok":
+                        processed_count += 1
+                    elif outcome == "error":
+                        critical_error_count += 1
+                    elif outcome == "skipped_time_budget" and not time_budget_stopped:
+                        time_budget_stopped = True
+                        log_budget_stop(idx)
         finally:
+            # Drain: in-flight stocks run to completion; nothing new starts.
+            stop.set()
+            executor.shutdown(wait=True)
             # Always emitted, including on an early stop or an unexpected crash.
             try:
                 logger.info(format_batch_summary(
@@ -1600,7 +1774,7 @@ class BatchProcessor:
                     failed=sum(1 for st in self.stock_statuses if st == "FAILED"),
                     rate_limited=sum(1 for st in self.stock_statuses if st == "RATE_LIMITED"),
                     time_budget_stopped=time_budget_stopped,
-                    workers=1,
+                    workers=workers,
                     tail_mode="on" if tail_mode.tail_mode_enabled() else "off",
                     timers=self.stock_timers,
                     commit=os.getenv("RENDER_GIT_COMMIT") or "unknown",
@@ -1612,8 +1786,37 @@ class BatchProcessor:
         logger.info(
             f"Batch Processing Loop Complete. "
             f"processed={processed_count} skipped(cache)={skipped_count} critical_errors={critical_error_count} "
-            f"time_budget_stopped={time_budget_stopped} "
+            f"time_budget_stopped={time_budget_stopped} workers={workers} "
             f"indianapi_calls_this_month={self._usage_calls} "
             f"indianapi_circuit_open={self._indianapi_circuit_open} (consecutive_failures={self._indianapi_consecutive_failures}) "
             f"groq_sentiment_circuit_open={self._groq_sentiment_circuit_open} (consecutive_failures={self._groq_sentiment_consecutive_failures})"
         )
+
+    def _run_stock_task(self, idx, total, snap, action, stop, run_started_at):
+        """One stock on a worker thread, with its OWN session (sessions are not
+        thread-safe). Never raises: returns "ok" | "error" | "skipped_time_budget".
+        Rolls back only this worker's session and always closes it."""
+        if stop.is_set() or datetime.now(timezone.utc) - run_started_at >= RUN_TIME_BUDGET:
+            return "skipped_time_budget"
+        session = None
+        try:
+            session = self._new_session()
+            self._tls.db = session
+            logger.info(f"[{idx}/{total}] Processing {snap.stock_symbol}...")
+            self.process_stock(snap, action)
+            return "ok"
+        except Exception as e:
+            logger.error(f"Critical error processing {snap.stock_symbol}: {e}")
+            if session is not None:
+                try:
+                    session.rollback()
+                except Exception:
+                    pass
+            return "error"
+        finally:
+            self._tls.db = None
+            if session is not None:
+                try:
+                    session.close()
+                except Exception as close_err:
+                    logger.warning(f"Session close failed for {snap.stock_symbol}: {close_err}")
