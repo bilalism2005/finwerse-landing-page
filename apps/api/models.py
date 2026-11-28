@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, DateTime, Date, UniqueConstraint, CheckConstraint, Text
+from sqlalchemy import Column, Integer, SmallInteger, String, Float, DateTime, Date, UniqueConstraint, CheckConstraint, Text
 from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import UUID
 import uuid
@@ -12,6 +12,11 @@ class SymbolMapping(Base):
     indianapi_id = Column(String, nullable=True)
     eodhd_symbol = Column(String, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+    # 1 = Nifty 100 (news daily), 2 = Nifty 101-500 (news every 4th trading day),
+    # 3 = everything else (no news request). Written only by scripts/sync_news_tiers.py.
+    news_tier = Column(SmallInteger, nullable=False, server_default="3")
+    # Last successful IndianAPI /stock fetch whose recentNews was ingested. Written by the batch job.
+    last_news_check = Column(DateTime(timezone=True), nullable=True)
 
 class StockScore(Base):
     __tablename__ = "stock_scores"
@@ -78,6 +83,16 @@ class StockFundamental(Base):
     market_cap = Column(Float, nullable=True)
     fii_holding_pct = Column(Float, nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    # Price at the last refresh; denominator for rescaling pe_ratio to the latest close.
+    price_at_fetch = Column(Float, nullable=True)
+    # JSON object of banded non-price Safety sub-scores. NULL = never refreshed under the 90-day scheme.
+    safety_components = Column(Text, nullable=True)
+
+class ApiUsage(Base):
+    __tablename__ = "api_usage"
+    provider = Column(String, primary_key=True)
+    period = Column(String, primary_key=True)  # IST calendar month, 'YYYY-MM'
+    calls = Column(Integer, nullable=False, default=0, server_default="0")
 
 class StockNews(Base):
     __tablename__ = "stock_news"

@@ -1,9 +1,11 @@
 import os
 import json
+import math
 import time
 import logging
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+import threading
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
 import pandas as pd
 import trafilatura
 from groq import Groq
@@ -15,7 +17,11 @@ import httpx
 import models
 from services.data_fetcher import AngelOneClient, IndianAPIClient
 from config.holidays import get_trading_days_between
-from services.scoring import compute_overall_score, compute_safety_scores, safe_float, compute_timeframe_sentiment, validate_article_for_stock, compute_historical_technical_scores
+from services.scoring import (
+    compute_overall_score, safe_float, compute_timeframe_sentiment, validate_article_for_stock,
+    compute_historical_technical_scores, compute_nonprice_components, recombine_safety_scores,
+    NON_PRICE_COMPONENT_KEYS,
+)
 logger = logging.getLogger(__name__)
 
 # FinVADER (VADER + SentiBignomics + Henry's earnings-press-release word list,
@@ -110,9 +116,6 @@ def validate_candle_sanity(symbol, date, open_p, high, low, close, volume):
 # Angel One limits: ~3 requests per second. We use 2.0s delay to be safe and avoid burst limits.
 ANGEL_ONE_DELAY = 2.0
 
-# IndianAPI limits: Assume standard 2-3 requests per second to be safe
-INDIANAPI_DELAY = 0.5
-
 class RateLimitException(Exception):
     pass
 
@@ -135,6 +138,249 @@ CIRCUIT_BREAKER_THRESHOLD = 5
 # batch inside the same cron process (scripts/run_daily_batch.py).
 RUN_TIME_BUDGET = timedelta(hours=10, minutes=30)
 
+
+# ---------------------------------------------------------------------------
+# IndianAPI quota governance (spec/capabilities/daily-batch-data-refresh.md)
+# ---------------------------------------------------------------------------
+IST = timezone(timedelta(hours=5, minutes=30))
+
+INDIANAPI_PROVIDER = "indianapi"
+# Developer plan = 10,000 requests/month; hard-stop below that for headroom.
+INDIANAPI_MONTHLY_CAP = 9500
+# Plan limit is 1 request/second across the whole process.
+INDIANAPI_MIN_INTERVAL = 1.0
+FUNDAMENTALS_REFRESH_DAYS = 90
+TIER2_NEWS_INTERVAL_TRADING_DAYS = 4
+TIER2_NEWS_DAILY_DIVISOR = 4  # at most ceil(tier-2 count / 4) tier-2 news checks per day
+FUNDAMENTALS_COST = 6         # /stock + 5 historical_stats
+
+# After /stock, in this order. key -> IndianAPIClient method.
+FUNDAMENTALS_ENDPOINTS = (
+    ("ratios", "get_ratios"),
+    ("quarter", "get_quarterly_results"),
+    ("yoy", "get_yoy_results"),
+    ("balance", "get_balancesheet"),
+    ("shareholding", "get_shareholding_pattern"),
+)
+
+_STATUS_RANK = {"SUCCESS": 0, "RATE_LIMITED": 1, "FAILED": 2}
+
+
+def _worse_status(a: str, b: str) -> str:
+    """FAILED > RATE_LIMITED > SUCCESS."""
+    return a if _STATUS_RANK.get(a, 0) >= _STATUS_RANK.get(b, 0) else b
+
+
+class IndianAPILimiter:
+    """Process-wide, thread-safe minimum spacing between IndianAPI requests.
+    clock/sleep are injectable so the spacing can be unit-tested with a fake
+    clock."""
+
+    def __init__(self, min_interval: float = INDIANAPI_MIN_INTERVAL, clock=time.monotonic, sleep=time.sleep):
+        self.min_interval = min_interval
+        self._clock = clock
+        self._sleep = sleep
+        self._lock = threading.Lock()
+        self._last = None
+
+    def wait(self):
+        # The lock is held across the sleep on purpose: concurrent callers
+        # queue up and are released one at a time, min_interval apart.
+        with self._lock:
+            now = self._clock()
+            if self._last is not None:
+                delta = now - self._last
+                if delta < self.min_interval:
+                    self._sleep(self.min_interval - delta)
+                    now = self._clock()
+            self._last = now
+
+
+@dataclass
+class StockAction:
+    """What the plan admitted for one stock today. `news` = a /stock news check
+    (tier-1 daily / tier-2 cadence); `fund` = the fundamentals bundle (its
+    /stock request also serves as the news check)."""
+    fund: bool = False
+    news: bool = False
+
+
+@dataclass
+class PlanInput:
+    symbol: str
+    tier: int
+    fund_exists: bool
+    fund_updated_at: datetime = None
+    components_null: bool = True
+    last_news_check: datetime = None
+
+
+@dataclass
+class Plan:
+    actions: dict = field(default_factory=dict)  # symbol -> StockAction
+    planned_cost: int = 0
+    tier1_news: int = 0
+    fundamentals: int = 0
+    tier2_news: int = 0
+    fundamentals_due_total: int = 0
+
+
+def _to_naive_utc(dt):
+    if dt is None:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def _ist_date(dt) -> date:
+    """IST calendar date of a datetime (tz-naive values are taken as UTC)."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(IST).date()
+
+
+def _tier_of(mapping) -> int:
+    t = getattr(mapping, "news_tier", None)
+    return t if t in (1, 2, 3) else 3
+
+
+def is_fundamentals_due(fund_exists: bool, updated_at, components_null: bool, now_utc: datetime) -> bool:
+    """Due iff no row, OR older than 90 days, OR safety_components IS NULL.
+    No weekday / 7-day rule."""
+    if not fund_exists or components_null or updated_at is None:
+        return True
+    return (_to_naive_utc(now_utc) - _to_naive_utc(updated_at)) > timedelta(days=FUNDAMENTALS_REFRESH_DAYS)
+
+
+def fundamentals_sort_key(p: PlanInput):
+    """tier asc, then missing-row / NULL-components first, then updated_at asc,
+    then symbol."""
+    oldest_group = 0 if (not p.fund_exists or p.components_null) else 1
+    upd = _to_naive_utc(p.fund_updated_at) if (p.fund_exists and p.fund_updated_at) else datetime.min
+    return (p.tier, oldest_group, upd, p.symbol)
+
+
+def _news_check_sort_key(p: PlanInput):
+    """Oldest last_news_check first (NULL first), then symbol."""
+    return (0 if p.last_news_check is None else 1,
+            _to_naive_utc(p.last_news_check) if p.last_news_check else datetime.min,
+            p.symbol)
+
+
+def is_tier1_news_due(last_news_check, today: date) -> bool:
+    return last_news_check is None or _ist_date(last_news_check) < today
+
+
+def is_tier2_news_due(last_news_check, today: date) -> bool:
+    if last_news_check is None:
+        return True
+    last = _ist_date(last_news_check)
+    return get_trading_days_between(last + timedelta(days=1), today) >= TIER2_NEWS_INTERVAL_TRADING_DAYS
+
+
+def remaining_trading_days(today: date) -> int:
+    """NSE trading days from today through month end, inclusive (min 1)."""
+    if today.month == 12:
+        next_month = date(today.year + 1, 1, 1)
+    else:
+        next_month = date(today.year, today.month + 1, 1)
+    return max(1, get_trading_days_between(today, next_month - timedelta(days=1)))
+
+
+def compute_daily_allowance(calls_used: int, today: date, cap: int = INDIANAPI_MONTHLY_CAP) -> int:
+    """floor((cap - used) / remaining trading days incl. today), never negative."""
+    return max(0, (cap - calls_used) // remaining_trading_days(today))
+
+
+def build_plan(inputs, allowance, today: date, now_utc: datetime) -> Plan:
+    """Decide today's IndianAPI spend, in priority order, each item atomic and
+    admitted while the cumulative cost fits `allowance` (None = unlimited):
+      1. tier-1 news checks (1 request each)
+      2. fundamentals-due stocks, tier then oldest first (6 requests, or 5 when
+         the stock's /stock was already admitted in step 1)
+      3. tier-2 news checks (1 request each), capped at ceil(tier-2 count / 4),
+         excluding stocks already admitted in step 2
+    Not admitted = deferral, not failure."""
+    plan = Plan()
+    budget = float("inf") if allowance is None else allowance
+    spent = 0
+
+    def act(sym):
+        return plan.actions.setdefault(sym, StockAction())
+
+    # 1. Tier-1 news
+    t1 = sorted((p for p in inputs if p.tier == 1 and is_tier1_news_due(p.last_news_check, today)), key=_news_check_sort_key)
+    for p in t1:
+        if spent + 1 > budget:
+            break
+        act(p.symbol).news = True
+        spent += 1
+        plan.tier1_news += 1
+
+    # 2. Fundamentals-due
+    due = sorted((p for p in inputs if is_fundamentals_due(p.fund_exists, p.fund_updated_at, p.components_null, now_utc)),
+                 key=fundamentals_sort_key)
+    plan.fundamentals_due_total = len(due)
+    for p in due:
+        existing = plan.actions.get(p.symbol)
+        cost = FUNDAMENTALS_COST - 1 if (existing is not None and existing.news) else FUNDAMENTALS_COST
+        if spent + cost > budget:
+            break
+        act(p.symbol).fund = True
+        spent += cost
+        plan.fundamentals += 1
+
+    # 3. Tier-2 news (cap ceil(count/4)), excluding stocks already admitted in step 2
+    tier2_all = [p for p in inputs if p.tier == 2]
+    tier2_cap = math.ceil(len(tier2_all) / TIER2_NEWS_DAILY_DIVISOR)
+    t2 = sorted((p for p in tier2_all
+                 if is_tier2_news_due(p.last_news_check, today)
+                 and not (p.symbol in plan.actions and plan.actions[p.symbol].fund)),
+                key=_news_check_sort_key)
+    for p in t2[:tier2_cap]:
+        if spent + 1 > budget:
+            break
+        act(p.symbol).news = True
+        spent += 1
+        plan.tier2_news += 1
+
+    plan.planned_cost = spent
+    return plan
+
+
+def parse_safety_components(raw):
+    """JSON text -> {indicator: score} limited to the known non-price keys, or
+    None if NULL/invalid/empty (i.e. no usable components)."""
+    if not raw:
+        return None
+    try:
+        obj = json.loads(raw)
+    except Exception:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    comps = {k: v for k, v in obj.items() if k in NON_PRICE_COMPONENT_KEYS and isinstance(v, (int, float))}
+    return comps or None
+
+
+def build_fresh_fundamentals(stock_data, bundle, df_daily):
+    """From a complete successful bundle: banded non-price components, raw
+    metrics, and price_at_fetch (the /stock price, else the latest daily close)."""
+    components, metrics = compute_nonprice_components(
+        bundle["ratios"], stock_data, bundle["quarter"], bundle["yoy"], bundle["balance"], bundle["shareholding"]
+    )
+    reusable = (stock_data or {}).get("stockDetailsReusableData") or {}
+    price = safe_float(reusable.get("price"))
+    if not price or price <= 0:
+        price = None
+        if df_daily is not None and len(df_daily) > 0:
+            close = safe_float(df_daily["close"].iloc[-1], 0.0)
+            if close > 0:
+                price = close
+    return {"components": components, "metrics": metrics, "price_at_fetch": price}
+
+
 class BatchProcessor:
     def __init__(self, db: Session):
         self.db = db
@@ -142,13 +388,126 @@ class BatchProcessor:
         self.indianapi_client = IndianAPIClient()
         self._indianapi_consecutive_failures = 0
         self._indianapi_circuit_open = False
+        # Whether the failure that tripped the breaker was a 429 -- decides
+        # RATE_LIMITED vs FAILED for stocks skipped because the breaker is open.
+        self._indianapi_circuit_opened_by_429 = False
         self._groq_sentiment_consecutive_failures = 0
         self._groq_sentiment_circuit_open = False
+        # One limiter for the whole process: >= 1.0 s between any two IndianAPI requests.
+        self._indianapi_limiter = IndianAPILimiter()
+        # Monthly quota counter (mirror of api_usage; authoritative copy is the DB row).
+        self._usage_period = None
+        self._usage_calls = 0
+        self._cap_warned = False
 
-    def _note_indianapi_failure(self, symbol: str):
+    # ---- IndianAPI usage counter / monthly hard stop -------------------------
+    @staticmethod
+    def _current_period() -> str:
+        return datetime.now(IST).strftime("%Y-%m")
+
+    def _load_usage(self) -> int:
+        """Read this month's counter from api_usage into the local mirror."""
+        period = self._current_period()
+        row = self.db.query(models.ApiUsage).filter(
+            models.ApiUsage.provider == INDIANAPI_PROVIDER, models.ApiUsage.period == period
+        ).first()
+        calls = int(row.calls) if row is not None and row.calls is not None else 0
+        # Close the read transaction so it does not stay open for the whole run.
+        self.db.commit()
+        self._usage_period = period
+        self._usage_calls = calls
+        return calls
+
+    def _persist_usage_increment(self, period: str):
+        """Atomic upsert (+1) committed on its own connection, independent of
+        the per-stock session transaction, so a later rollback or process kill
+        cannot lose a counted request. Returns the new count."""
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+        stmt = pg_insert(models.ApiUsage).values(
+            provider=INDIANAPI_PROVIDER, period=period, calls=1
+        ).on_conflict_do_update(
+            index_elements=["provider", "period"],
+            set_={"calls": models.ApiUsage.calls + 1},
+        ).returning(models.ApiUsage.calls)
+        with self.db.get_bind().begin() as conn:
+            return int(conn.execute(stmt).scalar())
+
+    def _record_indianapi_request(self):
+        period = self._current_period()
+        if period != self._usage_period:
+            # Month rolled over mid-run: the counter restarts for the new period.
+            self._usage_period = period
+            self._usage_calls = 0
+        try:
+            self._usage_calls = self._persist_usage_increment(period)
+        except Exception as e:
+            # Never let a counter-write problem take down the run; keep counting locally.
+            self._usage_calls += 1
+            logger.error(f"Failed to persist api_usage increment ({period}): {e}")
+
+    def _monthly_cap_reached(self) -> bool:
+        if self._usage_period is not None and self._current_period() != self._usage_period:
+            self._usage_period = self._current_period()
+            self._usage_calls = 0
+        return self._usage_calls >= INDIANAPI_MONTHLY_CAP
+
+    def _indianapi_call(self, symbol: str, method_name: str):
+        """One IndianAPI request through the cap check, circuit breaker and
+        shared 1 req/s limiter. Every request actually issued is counted exactly
+        once (success, 429, error, timeout), with no automatic retry.
+        Returns (data, None) on success or (None, "RATE_LIMITED"|"FAILED")."""
+        if self._monthly_cap_reached():
+            if not self._cap_warned:
+                self._cap_warned = True
+                logger.warning(
+                    f"monthly IndianAPI cap reached ({self._usage_calls}/{INDIANAPI_MONTHLY_CAP}) -- "
+                    f"no further IndianAPI requests this run."
+                )
+            return None, "RATE_LIMITED"  # not a failure: breaker count untouched
+        if self._indianapi_circuit_open:
+            return None, ("RATE_LIMITED" if self._indianapi_circuit_opened_by_429 else "FAILED")
+
+        self._indianapi_limiter.wait()
+        data = None
+        error = None
+        try:
+            data = getattr(self.indianapi_client, method_name)(symbol)
+        except Exception as e:  # httpx.HTTPStatusError, timeouts, bad JSON, ...
+            error = e
+        self._record_indianapi_request()
+
+        if error is None:
+            self._indianapi_consecutive_failures = 0
+            return data, None
+        if isinstance(error, httpx.HTTPStatusError) and error.response.status_code == 429:
+            logger.warning(f"IndianAPI rate limit hit (429) for {symbol} ({method_name})")
+            self._note_indianapi_failure(symbol, rate_limited=True)
+            return None, "RATE_LIMITED"
+        if isinstance(error, httpx.HTTPStatusError):
+            logger.error(f"IndianAPI HTTP error {error.response.status_code} for {symbol} ({method_name})")
+        else:
+            logger.error(f"IndianAPI error for {symbol} ({method_name}): {error}")
+        self._note_indianapi_failure(symbol)
+        return None, "FAILED"
+
+    def _fetch_fundamentals_bundle(self, symbol: str):
+        """The 5 historical_stats requests (the /stock request is made by the
+        caller), issued sequentially. All-or-nothing: on the first failure the
+        remaining requests are NOT issued. Returns (bundle, None) or
+        (None, status)."""
+        bundle = {}
+        for key, method_name in FUNDAMENTALS_ENDPOINTS:
+            data, call_status = self._indianapi_call(symbol, method_name)
+            if call_status is not None:
+                return None, call_status
+            bundle[key] = data
+        return bundle, None
+
+    def _note_indianapi_failure(self, symbol: str, rate_limited: bool = False):
         self._indianapi_consecutive_failures += 1
         if not self._indianapi_circuit_open and self._indianapi_consecutive_failures >= CIRCUIT_BREAKER_THRESHOLD:
             self._indianapi_circuit_open = True
+            self._indianapi_circuit_opened_by_429 = rate_limited
             logger.error(
                 f"IndianAPI failed/rate-limited {self._indianapi_consecutive_failures} times in a row "
                 f"(latest: {symbol}) -- disabling fundamentals+news fetching for the rest of this run."
@@ -260,12 +619,12 @@ class BatchProcessor:
             self._note_groq_sentiment_failure(mapping_symbol)
             return combined
 
-    def process_stock(self, mapping: models.SymbolMapping):
+    def process_stock(self, mapping: models.SymbolMapping, action: "StockAction" = None):
         logger.info(f"Processing {mapping.stock_symbol}...")
         data_status = "SUCCESS"
-        # Tracks whether any external API was actually called this run, so the
+        # Tracks whether Angel One was actually called this run, so the
         # end-of-function rate-limit pause isn't paid on stocks served entirely
-        # from cache (no missing trading days, fundamentals still fresh).
+        # from cache. (IndianAPI pacing is handled by the shared limiter.)
         did_external_fetch = False
 
         # 1. Fetch/Update Daily Candle Data in Database Cache
@@ -613,130 +972,96 @@ class BatchProcessor:
             else:
                 tech_scores = {"short": 0.0, "medium": 0.0, "long": 0.0}
 
-        # 2. Compute Safety Score
+        # 2. Safety score (spec/capabilities/daily-batch-data-refresh.md).
+        # The IndianAPI plan (which stocks get a /stock news check and/or the
+        # 6-request fundamentals bundle today) was decided up front in run()
+        # from the daily allowance; here we only execute it for this stock.
+        action = action or StockAction()
+        tier = _tier_of(mapping)
         safety_scores = {"scores": {"short": 50.0, "medium": 50.0, "long": 50.0}, "metrics": {}}
-        stock_data = None
-        
+
         fund_record = self.db.query(models.StockFundamental).filter(models.StockFundamental.stock_symbol == mapping.stock_symbol).first()
-        should_fetch_fundamentals = True
-        if fund_record and fund_record.updated_at:
-            updated_at_utc = to_utc_naive(fund_record.updated_at)
-            days_since_update = (to_utc_naive(now) - updated_at_utc).days
-            # Fetch if older than 7 days, OR if it's Friday and we haven't fetched today yet
-            if days_since_update < 7 and not (now.weekday() == 4 and days_since_update >= 1):
-                should_fetch_fundamentals = False
 
-        if should_fetch_fundamentals and self._indianapi_circuit_open:
-            data_status = "RATE_LIMITED"
-            should_fetch_fundamentals = False
+        # One /stock request per stock per run: reused as the news check and as
+        # the first request of the fundamentals bundle.
+        stock_data = None
+        stock_ok = False
+        if action.fund or action.news:
+            stock_data, call_status = self._indianapi_call(mapping.stock_symbol, "get_stock_details")
+            if call_status is None:
+                stock_ok = True
+            else:
+                data_status = _worse_status(data_status, call_status)
 
-        if should_fetch_fundamentals:
-            try:
-                logger.info(f"Fetching fundamental data for {mapping.stock_symbol}...")
-                did_external_fetch = True
-                time.sleep(INDIANAPI_DELAY)
+        # All-or-nothing fundamentals bundle: sequential, stops at the first
+        # failure, and a failed bundle writes nothing (the stock stays due).
+        fresh = None
+        if action.fund and stock_ok:
+            bundle, bundle_status = self._fetch_fundamentals_bundle(mapping.stock_symbol)
+            if bundle is None:
+                data_status = _worse_status(data_status, bundle_status)
+            else:
+                try:
+                    fresh = build_fresh_fundamentals(stock_data, bundle, df_daily)
+                except Exception as e:
+                    data_status = _worse_status(data_status, "FAILED")
+                    logger.error(f"Error computing fundamentals/safety components for {mapping.stock_symbol}: {e}")
 
-                # These 6 IndianAPI endpoints are independent lookups for the same
-                # stock (no data dependency between them), but used to run one
-                # after another with a fixed delay between each -- ~3s of pure
-                # sequential wait per stock. Bounding concurrency to 3 in-flight
-                # requests keeps within the documented "2-3 requests per second"
-                # IndianAPI limit while roughly halving that wall time. Each
-                # future's exception (if any) surfaces from .result() exactly as
-                # it would have from a direct call, so the except blocks below
-                # see the same exception types/attributes as before.
-                with ThreadPoolExecutor(max_workers=3) as pool:
-                    fut_ratios = pool.submit(self.indianapi_client.get_ratios, mapping.stock_symbol)
-                    fut_details = pool.submit(self.indianapi_client.get_stock_details, mapping.stock_symbol)
-                    fut_quarter = pool.submit(self.indianapi_client.get_quarterly_results, mapping.stock_symbol)
-                    fut_yoy = pool.submit(self.indianapi_client.get_yoy_results, mapping.stock_symbol)
-                    fut_balance = pool.submit(self.indianapi_client.get_balancesheet, mapping.stock_symbol)
-                    fut_shareholding = pool.submit(self.indianapi_client.get_shareholding_pattern, mapping.stock_symbol)
+        if fresh is not None and not fresh.get("components"):
+            # A 200 response with empty payloads yields no usable components.
+            # Treat it as a failed bundle: write nothing, so the stock stays due.
+            logger.error(f"Fundamentals bundle for {mapping.stock_symbol} produced no usable components; not saving.")
+            data_status = _worse_status(data_status, "FAILED")
+            fresh = None
 
-                    ratios_data = fut_ratios.result()
-                    stock_data = fut_details.result()
-                    quarter_data = fut_quarter.result()
-                    yoy_data = fut_yoy.result()
-                    balance_data = fut_balance.result()
-                    shareholding_data = fut_shareholding.result()
+        components = None
+        metrics_for_record = None
+        pe_for_recombine = None
+        price_for_recombine = None
+        if fresh is not None:
+            components = fresh["components"]
+            metrics_for_record = fresh["metrics"]
+            pe_for_recombine = fresh["metrics"].get("pe_ratio")
+            price_for_recombine = fresh["price_at_fetch"]
+        elif fund_record is not None:
+            components = parse_safety_components(fund_record.safety_components)
+            pe_for_recombine = fund_record.pe_ratio
+            price_for_recombine = fund_record.price_at_fetch
 
-                df_daily_dict = None
-                if 'df_daily' in locals() and df_daily is not None:
-                    df_daily_dict = df_daily
-    
-                safety_scores = compute_safety_scores(
-                    ratios_data, 
-                    stock_data, 
-                    quarter_data, 
-                    yoy_data, 
-                    balance_data, 
-                    shareholding_data,
-                    df_daily_dict
-                )
-                logger.info(f"Computed 11-indicator safety scores for {mapping.stock_symbol}: {safety_scores}")
-                self._indianapi_consecutive_failures = 0
-            except httpx.HTTPStatusError as he:
-                if he.response.status_code == 429:
-                    data_status = "RATE_LIMITED"
-                    logger.warning(f"IndianAPI rate limit hit (429) for {mapping.stock_symbol}")
-                else:
-                    data_status = "FAILED"
-                    logger.error(f"IndianAPI HTTP error {he.response.status_code} for {mapping.stock_symbol}")
-                self._note_indianapi_failure(mapping.stock_symbol)
-            except Exception as e:
-                data_status = "FAILED"
-                logger.error(f"Error computing safety scores for {mapping.stock_symbol}: {e}")
-                self._note_indianapi_failure(mapping.stock_symbol)
+        if components:
+            recombined = recombine_safety_scores(components, pe_for_recombine, price_for_recombine, df_daily)
+            safety_scores = {"scores": recombined["scores"], "metrics": metrics_for_record or {}}
+            logger.info(f"Recombined safety scores for {mapping.stock_symbol} ({'fresh fundamentals' if fresh is not None else 'stored components'}): {safety_scores['scores']}")
         else:
-            # Use cached scores from DB
+            # No usable stored components yet (still in the bootstrap queue,
+            # including every pre-change row): do NOT recompute Safety from
+            # price-only indicators -- carry the previously stored score forward
+            # (neutral 50.0 if none was ever stored).
             score_record_cache = self.db.query(models.StockScore).filter(models.StockScore.stock_symbol == mapping.stock_symbol).first()
             if score_record_cache and score_record_cache.safety_score_short is not None:
-                logger.info(f"Using cached fundamental data and safety scores for {mapping.stock_symbol}...")
+                logger.info(f"No stored safety components for {mapping.stock_symbol}; carrying forward stored safety scores...")
                 safety_scores = {
                     "scores": {
                         "short": score_record_cache.safety_score_short,
                         "medium": score_record_cache.safety_score_medium,
                         "long": score_record_cache.safety_score_long
                     },
-                    "metrics": {} # Not needed when not updating fundamentals
+                    "metrics": {}
                 }
 
-
-        # 3. Fetch news via IndianAPI, score via FinVADER (escalating to Groq
-        # for ambiguous/disagreement cases -- see score_sentiment()), cache in
-        # DB. Replaces the old EODHD-based pipeline: EODHD has zero India/NSE
-        # coverage (confirmed live), and its .NSE->.US
-        # ticker-guessing hack was silently pulling wrong-company news for
-        # most stocks it had any data for (e.g. CCL -> Carnival Corp,
-        # TRU -> TransUnion). IndianAPI's /stock endpoint (already called for
-        # fundamentals) returns genuinely India-sourced news, but it's a loose
-        # "trending finance news" feed, not a per-company stream -- still
-        # needs relevance filtering, plus a market-wide-wrap exclusion this
-        # feed specifically needs (it mixes in Sensex/Nifty-level commentary
-        # and multi-stock listicles alongside genuine company news).
-        #
-        # This call happens daily regardless of the 7-day fundamentals-refresh
-        # cache above (news needs checking far more often than fundamentals),
-        # reusing stock_data when it was already fetched fresh this run.
+        # 3. News ingestion from the /stock response, scored via FinVADER
+        # (escalating to Groq for ambiguous/disagreement cases -- see
+        # score_sentiment()), cached in DB. A /stock response fetched for ANY
+        # reason counts as this stock's news check (no second request), except
+        # for tier-3 stocks fetched purely for fundamentals: tier 3 = no news.
+        # IndianAPI's recentNews is a loose "trending finance news" feed, not a
+        # per-company stream, so it still needs relevance filtering plus a
+        # market-wide-wrap exclusion (see MARKET_WRAP_PREFIXES).
+        # Sentiment itself is recomputed every day below from cached rows.
         sentiment_scores = {"short": "Not Available", "medium": "Not Available", "long": "Not Available"}
 
-        news_stock_data = stock_data
-        if news_stock_data is None and not self._indianapi_circuit_open:
-            try:
-                did_external_fetch = True
-                time.sleep(INDIANAPI_DELAY)
-                news_stock_data = self.indianapi_client.get_stock_details(mapping.stock_symbol)
-                self._indianapi_consecutive_failures = 0
-            except httpx.HTTPStatusError as he:
-                if data_status != "FAILED":
-                    data_status = "RATE_LIMITED" if he.response.status_code == 429 else "FAILED"
-                logger.warning(f"IndianAPI news-check HTTP error {he.response.status_code} for {mapping.stock_symbol}")
-                self._note_indianapi_failure(mapping.stock_symbol)
-            except Exception as e:
-                if data_status != "FAILED":
-                    data_status = "FAILED"
-                logger.error(f"Error fetching IndianAPI news for {mapping.stock_symbol}: {e}")
-                self._note_indianapi_failure(mapping.stock_symbol)
+        ingest_news = stock_ok and (action.news or (action.fund and tier in (1, 2)))
+        news_stock_data = stock_data if ingest_news else None
 
         company_name = ""
         if news_stock_data:
@@ -797,7 +1122,6 @@ class BatchProcessor:
                 summary_to_persist = (item.get("summary") or "").strip() or None
 
                 try:
-                    did_external_fetch = True
                     polarity = self.score_sentiment(mapping.stock_symbol, company_name, text_for_scoring)
                 except Exception as e:
                     logger.error(f"Sentiment scoring failed for {mapping.stock_symbol} ({url}): {e}")
@@ -862,6 +1186,12 @@ class BatchProcessor:
             # otherwise raise "current transaction is aborted".
             self.db.rollback()
 
+        if ingest_news:
+            # /stock succeeded and its news was ingested: this is the stock's
+            # news check (committed with the score write below). Set after the
+            # sentiment-read block so its rollback path can't discard it.
+            mapping.last_news_check = datetime.now(IST)
+
         # 4. Overall Scores
         overall_short = compute_overall_score(tech_scores['short'], safety_scores['scores']['short'], sentiment_scores['short'] if sentiment_scores['short'] != "Not Available" else None, 'short')
         overall_medium = compute_overall_score(tech_scores['medium'], safety_scores['scores']['medium'], sentiment_scores['medium'] if sentiment_scores['medium'] != "Not Available" else None, 'medium')
@@ -890,18 +1220,14 @@ class BatchProcessor:
         score_record.overall_score_medium = overall_medium
         score_record.overall_score_long = overall_long
         
-        # 6. Save Fundamentals to DB (Only if we actually fetched them)
-        if should_fetch_fundamentals:
-            # Reuse the fund_record already looked up above (step 2) instead of
-            # re-querying the same row for the same stock a second time -- the
-            # object may be expired (e.g. by a rollback earlier in this call) but
-            # SQLAlchemy transparently refreshes an expired object on next access,
-            # so reuse is still correct.
+        # 6. Save fundamentals ONLY when the whole bundle succeeded (a failed or
+        # partial bundle writes/touches nothing, so the stock stays due).
+        if fresh is not None:
             if not fund_record:
                 fund_record = models.StockFundamental(stock_symbol=mapping.stock_symbol)
                 self.db.add(fund_record)
-                
-            metrics = safety_scores.get('metrics', {})
+
+            metrics = fresh["metrics"]
             fund_record.period = metrics.get('period')
             fund_record.sales = safe_float(metrics.get('sales'))
             fund_record.eps = safe_float(metrics.get('eps'))
@@ -912,7 +1238,10 @@ class BatchProcessor:
             fund_record.pe_ratio = safe_float(metrics.get('pe_ratio'))
             fund_record.market_cap = safe_float(metrics.get('market_cap'))
             fund_record.fii_holding_pct = safe_float(metrics.get('fii_holding_pct'))
-        
+            fund_record.price_at_fetch = fresh["price_at_fetch"]
+            fund_record.safety_components = json.dumps(fresh["components"])
+            fund_record.updated_at = datetime.now(timezone.utc)
+
         self.db.commit()
         if did_external_fetch:
             logger.info(f"Successfully processed {mapping.stock_symbol}. Sleeping 3s to respect API rate limits...")
@@ -921,6 +1250,52 @@ class BatchProcessor:
             logger.info(f"Successfully processed {mapping.stock_symbol} entirely from cache -- no external API calls made, skipping rate-limit pause.")
 
 
+    def _load_plan_inputs(self, mappings):
+        fund_rows = {
+            r[0]: (r[1], r[2]) for r in self.db.query(
+                models.StockFundamental.stock_symbol,
+                models.StockFundamental.updated_at,
+                models.StockFundamental.safety_components,
+            ).all()
+        }
+        inputs = []
+        for m in mappings:
+            row = fund_rows.get(m.stock_symbol)
+            inputs.append(PlanInput(
+                symbol=m.stock_symbol,
+                tier=_tier_of(m),
+                fund_exists=row is not None,
+                fund_updated_at=row[0] if row is not None else None,
+                components_null=(row is None or row[1] is None),
+                last_news_check=m.last_news_check,
+            ))
+        self.db.commit()  # release the read transaction
+        return inputs
+
+    def build_run_plan(self, mappings):
+        """Load usage + DB state and decide today's IndianAPI spend."""
+        now_utc = datetime.now(timezone.utc)
+        today = datetime.now(IST).date()
+        calls = self._load_usage()
+        if calls >= INDIANAPI_MONTHLY_CAP:
+            # Cap already reached: nothing can be issued. Plan everything that
+            # would otherwise be due (unconstrained) so those stocks attempt,
+            # are blocked by the cap, and end RATE_LIMITED (spec rule 16).
+            allowance = None
+            logger.warning(f"monthly IndianAPI cap reached at run start ({calls}/{INDIANAPI_MONTHLY_CAP}).")
+        else:
+            allowance = compute_daily_allowance(calls, today)
+        inputs = self._load_plan_inputs(mappings)
+        plan = build_plan(inputs, allowance, today, now_utc)
+        logger.info(
+            f"IndianAPI plan: month_used={calls}/{INDIANAPI_MONTHLY_CAP} "
+            f"remaining_trading_days={remaining_trading_days(today)} "
+            f"allowance={'unlimited(cap reached)' if allowance is None else allowance} "
+            f"planned_cost={plan.planned_cost} tier1_news={plan.tier1_news} "
+            f"fundamentals={plan.fundamentals}/{plan.fundamentals_due_total} due tier2_news={plan.tier2_news}"
+        )
+        return plan
+
     def run(self, skip_computed_today: bool = True):
         logger.info("Starting Batch Processing Loop...")
         run_started_at = datetime.now(timezone.utc)
@@ -928,47 +1303,52 @@ class BatchProcessor:
         logger.info(f"Found {len(mappings)} total stocks in symbol_mapping.")
 
         # Batch-load every stock's last computed_at once instead of issuing one
-        # query per mapping inside the loop below. Each mapping is only ever
-        # checked against this map once (before its own processing would
-        # update it), so a single upfront snapshot is correct, not stale.
+        # query per mapping inside the loop below.
         computed_at_map = {}
         if skip_computed_today:
             computed_at_map = dict(
                 self.db.query(models.StockScore.stock_symbol, models.StockScore.computed_at).all()
             )
 
-        processed_count = 0
+        # Decide up front which stocks actually need processing today, so the
+        # IndianAPI allowance is not spent on stocks that will be skipped.
+        pending = []
         skipped_count = 0
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=20)
+        for idx, mapping in enumerate(mappings, 1):
+            if skip_computed_today:
+                score_time = computed_at_map.get(mapping.stock_symbol)
+                if score_time:
+                    if score_time.tzinfo is None:
+                        score_time = score_time.replace(tzinfo=timezone.utc)
+                    if score_time >= cutoff:
+                        logger.info(f"[{idx}/{len(mappings)}] Skipping {mapping.stock_symbol} (already computed in this batch).")
+                        skipped_count += 1
+                        continue
+            pending.append((idx, mapping))
+
+        plan = self.build_run_plan([m for _, m in pending])
+
+        processed_count = 0
         critical_error_count = 0
         time_budget_stopped = False
 
-        for idx, mapping in enumerate(mappings, 1):
+        for idx, mapping in pending:
             elapsed = datetime.now(timezone.utc) - run_started_at
             if elapsed >= RUN_TIME_BUDGET:
                 remaining = len(mappings) - idx + 1
                 logger.warning(
-                    f"Time budget of {RUN_TIME_BUDGET} exceeded after {idx - 1}/{len(mappings)} stocks "
+                    f"Time budget of {RUN_TIME_BUDGET} exceeded after {processed_count} stocks processed "
                     f"({elapsed} elapsed) -- stopping early to leave headroom for the alerts/filings "
-                    f"steps and avoid Render's 12h cron hard kill. {remaining} stocks left unprocessed "
+                    f"steps and avoid Render's 12h cron hard kill. Remaining stocks left unprocessed "
                     f"this run; they'll be first in line next run since they were never computed today."
                 )
                 time_budget_stopped = True
                 break
 
             try:
-                if skip_computed_today:
-                    cutoff = datetime.now(timezone.utc) - timedelta(hours=20)
-                    score_time = computed_at_map.get(mapping.stock_symbol)
-                    if score_time:
-                        if score_time.tzinfo is None:
-                            score_time = score_time.replace(tzinfo=timezone.utc)
-                        if score_time >= cutoff:
-                            logger.info(f"[{idx}/{len(mappings)}] Skipping {mapping.stock_symbol} (already computed in this batch).")
-                            skipped_count += 1
-                            continue
-
                 logger.info(f"[{idx}/{len(mappings)}] Processing {mapping.stock_symbol}...")
-                self.process_stock(mapping)
+                self.process_stock(mapping, plan.actions.get(mapping.stock_symbol))
                 processed_count += 1
             except Exception as e:
                 critical_error_count += 1
@@ -979,6 +1359,7 @@ class BatchProcessor:
             f"Batch Processing Loop Complete. "
             f"processed={processed_count} skipped(cache)={skipped_count} critical_errors={critical_error_count} "
             f"time_budget_stopped={time_budget_stopped} "
+            f"indianapi_calls_this_month={self._usage_calls} "
             f"indianapi_circuit_open={self._indianapi_circuit_open} (consecutive_failures={self._indianapi_consecutive_failures}) "
             f"groq_sentiment_circuit_open={self._groq_sentiment_circuit_open} (consecutive_failures={self._groq_sentiment_consecutive_failures})"
         )

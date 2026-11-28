@@ -452,7 +452,101 @@ def get_sorted_fiscal_keys(keys):
     except Exception:
         return sorted(filtered_keys)
 
-def compute_safety_scores(ratios, stock, quarter, yoy, balance, shareholding, df_daily=None):
+# ---- Safety score: banding tables, split into stored vs price-driven groups ----
+#
+# spec/capabilities/daily-batch-data-refresh.md rules 7-8: the 11 Safety
+# indicators are split into
+#   * NON-PRICE components (OPM, ROCE, ROE, EPS 3Y CAGR, Revenue Growth YoY,
+#     Debt to Equity, FII Activity, Market Cap) -- banded at fundamentals-refresh
+#     time and persisted in stock_fundamentals.safety_components, and
+#   * PRICE-DRIVEN components (RVOL, 52W High Gap, PE Ratio) -- recomputed from
+#     stored candles on every daily run.
+# compute_safety_scores() (full compute from raw API payloads) keeps identical
+# numeric behaviour; both paths share the same banding functions and the same
+# weights/proportional re-weighting in combine_safety_scores().
+
+NON_PRICE_COMPONENT_KEYS = (
+    "OPM", "ROCE", "ROE", "EPS 3Y CAGR", "Revenue Growth YoY",
+    "Debt to Equity", "FII Activity", "Market Cap",
+)
+
+# Timeframe Weightings (FII is fixed at 20% in all timeframes)
+SAFETY_WEIGHTS = {
+    "short": {
+        "FII Activity": 20, "PE Ratio": 14, "RVOL": 14, "52W High Gap": 13,
+        "OPM": 9, "EPS 3Y CAGR": 9, "Revenue Growth YoY": 8, "ROCE": 5,
+        "ROE": 5, "Debt to Equity": 2, "Market Cap": 1
+    },
+    "medium": {
+        "FII Activity": 20, "EPS 3Y CAGR": 13, "Revenue Growth YoY": 11, "ROCE": 9,
+        "ROE": 9, "OPM": 9, "PE Ratio": 9, "Debt to Equity": 9, "52W High Gap": 5,
+        "Market Cap": 4, "RVOL": 2
+    },
+    "long": {
+        "FII Activity": 20, "EPS 3Y CAGR": 19, "Revenue Growth YoY": 14, "ROCE": 12,
+        "ROE": 12, "Debt to Equity": 11, "OPM": 8, "PE Ratio": 4, "52W High Gap": 2,
+        "Market Cap": 1
+    }
+}
+
+# Trading days in roughly one calendar year, for the candle-based 52W high.
+CANDLES_52W = 252
+
+
+def band_rvol(rvol):
+    if rvol > 2.0: return 100
+    elif rvol >= 1.5: return 75
+    elif rvol >= 1.0: return 50
+    elif rvol >= 0.5: return 0
+    elif rvol >= 0.2: return -50
+    return -100
+
+
+def band_52w_gap(gap):
+    if 0 <= gap <= 5: return 100
+    elif 5 < gap <= 10: return 75
+    elif 10 < gap <= 20: return 50
+    elif 20 < gap <= 30: return -25
+    elif 30 < gap <= 50: return -50
+    elif 50 < gap <= 70: return -75
+    return -100
+
+
+def band_pe(pe):
+    if pe < 0: return -100
+    elif pe < 10: return 75
+    elif pe <= 20: return 100
+    elif pe <= 35: return 75
+    elif pe <= 50: return 25
+    elif pe <= 80: return -25
+    return -75
+
+
+def band_market_cap(mcap):
+    if mcap > 10000: return 50
+    elif mcap >= 5000: return 75
+    elif mcap >= 1000: return 100
+    elif mcap >= 500: return -25
+    elif mcap >= 200: return -50
+    elif mcap >= 100: return -75
+    return -100
+
+
+def compute_rvol_score(df_daily):
+    """RVOL banded score: today's volume vs. the prior-20-day mean. Defaults to
+    rvol=1.2 when there are fewer than 21 daily candles (unchanged behaviour)."""
+    rvol = 1.2
+    if df_daily is not None and len(df_daily) >= 21:
+        today_vol = safe_float(df_daily['volume'].iloc[-1], 0.0)
+        avg_20_vol = safe_float(df_daily['volume'].iloc[-21:-1].mean(), 1.0)
+        rvol = today_vol / avg_20_vol if avg_20_vol > 0 else 1.0
+    return band_rvol(rvol)
+
+
+def compute_nonprice_components(ratios, stock, quarter, yoy, balance, shareholding):
+    """Banded non-price Safety sub-scores plus the raw metrics persisted to
+    stock_fundamentals. Returns (components, metrics); an indicator that could
+    not be scored is simply absent from `components`."""
     if not ratios: ratios = {}
     if not stock: stock = {}
     if not quarter: quarter = {}
@@ -463,58 +557,16 @@ def compute_safety_scores(ratios, stock, quarter, yoy, balance, shareholding, df
     reusable = stock.get("stockDetailsReusableData", {})
 
     scores = {}
-    
-    # 1. RVOL (Relative Volume)
-    rvol = 1.2
-    if df_daily is not None and len(df_daily) >= 21:
-        today_vol = safe_float(df_daily['volume'].iloc[-1], 0.0)
-        avg_20_vol = safe_float(df_daily['volume'].iloc[-21:-1].mean(), 1.0)
-        rvol = today_vol / avg_20_vol if avg_20_vol > 0 else 1.0
 
-    if rvol is not None:
-        if rvol > 2.0: scores["RVOL"] = 100
-        elif rvol >= 1.5: scores["RVOL"] = 75
-        elif rvol >= 1.0: scores["RVOL"] = 50
-        elif rvol >= 0.5: scores["RVOL"] = 0
-        elif rvol >= 0.2: scores["RVOL"] = -50
-        else: scores["RVOL"] = -100
-
-    # 2. 52-Week High Gap
-    yhigh = safe_float(reusable.get("yhigh"))
-    cmp = safe_float(reusable.get("price"))
-    if yhigh and cmp:
-        gap = ((yhigh - cmp) / yhigh) * 100
-        if 0 <= gap <= 5: scores["52W High Gap"] = 100
-        elif 5 < gap <= 10: scores["52W High Gap"] = 75
-        elif 10 < gap <= 20: scores["52W High Gap"] = 50
-        elif 20 < gap <= 30: scores["52W High Gap"] = -25
-        elif 30 < gap <= 50: scores["52W High Gap"] = -50
-        elif 50 < gap <= 70: scores["52W High Gap"] = -75
-        else: scores["52W High Gap"] = -100
-
-    # 3. Market Cap
+    # Market Cap
     mcap = safe_float(reusable.get("marketCap"))
     if mcap:
-        if mcap > 10000: scores["Market Cap"] = 50
-        elif mcap >= 5000: scores["Market Cap"] = 75
-        elif mcap >= 1000: scores["Market Cap"] = 100
-        elif mcap >= 500: scores["Market Cap"] = -25
-        elif mcap >= 200: scores["Market Cap"] = -50
-        elif mcap >= 100: scores["Market Cap"] = -75
-        else: scores["Market Cap"] = -100
+        scores["Market Cap"] = band_market_cap(mcap)
 
-    # 4. PE Ratio
+    # PE (raw value only here -- banded by the price-driven group)
     pe = safe_float(reusable.get("pPerEBasicExcludingExtraordinaryItemsTTM"))
-    if pe is not None:
-        if pe < 0: scores["PE Ratio"] = -100
-        elif pe < 10: scores["PE Ratio"] = 75
-        elif pe <= 20: scores["PE Ratio"] = 100
-        elif pe <= 35: scores["PE Ratio"] = 75
-        elif pe <= 50: scores["PE Ratio"] = 25
-        elif pe <= 80: scores["PE Ratio"] = -25
-        else: scores["PE Ratio"] = -75
 
-    # 5. OPM (Operating Profit Margin)
+    # OPM (Operating Profit Margin)
     opm_list = quarter.get("OPM %", {})
     sorted_opm_qs = get_sorted_fiscal_keys(list(opm_list.keys()))
     latest_q = sorted_opm_qs[-1] if sorted_opm_qs else None
@@ -528,7 +580,7 @@ def compute_safety_scores(ratios, stock, quarter, yoy, balance, shareholding, df
         elif opm >= 5: scores["OPM"] = -25
         else: scores["OPM"] = -50
 
-    # 6. ROCE
+    # ROCE
     roce_list = ratios.get("ROCE %", {})
     sorted_roce_ys = get_sorted_fiscal_keys(list(roce_list.keys()))
     latest_roce_y = sorted_roce_ys[-1] if sorted_roce_ys else None
@@ -543,14 +595,14 @@ def compute_safety_scores(ratios, stock, quarter, yoy, balance, shareholding, df
         elif roce >= 5: scores["ROCE"] = -50
         else: scores["ROCE"] = -75
 
-    # 7. ROE
+    # ROE
     net_profit_list = yoy.get("Net Profit", {})
     equity_cap_list = balance.get("Equity Capital", {})
     reserves_list = balance.get("Reserves", {})
-    
+
     sorted_np_ys = get_sorted_fiscal_keys(list(net_profit_list.keys()))
     latest_y = sorted_np_ys[-1] if sorted_np_ys else None
-    
+
     roe = None
     if latest_y and latest_y in equity_cap_list and latest_y in reserves_list:
         np_val = safe_float(net_profit_list.get(latest_y))
@@ -569,7 +621,7 @@ def compute_safety_scores(ratios, stock, quarter, yoy, balance, shareholding, df
         elif roe >= 5: scores["ROE"] = -50
         else: scores["ROE"] = -75
 
-    # 8. EPS 3Y CAGR
+    # EPS 3Y CAGR
     eps_list = yoy.get("EPS in Rs", {})
     years = get_sorted_fiscal_keys(list(eps_list.keys()))
     eps_cagr = None
@@ -594,7 +646,7 @@ def compute_safety_scores(ratios, stock, quarter, yoy, balance, shareholding, df
         elif eps_cagr >= 5: scores["EPS 3Y CAGR"] = -50
         else: scores["EPS 3Y CAGR"] = -75
 
-    # 9. Revenue Growth YoY
+    # Revenue Growth YoY
     sales_list = yoy.get("Sales", {})
     sales_years = get_sorted_fiscal_keys(list(sales_list.keys()))
     rev_score = None
@@ -617,7 +669,7 @@ def compute_safety_scores(ratios, stock, quarter, yoy, balance, shareholding, df
     if rev_score is not None:
         scores["Revenue Growth YoY"] = rev_score
 
-    # 10. Debt to Equity (Balance sheet based)
+    # Debt to Equity (Balance sheet based)
     sorted_bs_ys = get_sorted_fiscal_keys(list(equity_cap_list.keys()))
     latest_bs_y = sorted_bs_ys[-1] if sorted_bs_ys else None
     de_ratio = None
@@ -631,7 +683,7 @@ def compute_safety_scores(ratios, stock, quarter, yoy, balance, shareholding, df
             de_ratio = bor / tot_eq
         else:
             de_ratio = 99.0
-            
+
     if de_ratio is not None:
         # Note: Banking/NBFC D/E distortion is a known limitation left unmodified per spec
         if de_ratio < 0.1: scores["Debt to Equity"] = 100
@@ -642,13 +694,13 @@ def compute_safety_scores(ratios, stock, quarter, yoy, balance, shareholding, df
         elif de_ratio <= 3.0: scores["Debt to Equity"] = -60
         else: scores["Debt to Equity"] = -100
 
-    # 11. FII Activity
+    # FII Activity
     fii_key = None
     for k in ["FIIs", "FPIs", "FII", "FPI"]:
         if k in shareholding:
             fii_key = k
             break
-            
+
     fii_list = shareholding.get(fii_key, {}) if fii_key else {}
     fii_quarters = get_sorted_fiscal_keys(list(fii_list.keys()))
     fii_score = None
@@ -667,52 +719,93 @@ def compute_safety_scores(ratios, stock, quarter, yoy, balance, shareholding, df
     if fii_score is not None:
         scores["FII Activity"] = fii_score
 
-    # Timeframe Weightings (FII is fixed at 20% in all timeframes)
-    weights = {
-        "short": {
-            "FII Activity": 20, "PE Ratio": 14, "RVOL": 14, "52W High Gap": 13,
-            "OPM": 9, "EPS 3Y CAGR": 9, "Revenue Growth YoY": 8, "ROCE": 5,
-            "ROE": 5, "Debt to Equity": 2, "Market Cap": 1
-        },
-        "medium": {
-            "FII Activity": 20, "EPS 3Y CAGR": 13, "Revenue Growth YoY": 11, "ROCE": 9,
-            "ROE": 9, "OPM": 9, "PE Ratio": 9, "Debt to Equity": 9, "52W High Gap": 5,
-            "Market Cap": 4, "RVOL": 2
-        },
-        "long": {
-            "FII Activity": 20, "EPS 3Y CAGR": 19, "Revenue Growth YoY": 14, "ROCE": 12,
-            "ROE": 12, "Debt to Equity": 11, "OPM": 8, "PE Ratio": 4, "52W High Gap": 2,
-            "Market Cap": 1
-        }
+    metrics = {
+        "period": latest_y or latest_q or "",
+        "sales": sales_list.get(latest_y) if latest_y else None,
+        "eps": eps_list.get(latest_y) if latest_y else None,
+        "opm": opm,
+        "roce": roce,
+        "roe": roe,
+        "debt_to_equity": de_ratio,
+        "pe_ratio": pe,
+        "market_cap": mcap,
+        "fii_holding_pct": fii_list.get(fii_quarters[-1]) if fii_quarters else None
     }
-    
+    return scores, metrics
+
+
+def combine_safety_scores(scores):
+    """Apply the timeframe weights to whichever indicators are present, with
+    proportional re-weighting over the missing ones."""
     results = {}
     for tf in ["short", "medium", "long"]:
-        tf_weights = weights[tf]
-        
+        tf_weights = SAFETY_WEIGHTS[tf]
+
         weighted_sum = 0.0
         total_weight = 0.0
-        
+
         for name, w in tf_weights.items():
             if name in scores:
                 weighted_sum += scores[name] * w
                 total_weight += w
-                
+
         # Re-weight proportionally if any metrics are missing
         results[tf] = weighted_sum / total_weight if total_weight > 0 else 0.0
-        
+    return results
+
+
+def compute_price_components(df_daily, pe_ratio, price_at_fetch):
+    """Price-driven Safety sub-scores computed from stored daily candles (no API
+    calls): RVOL, candle-based 52W High Gap, and PE rescaled to the latest close.
+    52W High Gap and PE Ratio are omitted when they cannot be computed."""
+    scores = {"RVOL": compute_rvol_score(df_daily)}
+
+    if df_daily is not None and len(df_daily) > 0:
+        latest_close = safe_float(df_daily['close'].iloc[-1], 0.0)
+        high_52w = safe_float(df_daily['high'].iloc[-CANDLES_52W:].max(), 0.0)
+        if high_52w > 0:
+            gap = ((high_52w - latest_close) / high_52w) * 100
+            scores["52W High Gap"] = band_52w_gap(gap)
+
+        if pe_ratio is not None and price_at_fetch is not None and price_at_fetch > 0 and latest_close > 0:
+            scores["PE Ratio"] = band_pe(pe_ratio * latest_close / price_at_fetch)
+    return scores
+
+
+def recombine_safety_scores(stored_components, pe_ratio, price_at_fetch, df_daily):
+    """Safety recombined without any API call: stored non-price components +
+    freshly computed price-driven ones, through the same weights and
+    proportional re-weighting as the full compute."""
+    scores = dict(stored_components or {})
+    scores.update(compute_price_components(df_daily, pe_ratio, price_at_fetch))
+    return {"scores": combine_safety_scores(scores), "components": scores}
+
+
+def compute_safety_scores(ratios, stock, quarter, yoy, balance, shareholding, df_daily=None):
+    """Full compute from raw API payloads (numerically unchanged by the
+    stored/price-driven split). Uses the /stock payload's own yhigh/price/PE for
+    52W gap and PE, as before."""
+    if not stock: stock = {}
+    reusable = stock.get("stockDetailsReusableData", {})
+
+    scores, metrics = compute_nonprice_components(ratios, stock, quarter, yoy, balance, shareholding)
+
+    # RVOL (Relative Volume)
+    scores["RVOL"] = compute_rvol_score(df_daily)
+
+    # 52-Week High Gap
+    yhigh = safe_float(reusable.get("yhigh"))
+    cmp = safe_float(reusable.get("price"))
+    if yhigh and cmp:
+        gap = ((yhigh - cmp) / yhigh) * 100
+        scores["52W High Gap"] = band_52w_gap(gap)
+
+    # PE Ratio
+    pe = metrics["pe_ratio"]
+    if pe is not None:
+        scores["PE Ratio"] = band_pe(pe)
+
     return {
-        "scores": results,
-        "metrics": {
-            "period": latest_y or latest_q or "",
-            "sales": sales_list.get(latest_y) if latest_y else None,
-            "eps": eps_list.get(latest_y) if latest_y else None,
-            "opm": opm,
-            "roce": roce,
-            "roe": roe,
-            "debt_to_equity": de_ratio,
-            "pe_ratio": pe,
-            "market_cap": mcap,
-            "fii_holding_pct": fii_list.get(fii_quarters[-1]) if fii_quarters else None
-        }
+        "scores": combine_safety_scores(scores),
+        "metrics": metrics
     }

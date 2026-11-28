@@ -75,12 +75,24 @@ def get_stock_score(
     if not stock:
         raise HTTPException(status_code=404, detail="Stock not found")
         
+    sentiment = getattr(stock, f"sentiment_score_{timeframe}")
+
+    # Plain read of stored values (no request-time computation): when the
+    # fundamentals behind Safety were last genuinely refreshed. NULL when the
+    # stock has no fundamentals row or no safety_components yet.
+    fund = db.query(models.StockFundamental.updated_at, models.StockFundamental.safety_components).filter(
+        models.StockFundamental.stock_symbol == stock.stock_symbol
+    ).first()
+    safety_as_of = fund.updated_at if fund is not None and fund.safety_components is not None else None
+
     return {
         "symbol": stock.stock_symbol,
         "timeframe": timeframe,
         "overall": getattr(stock, f"overall_score_{timeframe}"),
         "technical": getattr(stock, f"technical_score_{timeframe}"),
         "safety": getattr(stock, f"safety_score_{timeframe}"),
-        "sentiment": getattr(stock, f"sentiment_score_{timeframe}"),
-        "last_updated": stock.computed_at
+        "sentiment": sentiment,
+        "last_updated": stock.computed_at,
+        "safety_as_of": safety_as_of,
+        "sentiment_available": sentiment is not None and sentiment != "Not Available"
     }
