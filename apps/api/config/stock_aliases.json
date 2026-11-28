@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "aliases": {
+    "zomato": "ETERNAL",
+    "blinkit": "ETERNAL",
+    "paytm": "PAYTM",
+    "policybazaar": "POLICYBZR",
+    "nykaa": "NYKAA",
+    "ril": "RELIANCE",
+    "hul": "HINDUNILVR",
+    "hindustan lever": "HINDUNILVR",
+    "sbi": "SBIN",
+    "hdfc": "HDFCBANK",
+    "bob": "BANKBARODA",
+    "l and t": "LT",
+    "mindtree": "LTM",
+    "l and t infotech": "LTM",
+    "ola": "OLAELEC",
+    "firstcry": "FIRSTCRY",
+    "mamaearth": "HONASA",
+    "tata motors": [
+      {"symbol": "TMPV", "priority": 1},
+      {"symbol": "TMCV", "priority": 0}
+    ]
+  }
+}

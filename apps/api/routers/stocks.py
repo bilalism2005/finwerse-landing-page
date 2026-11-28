@@ -1,8 +1,16 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import cast, Integer
+import hashlib
+import json
+import logging
+import time
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from sqlalchemy import cast, Integer, or_, case
 from sqlalchemy.orm import Session
 from database import get_db
 import models
+from services.stock_aliases import load_curated_file
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/stocks", tags=["stocks"])
 
@@ -50,20 +58,113 @@ def search_stocks(
     timeframe: str = Query(..., regex="^(short|medium|long)$"),
     db: Session = Depends(get_db)
 ):
-    search_term = f"%{q.upper()}%"
+    # Escape LIKE wildcards so the user's text is matched literally.
+    escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = f"%{escaped}%"
     column_name = f"overall_score_{timeframe}"
     overall_col = getattr(models.StockScore, column_name)
+    SM = models.SymbolMapping
 
-    # Only select the columns actually used by the response instead of the
-    # full ORM object.
-    stocks = db.query(models.StockScore.stock_symbol, overall_col).filter(
-        models.StockScore.stock_symbol.ilike(search_term)
-    ).limit(10).all()
+    # Only select the columns actually used by the response. Left join so a
+    # stock with no symbol_mapping row is still found by ticker.
+    stocks = (
+        db.query(models.StockScore.stock_symbol, overall_col, SM.company_name)
+        .outerjoin(SM, SM.stock_symbol == models.StockScore.stock_symbol)
+        .filter(or_(
+            models.StockScore.stock_symbol.ilike(pattern, escape="\\"),
+            SM.company_name.ilike(pattern, escape="\\"),
+            SM.aliases.ilike(pattern, escape="\\"),
+        ))
+        .order_by(
+            case((models.StockScore.stock_symbol.ilike(f"{escaped}%", escape="\\"), 0), else_=1),
+            overall_col.desc().nullslast(),
+            models.StockScore.stock_symbol,
+        )
+        .limit(10)
+        .all()
+    )
 
     return [{
         "symbol": row[0],
-        "overall_score": row[1]
+        "overall_score": row[1],
+        "company_name": row[2]
     } for row in stocks]
+
+# Static name index for on-device search (spec/capabilities/stock-search.md).
+# Must be registered before "/{symbol}/score" -- different segment count, so no
+# collision either way, but kept adjacent to /search for clarity.
+SEARCH_INDEX_SCHEMA = 1
+SEARCH_INDEX_CACHE_SECONDS = 300
+_search_index_cache = {"at": 0.0, "body": None, "etag": None}
+
+
+def _parse_aliases(raw, symbol):
+    if not raw:
+        return []
+    try:
+        val = json.loads(raw)
+        if isinstance(val, list):
+            return [str(a) for a in val]
+    except ValueError:
+        pass
+    logger.warning(f"search-index: malformed aliases for {symbol}; treating as empty")
+    return []
+
+
+def _curated_priorities() -> dict:
+    """{SYMBOL: priority} from the checked-in curated file (static config, not a
+    computation). A missing/malformed file means no priorities, logged."""
+    try:
+        return load_curated_file()[1]
+    except Exception as e:
+        logger.warning(f"search-index: curated priorities unavailable ({e}); using 0")
+        return {}
+
+
+def build_search_index_body(rows, priorities=None) -> bytes:
+    """rows: iterable of (symbol, company_name, aliases_text, news_tier).
+    Tuple: [symbol, name|null, aliases[], tier, priority]; priority (int, default
+    0, higher ranks first among equal match tiers) is per symbol. Clients must
+    accept 4-element tuples as priority 0."""
+    priorities = priorities if priorities is not None else {}
+    items = [
+        [sym, name, _parse_aliases(aliases, sym), tier, priorities.get(sym, 0)]
+        for sym, name, aliases, tier in sorted(rows, key=lambda r: r[0])
+    ]
+    return json.dumps(
+        {"schema": SEARCH_INDEX_SCHEMA, "items": items}, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
+
+
+def search_index_etag(body: bytes) -> str:
+    return '"' + hashlib.sha1(body).hexdigest() + '"'
+
+
+def _etag_matches(header: str, etag: str) -> bool:
+    if not header:
+        return False
+    tags = [t.strip() for t in header.split(",")]
+    return "*" in tags or any(t == etag or t == "W/" + etag for t in tags)
+
+
+@router.get("/search-index")
+def get_search_index(request: Request, db: Session = Depends(get_db)):
+    now = time.monotonic()
+    cache = _search_index_cache
+    if cache["body"] is None or now - cache["at"] > SEARCH_INDEX_CACHE_SECONDS:
+        SM = models.SymbolMapping
+        # Static read of symbol_mapping only: no stock_scores, no computation.
+        rows = db.query(SM.stock_symbol, SM.company_name, SM.aliases, SM.news_tier).all()
+        body = build_search_index_body(rows, _curated_priorities())
+        cache.update(at=now, body=body, etag=search_index_etag(body))
+
+    headers = {
+        "ETag": cache["etag"],
+        "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
+    }
+    if _etag_matches(request.headers.get("if-none-match", ""), cache["etag"]):
+        return Response(status_code=304, headers=headers)
+    return Response(content=cache["body"], media_type="application/json", headers=headers)
 
 @router.get("/{symbol}/score")
 def get_stock_score(
