@@ -16,7 +16,7 @@ import type { HoldingPeriod, PortfolioHoldingCreate } from '@/src/store/portfoli
 import type { ThemeTokens } from '@/src/theme/tokens';
 import { getBand, getBandColor } from '@/src/theme/score-band';
 import { searchStocks } from '@/src/api/stockService';
-import { withAlpha, todayISO } from './shared';
+import { todayISO } from './shared';
 
 interface AddHoldingModalProps {
   visible: boolean;
@@ -29,7 +29,7 @@ export function AddHoldingModal({ visible, onClose, tokens, onSubmit }: AddHoldi
   const styles = React.useMemo(() => createStyles(tokens), [tokens]);
 
   const [symbol, setSymbol] = useState('');
-  const [suggestions, setSuggestions] = useState<Array<{ symbol: string; overall_score: number }>>([]);
+  const [suggestions, setSuggestions] = useState<Array<{ symbol: string; overall_score: number | null }>>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [qty, setQty] = useState('');
   const [avgPrice, setAvgPrice] = useState('');
@@ -203,7 +203,7 @@ export function AddHoldingModal({ visible, onClose, tokens, onSubmit }: AddHoldi
             {suggestions.length > 0 && (
               <View style={styles.suggestionBox}>
                 {suggestions.map((item) => {
-                  const band = getBand(item.overall_score);
+                  const band = item.overall_score === null ? null : getBand(item.overall_score);
                   return (
                     <Pressable
                       key={item.symbol}
@@ -214,8 +214,8 @@ export function AddHoldingModal({ visible, onClose, tokens, onSubmit }: AddHoldi
                       }}
                     >
                       <Text style={styles.suggestionSymbol}>{item.symbol}</Text>
-                      <Text style={[styles.suggestionScore, { color: getBandColor(tokens, band) }]}>
-                        Score: {Math.round(item.overall_score)}
+                      <Text style={[styles.suggestionScore, { color: band ? getBandColor(tokens, band) : tokens.textTertiary }]}>
+                        {item.overall_score === null ? 'No score yet' : `Score: ${Math.round(item.overall_score)}`}
                       </Text>
                     </Pressable>
                   );
@@ -369,7 +369,10 @@ function createStyles(tokens: ThemeTokens) {
       padding: 4,
     },
     modalError: {
-      backgroundColor: withAlpha(tokens.negative, '22'),
+      // Sheet is secondarySurface; dark-theme small negative text may only sit on canvas/elevated (spec/ui.md contrast audit).
+      backgroundColor: tokens.elevatedSurface,
+      borderWidth: 1,
+      borderColor: tokens.negative + '4D',
       color: tokens.negative,
       padding: 12,
       borderRadius: 8,

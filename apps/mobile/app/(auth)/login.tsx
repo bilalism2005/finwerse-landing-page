@@ -12,7 +12,7 @@ import {
 import { useState, useMemo } from 'react';
 import { GoogleSignin, isSuccessResponse, isErrorWithCode, statusCodes } from '@react-native-google-signin/google-signin';
 import { useAuth } from '@finwerse/shared';
-import { useThemeTokens } from '../../src/store/themeStore';
+import { useThemeStore, useThemeTokens } from '../../src/store/themeStore';
 import type { ThemeTokens } from '../../src/theme/tokens';
 import { withAlphaFraction as withAlpha } from '../../src/theme/color';
 
@@ -28,7 +28,8 @@ GoogleSignin.configure({
 
 export default function LoginScreen() {
   const tokens = useThemeTokens();
-  const styles = useMemo(() => createStyles(tokens), [tokens]);
+  const mode = useThemeStore((s) => s.mode);
+  const styles = useMemo(() => createStyles(tokens, mode), [tokens, mode]);
 
   const [tab, setTab] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
@@ -202,7 +203,7 @@ export default function LoginScreen() {
   );
 }
 
-function createStyles(tokens: ThemeTokens) {
+function createStyles(tokens: ThemeTokens, mode: 'dark' | 'light') {
   return StyleSheet.create({
     container: {
       flex: 1,
@@ -274,11 +275,14 @@ function createStyles(tokens: ThemeTokens) {
     },
     // Inline error — contained, tokenized callout: low-opacity Negative-tinted fill holding
     // Negative-colored text. No retry action (spec/ui.md Login §5).
+    // Light theme: a tint over the tan canvas is only ~3.8:1 under negative text, so use solid
+    // elevatedSurface (6.35:1) with the tint moved to a 0x4D border. Dark keeps the tint (5.15:1).
     errorBox: {
-      backgroundColor: withAlpha(tokens.negative, 0.12),
+      backgroundColor: mode === 'light' ? tokens.elevatedSurface : withAlpha(tokens.negative, 0.12),
       borderRadius: 10,
-      paddingVertical: 12,
-      paddingHorizontal: 12,
+      paddingVertical: mode === 'light' ? 11 : 12, // 1px lighter in light: the border adds it back
+      paddingHorizontal: mode === 'light' ? 11 : 12,
+      ...(mode === 'light' ? { borderWidth: 1, borderColor: tokens.negative + '4D' } : null),
     },
     errorText: {
       color: tokens.negative,

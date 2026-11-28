@@ -136,8 +136,13 @@ export default function SentimentFeedScreen() {
                 // the tint closer to the (darker) canvas instead of the bright text, which
                 // raises contrast here -- but would LOWER it for the light-theme badges (a
                 // lighter canvas there), so this is scoped to dark-mode Bearish specifically.
-                backgroundColor: withAlpha(badge.color, badge.label === 'Bearish' && mode === 'dark' ? 0.118 : 0.15),
-                borderColor: withAlpha(badge.color, 0.35),
+                // Light theme: solid elevatedSurface (negative 6.35 / positive 6.41 / warning 6.38) with the
+                // semantic tint carried by the border; tints over the tan canvas were only ~3.7-3.85:1.
+                backgroundColor:
+                  mode === 'light'
+                    ? tokens.elevatedSurface
+                    : withAlpha(badge.color, badge.label === 'Bearish' ? 0.118 : 0.15),
+                borderColor: withAlpha(badge.color, mode === 'light' ? 0.3 : 0.35),
               },
             ]}
           >

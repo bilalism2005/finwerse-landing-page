@@ -11,7 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAnalyzerStore, CustomTradeInput, ImpulseTrade } from '../src/store/analyzerStore';
 import { IconSymbol } from '../components/ui/IconSymbol';
-import { useThemeTokens } from '../src/store/themeStore';
+import { useThemeStore, useThemeTokens } from '../src/store/themeStore';
 import type { ThemeTokens } from '../src/theme/tokens';
 import { withAlphaHex as withAlpha } from '../src/theme/color';
 
@@ -41,7 +41,8 @@ const SKELETON_TRADE_ROWS = [0, 1, 2];
 
 export default function ImpulseScreen() {
   const tokens = useThemeTokens();
-  const styles = useMemo(() => createStyles(tokens), [tokens]);
+  const mode = useThemeStore((s) => s.mode);
+  const styles = useMemo(() => createStyles(tokens, mode), [tokens, mode]);
   const { impulseTrades, totalCost, isLoading, error, fetchAnalyzerData, analyzeCustomTrades } = useAnalyzerStore();
   const [activeTab, setActiveTab] = useState<'custom' | 'portfolio'>('custom');
   const [formError, setFormError] = useState<string | null>(null);
@@ -328,9 +329,9 @@ export default function ImpulseScreen() {
             ))}
           </View>
         ) : showError ? (
-          <TouchableOpacity activeOpacity={0.85} style={styles.errorBox} onPress={handleRetry}>
+          <TouchableOpacity activeOpacity={0.85} style={styles.errorBox} onPress={handleRetry} accessibilityRole="button">
             <Text style={styles.errorText}>{errorCopy}</Text>
-            <Text style={styles.retryText}>Tap to Retry</Text>
+            <Text style={styles.retryText}>Tap to retry</Text>
           </TouchableOpacity>
         ) : (
           <View style={styles.resultsSection}>
@@ -431,7 +432,9 @@ export default function ImpulseScreen() {
 }
 
 
-function createStyles(tokens: ThemeTokens) {
+function createStyles(tokens: ThemeTokens, mode: 'dark' | 'light') {
+  // Light theme: negative text on its own tint over canvas is ~3.8:1; use solid elevatedSurface + 0x4D border.
+  const light = mode === 'light';
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: tokens.canvas },
     header: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 10 },
@@ -520,7 +523,7 @@ function createStyles(tokens: ThemeTokens) {
       marginBottom: 20,
     },
     summaryCardNegative: {
-      backgroundColor: withAlpha(tokens.negative, '22'),
+      backgroundColor: light ? tokens.elevatedSurface : withAlpha(tokens.negative, '22'),
       borderColor: withAlpha(tokens.negative, '4D'),
     },
     summaryCardNeutral: {
@@ -564,7 +567,8 @@ function createStyles(tokens: ThemeTokens) {
     rupeeCost: { fontSize: 15, fontWeight: '700', color: tokens.negative, marginTop: 2 },
     comparisonRow: {
       flexDirection: 'row',
-      backgroundColor: tokens.secondarySurface,
+      // canvas, not secondarySurface: outcomeLoss is small negative text (dark theme allows it on canvas/elevated only)
+      backgroundColor: tokens.canvas,
       borderRadius: 10,
       padding: 12,
       borderWidth: 1,
@@ -578,7 +582,7 @@ function createStyles(tokens: ThemeTokens) {
     outcomeLoss: { fontSize: 15, fontWeight: '700', color: tokens.negative },
     outcomeProfit: { fontSize: 15, fontWeight: '700', color: tokens.positive },
     noComparisonBox: {
-      backgroundColor: tokens.secondarySurface,
+      backgroundColor: tokens.canvas,
       borderRadius: 10,
       padding: 12,
       borderWidth: 1,
@@ -590,9 +594,11 @@ function createStyles(tokens: ThemeTokens) {
     skeletonCostBadge: { width: 80, height: 30, borderRadius: 6, backgroundColor: tokens.secondarySurface },
     skeletonComparisonRow: { height: 90, borderRadius: 10, backgroundColor: tokens.secondarySurface },
     formError: {
-      backgroundColor: withAlpha(tokens.negative, '22'),
+      backgroundColor: light ? tokens.elevatedSurface : withAlpha(tokens.negative, '22'),
+      borderWidth: light ? 1 : 0,
+      borderColor: tokens.negative + '4D',
       color: tokens.negative,
-      padding: 12,
+      padding: light ? 11 : 12, // border adds 1px in light
       borderRadius: 8,
       marginBottom: 12,
       fontSize: 13,

@@ -8,7 +8,7 @@ import { HoldingPeriod } from '@/src/store/portfolioStore';
 import { useChatStore } from '@/src/store/chatStore';
 import { useThemeStore, useThemeTokens } from '@/src/store/themeStore';
 import type { ThemeTokens } from '@/src/theme/tokens';
-import { getBand, getBandColor, getBadgeBackground, Band } from '@/src/theme/score-band';
+import { getBand, getBandColor, getBadgeBackground, getBadgeBorder, badgeInset, Band } from '@/src/theme/score-band';
 import { IconSymbol } from '@/components/ui/IconSymbol';
 
 const HORIZON_LABELS: Record<HoldingPeriod, string> = {
@@ -102,7 +102,7 @@ export default function HealthScreen() {
       <View key={item.stock_symbol} style={[styles.holdingRow, !isLast && styles.rowDivider]}>
         <View style={styles.holdingHeaderRow}>
           <Text style={styles.holdingSymbol}>{item.stock_symbol}</Text>
-          <View style={[styles.scoreBadge, { backgroundColor: band ? getBadgeBackground(tokens, band, mode) : tokens.secondarySurface }]}>
+          <View style={[styles.scoreBadge, { backgroundColor: band ? getBadgeBackground(tokens, band, mode) : tokens.secondarySurface, ...(band ? getBadgeBorder(tokens, band, mode) : null), ...(band ? badgeInset(getBadgeBorder(tokens, band, mode), 12, 4) : null) }]}>
             <Text style={[styles.scoreBadgeText, { color: band ? BAND_COLOR[band] : tokens.textTertiary }]}>
               {item.overall_score !== null ? Math.round(item.overall_score) : 'N/A'}
             </Text>

@@ -2,14 +2,12 @@
 // Source of truth: spec/ui.md → "Theming — Light Mode" (light) and
 // "Design System — Mobile Redesign" (dark). Pure data, no React.
 //
-// darkTheme.textTertiary/accent and lightTheme.positive/negative/warning were
-// retuned (2026-08-27, design audit) via actual WCAG relative-luminance
-// contrast math against every surface each token sits on as text -- not
-// picked by eye. Before changing any of these five values, recompute contrast
-// against canvas/elevatedSurface/secondarySurface in both themes; several of
-// these previously passed the one surface an audit happened to sample while
-// failing a different one it didn't (e.g. warning against canvas was 2.29:1,
-// worse than the 3.23:1 that was actually flagged).
+// Contrast values: spec/ui.md -> "Contrast audit 2026-11-28" (supersedes the
+// earlier 2026-08-27 audit claim). Every text token must reach 4.5:1 on canvas,
+// elevatedSurface and secondarySurface in both themes, except dark `negative`
+// on secondarySurface (3.72:1, waived: large/non-text only -- small dark-theme
+// negative text must sit on canvas or elevatedSurface). Before changing any hex,
+// recompute all three surfaces in both themes (re-runnable script: spec/ui.md).
 
 export interface ThemeTokens {
   canvas: string;
@@ -34,12 +32,12 @@ export const darkTheme: ThemeTokens = {
   dividerSubtle: '#3E434B',
   dividerStrong: '#4D5258',
   textPrimary: '#EEEEEE',
-  textSecondary: '#9EA2A8',
-  textTertiary: '#94989D',
+  textSecondary: '#C9CDD3',
+  textTertiary: '#B8BCC2',
   accent: '#00CED7',
   onAccent: '#222831',
   positive: '#B8F35A',
-  negative: '#FF6B67',
+  negative: '#FF8582',
   warning: '#FFB84D',
 };
 
@@ -51,8 +49,8 @@ export const lightTheme: ThemeTokens = {
   dividerStrong: '#C7B891',
   textPrimary: '#211F17',
   textSecondary: '#524C39',
-  textTertiary: '#655D46',
-  accent: '#5C6B2E',
+  textTertiary: '#5A533E',
+  accent: '#4B5824',
   onAccent: '#EEEEEE',
   positive: '#305F39',
   negative: '#953630',

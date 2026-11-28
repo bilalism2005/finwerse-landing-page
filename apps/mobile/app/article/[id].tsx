@@ -6,7 +6,7 @@ import { getArticleDetail, ArticleDetail } from '../../src/api/sentimentService'
 import { IconSymbol } from '../../components/ui/IconSymbol';
 import { useThemeStore, useThemeTokens } from '../../src/store/themeStore';
 import type { ThemeTokens } from '../../src/theme/tokens';
-import { getBand, getBandColor, getBadgeBackground, Band } from '../../src/theme/score-band';
+import { getBand, getBandColor, getBadgeBackground, getBadgeBorder, badgeInset, Band } from '../../src/theme/score-band';
 import { extractDomain } from '../../src/utils/url';
 
 // spec/ui.md Score hero: 3-way status pill mapping — same mapping as stock/[symbol].tsx,
@@ -116,7 +116,7 @@ export default function ArticleDetailScreen() {
                     <Text style={[styles.scoreValue, { color }]}>{numericScore}</Text>
                     <Text style={styles.scoreSuffix}> / 100</Text>
                   </View>
-                  <View style={[styles.statusPill, { backgroundColor: getBadgeBackground(tokens, band, mode) }]}>
+                  <View style={[styles.statusPill, { backgroundColor: getBadgeBackground(tokens, band, mode), ...getBadgeBorder(tokens, band, mode), ...badgeInset(getBadgeBorder(tokens, band, mode), 12, 8) }]}>
                     <View style={[styles.statusDot, { backgroundColor: color }]} />
                     <Text style={[styles.statusPillText, { color }]}>{BAND_STATUS_WORD[band]} sentiment</Text>
                   </View>

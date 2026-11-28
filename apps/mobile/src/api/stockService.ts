@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getSupabase } from '@finwerse/shared';
 import { apiClient } from './client';
 import { Timeframe } from '../store';
+import { coerceScore } from '../search/indexUtils';
 
 const CACHE_KEY_TOP_STOCKS = '@finwerse/top_stocks_cache_';
 
@@ -113,7 +114,7 @@ export async function getCachedTopStocks(
 export async function searchStocks(
   q: string,
   timeframe: Timeframe = 'short'
-): Promise<Array<{ symbol: string; overall_score: number }>> {
+): Promise<Array<{ symbol: string; overall_score: number | null }>> {
   if (!q || q.trim().length < 2) return [];
 
   const cleanQuery = q.trim().toUpperCase();
@@ -132,7 +133,7 @@ export async function searchStocks(
     if (!error && data) {
       return data.map((item: any) => ({
         symbol: item.stock_symbol,
-        overall_score: Number(item[colName]) || 0,
+        overall_score: coerceScore(item[colName]), // null stays null: row shows "No score yet"
       }));
     }
   } catch (err) {
@@ -142,7 +143,7 @@ export async function searchStocks(
   // 2. API Fallback
   try {
     const res = await apiClient.get(`/stocks/search?q=${encodeURIComponent(cleanQuery)}&timeframe=${timeframe}`);
-    return res.data || [];
+    return ((res.data || []) as any[]).map((r) => ({ symbol: r.symbol, overall_score: coerceScore(r.overall_score) }));
   } catch (e) {
     console.error('API search failed:', e);
     return [];

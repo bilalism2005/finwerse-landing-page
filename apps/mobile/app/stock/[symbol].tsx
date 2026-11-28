@@ -7,7 +7,7 @@ import { getStockDetailScore, StockScoreDetail } from '../../src/api/stockServic
 import { IconSymbol } from '../../components/ui/IconSymbol';
 import { useThemeStore, useThemeTokens } from '../../src/store/themeStore';
 import type { ThemeTokens } from '../../src/theme/tokens';
-import { getBand, getBandColor, getBadgeBackground, Band } from '../../src/theme/score-band';
+import { getBand, getBandColor, getBadgeBackground, getBadgeBorder, badgeInset, Band } from '../../src/theme/score-band';
 
 type PillarKey = 'technical' | 'safety' | 'sentiment';
 
@@ -195,7 +195,7 @@ export default function StockDetailScreen() {
               const band = getBand(data.overall);
               const color = getBandColor(tokens, band);
               return (
-                <View style={[styles.statusPill, { backgroundColor: getBadgeBackground(tokens, band, mode) }]}>
+                <View style={[styles.statusPill, { backgroundColor: getBadgeBackground(tokens, band, mode), ...getBadgeBorder(tokens, band, mode), ...badgeInset(getBadgeBorder(tokens, band, mode), 12, 8) }]}>
                   <View style={[styles.statusDot, { backgroundColor: color }]} />
                   <Text style={[styles.statusPillText, { color }]}>{BAND_STATUS_WORD[band]} momentum</Text>
                 </View>

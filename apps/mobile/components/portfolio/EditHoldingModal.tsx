@@ -14,7 +14,6 @@ import {
 } from 'react-native';
 import type { HoldingPeriod, PortfolioHolding, PortfolioHoldingUpdate } from '@/src/store/portfolioStore';
 import type { ThemeTokens } from '@/src/theme/tokens';
-import { withAlpha } from './shared';
 
 interface EditHoldingModalProps {
   visible: boolean;
@@ -228,7 +227,10 @@ function createStyles(tokens: ThemeTokens) {
       padding: 4,
     },
     modalError: {
-      backgroundColor: withAlpha(tokens.negative, '22'),
+      // Sheet is secondarySurface; dark-theme small negative text may only sit on canvas/elevated (spec/ui.md contrast audit).
+      backgroundColor: tokens.elevatedSurface,
+      borderWidth: 1,
+      borderColor: tokens.negative + '4D',
       color: tokens.negative,
       padding: 12,
       borderRadius: 8,

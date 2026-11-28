@@ -2,6 +2,7 @@
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
     "strict": true,
+    "allowImportingTsExtensions": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "paths": {
@@ -10,6 +11,16 @@
       ]
     }
   },
+  "exclude": [
+    "node_modules",
+    "babel.config.js",
+    "metro.config.js",
+    "jest.config.js",
+    "android",
+    "ios",
+    "src/search/*.test.ts",
+    "src/search/*.bench.ts"
+  ],
   "include": [
     "**/*.ts",
     "**/*.tsx",

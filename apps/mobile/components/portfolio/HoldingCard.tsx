@@ -2,6 +2,8 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { PortfolioHolding } from '@/src/store/portfolioStore';
 import type { ThemeTokens } from '@/src/theme/tokens';
+import { useThemeStore } from '@/src/store/themeStore';
+import { badgeInset, getBadgeBackground, getBadgeBorder } from '@/src/theme/score-band';
 import { withAlpha, formatRupees } from './shared';
 
 interface HoldingCardProps {
@@ -14,6 +16,13 @@ interface HoldingCardProps {
 
 function HoldingCardImpl({ item, tokens, onSell, onEdit, onDelete }: HoldingCardProps) {
   const styles = React.useMemo(() => createStyles(tokens), [tokens]);
+  const mode = useThemeStore((s) => s.mode);
+  // Dark-theme small negative text may not sit on a translucent tint (3.73:1 on elevated): use the solid red-badge background.
+  const deleteBg = getBadgeBackground(tokens, 'red', mode);
+  const deleteBorder = getBadgeBorder(tokens, 'red', mode);
+  // Light theme: positive/negative tints are replaced by solid elevatedSurface + 0x4D border (score-band.ts).
+  const sellBg = getBadgeBackground(tokens, 'green', mode);
+  const sellBorder = getBadgeBorder(tokens, 'green', mode);
 
   const isHeld = item.status === 'held';
   const totalInvested = item.quantity * item.avg_price;
@@ -85,7 +94,7 @@ function HoldingCardImpl({ item, tokens, onSell, onEdit, onDelete }: HoldingCard
       <View style={styles.cardActions}>
         {isHeld && (
           <Pressable
-            style={({ pressed }) => [styles.actionBtn, styles.sellBtn, pressed && styles.actionBtnPressed]}
+            style={({ pressed }) => [styles.actionBtn, styles.sellBtn, mode === 'light' && { backgroundColor: sellBg, ...sellBorder, ...badgeInset(sellBorder, 16, 8) }, pressed && styles.actionBtnPressed]}
             onPress={() => onSell(item)}
           >
             <Text style={styles.sellBtnText}>Mark as Sold</Text>
@@ -98,7 +107,7 @@ function HoldingCardImpl({ item, tokens, onSell, onEdit, onDelete }: HoldingCard
           <Text style={styles.actionBtnText}>Edit</Text>
         </Pressable>
         <Pressable
-          style={({ pressed }) => [styles.actionBtn, styles.deleteBtn, pressed && styles.actionBtnPressed]}
+          style={({ pressed }) => [styles.actionBtn, styles.deleteBtn, { backgroundColor: deleteBg, ...deleteBorder, ...badgeInset(deleteBorder, 16, 8) }, pressed && styles.actionBtnPressed]}
           onPress={() => onDelete(item.id, item.stock_symbol)}
         >
           <Text style={styles.deleteBtnText}>Delete</Text>
@@ -202,6 +211,8 @@ function createStyles(tokens: ThemeTokens) {
     actionBtn: {
       paddingHorizontal: 16,
       paddingVertical: 8,
+      minHeight: 44, // >= 44pt touch target
+      justifyContent: 'center',
       borderRadius: 8,
       backgroundColor: tokens.secondarySurface,
     },
