@@ -113,8 +113,30 @@ def validate_candle_sanity(symbol, date, open_p, high, low, close, volume):
 
 
 
-# Angel One limits: ~3 requests per second. We use 2.0s delay to be safe and avoid burst limits.
-ANGEL_ONE_DELAY = 2.0
+# Angel One allows ~3 requests/second. Pacing is done by one shared limiter
+# (AngelOneLimiter, below) -- there are no fixed sleeps on the Angel path
+# (spec/capabilities/batch-performance.md rules 4-6).
+ANGEL_ONE_MAX_RPS_DEFAULT = 3.0
+# Back-off applied to ALL callers after a 429-style response: 5 s, doubling on
+# consecutive 429s up to 30 s, reset on the next success.
+ANGEL_ONE_PENALTY_INITIAL = 5.0
+ANGEL_ONE_PENALTY_MAX = 30.0
+
+
+def angel_one_max_rps() -> float:
+    """ANGEL_ONE_MAX_RPS env knob (default 3). Invalid/non-positive -> default."""
+    raw = os.getenv("ANGEL_ONE_MAX_RPS")
+    if raw is None or not str(raw).strip():
+        return ANGEL_ONE_MAX_RPS_DEFAULT
+    try:
+        val = float(raw)
+        if val > 0 and math.isfinite(val):
+            return val
+    except ValueError:
+        pass
+    logger.warning(f"Invalid ANGEL_ONE_MAX_RPS={raw!r}; using default {ANGEL_ONE_MAX_RPS_DEFAULT}")
+    return ANGEL_ONE_MAX_RPS_DEFAULT
+
 
 class RateLimitException(Exception):
     pass
@@ -186,14 +208,168 @@ class IndianAPILimiter:
     def wait(self):
         # The lock is held across the sleep on purpose: concurrent callers
         # queue up and are released one at a time, min_interval apart.
+        # Returns the seconds spent blocked (for the limiter_wait stage timer).
+        waited = 0.0
         with self._lock:
             now = self._clock()
             if self._last is not None:
                 delta = now - self._last
                 if delta < self.min_interval:
-                    self._sleep(self.min_interval - delta)
+                    waited = self.min_interval - delta
+                    self._sleep(waited)
                     now = self._clock()
             self._last = now
+        return waited
+
+
+class AngelOneLimiter:
+    """Process-wide, thread-safe pacing for every Angel One HTTP request
+    (login/TOTP, each backfill page, each candle fetch). Same mechanism as
+    IndianAPILimiter (injectable clock/sleep, lock-guarded "next allowed
+    time"), plus penalize()/note_success() so a 429-style response pauses all
+    callers together. min_interval = 1 / ANGEL_ONE_MAX_RPS."""
+
+    def __init__(self, max_rps: float = None, clock=time.monotonic, sleep=time.sleep,
+                 penalty_initial: float = ANGEL_ONE_PENALTY_INITIAL,
+                 penalty_max: float = ANGEL_ONE_PENALTY_MAX):
+        rps = angel_one_max_rps() if max_rps is None else max_rps
+        self.min_interval = 1.0 / rps
+        self._clock = clock
+        self._sleep = sleep
+        self._penalty_initial = penalty_initial
+        self._penalty_max = penalty_max
+        self._queue_lock = threading.Lock()   # callers are released one at a time
+        self._state_lock = threading.Lock()   # guards _next_allowed / _penalty
+        self._next_allowed = None
+        self._penalty = 0.0
+
+    def wait(self) -> float:
+        """Block until this caller may issue a request. Returns seconds waited."""
+        waited = 0.0
+        with self._queue_lock:
+            while True:
+                now = self._clock()
+                with self._state_lock:
+                    target = self._next_allowed
+                if target is None or now >= target:
+                    break
+                delay = target - now
+                waited += delay
+                # Sleep outside the state lock so penalize() is never blocked;
+                # re-check after waking in case a penalty arrived meanwhile.
+                self._sleep(delay)
+            with self._state_lock:
+                nxt = self._clock() + self.min_interval
+                if self._next_allowed is None or nxt > self._next_allowed:
+                    self._next_allowed = nxt
+        return waited
+
+    def penalize(self) -> float:
+        """A 429-style response was seen: push the next-allowed time out for
+        every caller. 5 s, doubling on consecutive 429s, capped at 30 s.
+        Returns the penalty applied."""
+        with self._state_lock:
+            self._penalty = self._penalty_initial if self._penalty <= 0 else min(self._penalty * 2, self._penalty_max)
+            until = self._clock() + self._penalty
+            if self._next_allowed is None or until > self._next_allowed:
+                self._next_allowed = until
+            return self._penalty
+
+    def note_success(self):
+        with self._state_lock:
+            self._penalty = 0.0
+
+
+# ---------------------------------------------------------------------------
+# Stage timing (spec/capabilities/batch-performance.md rules 1-3)
+# ---------------------------------------------------------------------------
+TIMING_STAGES = ("angel_fetch", "limiter_wait", "candle_load", "compute", "db_write", "external")
+_timing_ctx = threading.local()
+
+
+def record_limiter_wait(seconds: float):
+    """Attribute time blocked in a rate limiter to the current stock's timer
+    (no-op outside a timed stock)."""
+    timer = getattr(_timing_ctx, "timer", None)
+    if timer is not None and seconds:
+        timer.add_limiter_wait(seconds)
+
+
+class StockTimer:
+    """Wall-clock per stage for one stock. Exactly one stage is current at a
+    time; time blocked in a limiter is reported under `limiter_wait` and
+    excluded from the stage it occurred in. Adds no DB queries and no sleeps."""
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._start = clock()
+        self.stages = {s: 0.0 for s in TIMING_STAGES}
+        self._current = None
+        self._stage_start = None
+        self._wait_in_stage = 0.0
+        self.candles_loaded = 0
+        self.hist_rows_saved = 0
+        self.total = 0.0
+
+    def enter(self, stage: str):
+        """Close the current stage (if any) and open `stage`."""
+        self._close()
+        self._current = stage
+        self._stage_start = self._clock()
+        self._wait_in_stage = 0.0
+
+    def _close(self):
+        if self._current is not None:
+            elapsed = self._clock() - self._stage_start
+            self.stages[self._current] += max(elapsed - self._wait_in_stage, 0.0)
+            self._current = None
+
+    def add_limiter_wait(self, seconds: float):
+        self.stages["limiter_wait"] += seconds
+        self._wait_in_stage += seconds
+
+    def finish(self):
+        self._close()
+        self.total = self._clock() - self._start
+        return self
+
+
+def format_stock_timing(symbol: str, status: str, t: StockTimer) -> str:
+    s = t.stages
+    return (
+        f"STOCK_TIMING symbol={symbol} status={status} total={t.total:.2f}s "
+        f"angel_fetch={s['angel_fetch']:.2f}s limiter_wait={s['limiter_wait']:.2f}s "
+        f"candle_load={s['candle_load']:.2f}s compute={s['compute']:.2f}s "
+        f"db_write={s['db_write']:.2f}s external={s['external']:.2f}s "
+        f"candles_loaded={t.candles_loaded} hist_rows_saved={t.hist_rows_saved}"
+    )
+
+
+def _percentile(sorted_vals, pct: float) -> float:
+    """Nearest-rank percentile of an already-sorted list (0.0 if empty)."""
+    if not sorted_vals:
+        return 0.0
+    rank = max(math.ceil(pct / 100.0 * len(sorted_vals)), 1)
+    return sorted_vals[min(rank, len(sorted_vals)) - 1]
+
+
+def format_batch_summary(job: str, wall: float, processed: int, skipped: int, failed: int,
+                         rate_limited: int, time_budget_stopped: bool, workers: int,
+                         tail_mode: str, timers, commit: str = None) -> str:
+    parts = [
+        f"BATCH_SUMMARY job={job} wall={wall:.1f}s stocks_processed={processed} skipped={skipped} "
+        f"failed={failed} rate_limited={rate_limited} time_budget_stopped={str(bool(time_budget_stopped)).lower()} "
+        f"workers={workers} tail_mode={tail_mode}"
+    ]
+    for stage in TIMING_STAGES:
+        vals = sorted(t.stages[stage] for t in timers)
+        parts.append(
+            f"{stage}_sum={sum(vals):.1f}s {stage}_p50={_percentile(vals, 50):.2f}s "
+            f"{stage}_p95={_percentile(vals, 95):.2f}s {stage}_max={(vals[-1] if vals else 0.0):.2f}s"
+        )
+    if commit:
+        parts.append(f"commit={commit}")
+    return " ".join(parts)
 
 
 @dataclass
@@ -395,10 +571,15 @@ class BatchProcessor:
         self._groq_sentiment_circuit_open = False
         # One limiter for the whole process: >= 1.0 s between any two IndianAPI requests.
         self._indianapi_limiter = IndianAPILimiter()
+        # One limiter for every Angel One request (login, backfill pages, candle fetches).
+        self._angel_limiter = AngelOneLimiter()
         # Monthly quota counter (mirror of api_usage; authoritative copy is the DB row).
         self._usage_period = None
         self._usage_calls = 0
         self._cap_warned = False
+        # Per-stock timers/statuses of this run, for BATCH_SUMMARY.
+        self.stock_timers = []
+        self.stock_statuses = []
 
     # ---- IndianAPI usage counter / monthly hard stop -------------------------
     @staticmethod
@@ -467,7 +648,7 @@ class BatchProcessor:
         if self._indianapi_circuit_open:
             return None, ("RATE_LIMITED" if self._indianapi_circuit_opened_by_429 else "FAILED")
 
-        self._indianapi_limiter.wait()
+        record_limiter_wait(self._indianapi_limiter.wait())
         data = None
         error = None
         try:
@@ -523,6 +704,21 @@ class BatchProcessor:
                 f"(FinVADER's own score is still used for ambiguous/disagreement cases when this is open)."
             )
 
+    def _angel_login(self):
+        """Angel One login/TOTP, paced by the shared limiter."""
+        record_limiter_wait(self._angel_limiter.wait())
+        self.angel_client.login()
+
+    def _angel_candle_request(self, token, interval, from_date, to_date):
+        """One getCandleData HTTP request, paced by the shared limiter."""
+        record_limiter_wait(self._angel_limiter.wait())
+        return self.angel_client.get_historical_candles(
+            symboltoken=token,
+            interval=interval,
+            from_date=from_date,
+            to_date=to_date
+        )
+
     @retry(
         wait=wait_exponential(multiplier=1, min=2, max=10),
         stop=stop_after_attempt(5),
@@ -530,32 +726,25 @@ class BatchProcessor:
         after=handle_httpx_errors
     )
     def fetch_angel_candles(self, token, interval, from_date, to_date):
-        time.sleep(ANGEL_ONE_DELAY)
-        res = self.angel_client.get_historical_candles(
-            symboltoken=token, 
-            interval=interval, 
-            from_date=from_date, 
-            to_date=to_date
-        )
-        
+        res = self._angel_candle_request(token, interval, from_date, to_date)
+
         # Check if the token has expired
         if isinstance(res, dict) and (res.get('errorCode') == 'AG8001' or res.get('message') == 'Invalid Token'):
             logger.warning("Angel One session token expired (AG8001). Re-authenticating...")
-            self.angel_client.login()  # Force login to refresh jwt_token
+            self._angel_login()  # Force login to refresh jwt_token
             # Retry request once
-            res = self.angel_client.get_historical_candles(
-                symboltoken=token, 
-                interval=interval, 
-                from_date=from_date, 
-                to_date=to_date
-            )
+            res = self._angel_candle_request(token, interval, from_date, to_date)
 
         if not res or not res.get('status'):
             msg = str(res.get('message', '')) if res else 'Empty response'
             if res and ("Too Many Requests" in str(res) or "403" in msg or "429" in msg or res.get('errorcode') == 'AB1010'):
+                # Pause every caller, not just this retry (spec rule 6).
+                penalty = self._angel_limiter.penalize()
+                logger.warning(f"Angel One rate limit: pausing all Angel requests for {penalty:.0f}s")
                 raise RateLimitException(f"Angel One Rate Limit Hit: {msg}")
             logger.error(f"Angel One Error: {res}")
             return None
+        self._angel_limiter.note_success()
         return res.get('data')
 
 
@@ -620,17 +809,34 @@ class BatchProcessor:
             return combined
 
     def process_stock(self, mapping: models.SymbolMapping, action: "StockAction" = None):
+        """Process one stock with per-stage timing. Emits one STOCK_TIMING line
+        (also when the stock raises, with status=FAILED), records the timer on
+        self.stock_timers for the BATCH_SUMMARY, and returns the stock's
+        data_status."""
+        timer = StockTimer()
+        _timing_ctx.timer = timer
+        # Read before the try: after a failed DB transaction, touching an expired
+        # ORM attribute in the finally could raise and mask the real error.
+        symbol = mapping.stock_symbol
+        status = "FAILED"  # replaced on normal return; stays FAILED if it raises
+        try:
+            status = self._process_stock_impl(mapping, action, timer)
+            return status
+        finally:
+            _timing_ctx.timer = None
+            timer.finish()
+            self.stock_timers.append(timer)
+            self.stock_statuses.append(status)
+            logger.info(format_stock_timing(symbol, status, timer))
+
+    def _process_stock_impl(self, mapping: models.SymbolMapping, action: "StockAction", timer: "StockTimer"):
         logger.info(f"Processing {mapping.stock_symbol}...")
         data_status = "SUCCESS"
-        # Tracks whether Angel One was actually called this run, so the
-        # end-of-function rate-limit pause isn't paid on stocks served entirely
-        # from cache. (IndianAPI pacing is handled by the shared limiter.)
-        did_external_fetch = False
 
         # 1. Fetch/Update Daily Candle Data in Database Cache
+        timer.enter("angel_fetch")
         if not self.angel_client.jwt_token:
-            did_external_fetch = True
-            self.angel_client.login()
+            self._angel_login()
             
         now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
         
@@ -660,7 +866,6 @@ class BatchProcessor:
                     from_date_str = from_date_obj.strftime("%Y-%m-%d %H:%M")
                     
                     logger.info(f"Fetching candles from {from_date_str} to {to_date_str}...")
-                    did_external_fetch = True
                     daily_data = self.fetch_angel_candles(mapping.angel_token, "ONE_DAY", from_date_str, to_date_str)
                     
                     if not daily_data or len(daily_data) == 0:
@@ -711,7 +916,6 @@ class BatchProcessor:
                         break
                         
                     current_to_date = earliest_date - timedelta(days=1)
-                    time.sleep(1.0)
                     
                 logger.info(f"Finished backfill. Total candles fetched/processed: {total_candles_fetched}")
             else:
@@ -735,7 +939,6 @@ class BatchProcessor:
                     to_date_str = now.strftime("%Y-%m-%d %H:%M")
                     
                     logger.info(f"Fetching incremental candles (Missing trading days: {missing_trading_days}) from {from_date_str} to {to_date_str}...")
-                    did_external_fetch = True
                     recent_data = self.fetch_angel_candles(mapping.angel_token, "ONE_DAY", from_date_str, to_date_str)
                 
                 if recent_data:
@@ -810,6 +1013,7 @@ class BatchProcessor:
             self.db.rollback()
 
         # Load ALL daily candles from the database to build weekly/monthly and compute scores
+        timer.enter("candle_load")
         db_candles = self.db.query(models.StockCandle).filter(
             models.StockCandle.stock_symbol == mapping.stock_symbol,
             models.StockCandle.timeframe == 'D'
@@ -820,6 +1024,8 @@ class BatchProcessor:
             tech_scores = {"short": 0.0, "medium": 0.0, "long": 0.0}
             df_daily = None
         else:
+            timer.candles_loaded = len(db_candles)
+            timer.enter("compute")
             daily_list = []
             for c in db_candles:
                 daily_list.append({
@@ -859,6 +1065,7 @@ class BatchProcessor:
             
             # To avoid overwriting thousands of unchanged historical scores over WAN on every run,
             # we only upsert scores starting from our incremental fetch boundary (minus a 5-day buffer).
+            timer.enter("db_write")
             affected_from_date = None
             if max_candle:
                 affected_from_date = last_date - timedelta(days=5)
@@ -900,6 +1107,7 @@ class BatchProcessor:
             if score_inserts:
                 self.db.bulk_save_objects(score_inserts)
             self.db.commit()
+            timer.hist_rows_saved = saved_count
             logger.info(f"Saved {saved_count} new historical scores for {mapping.stock_symbol}.")
             
             # --- Save Raw Indicator Values ---
@@ -976,6 +1184,7 @@ class BatchProcessor:
         # The IndianAPI plan (which stocks get a /stock news check and/or the
         # 6-request fundamentals bundle today) was decided up front in run()
         # from the daily allowance; here we only execute it for this stock.
+        timer.enter("external")
         action = action or StockAction()
         tier = _tier_of(mapping)
         safety_scores = {"scores": {"short": 50.0, "medium": 50.0, "long": 50.0}, "metrics": {}}
@@ -1198,6 +1407,7 @@ class BatchProcessor:
         overall_long = compute_overall_score(tech_scores['long'], safety_scores['scores']['long'], sentiment_scores['long'] if sentiment_scores['long'] != "Not Available" else None, 'long')
 
         # 5. Save Scores to DB
+        timer.enter("db_write")
         score_record = self.db.query(models.StockScore).filter(models.StockScore.stock_symbol == mapping.stock_symbol).first()
         if not score_record:
             score_record = models.StockScore(stock_symbol=mapping.stock_symbol)
@@ -1243,11 +1453,8 @@ class BatchProcessor:
             fund_record.updated_at = datetime.now(timezone.utc)
 
         self.db.commit()
-        if did_external_fetch:
-            logger.info(f"Successfully processed {mapping.stock_symbol}. Sleeping 3s to respect API rate limits...")
-            time.sleep(3.0)
-        else:
-            logger.info(f"Successfully processed {mapping.stock_symbol} entirely from cache -- no external API calls made, skipping rate-limit pause.")
+        logger.info(f"Successfully processed {mapping.stock_symbol} (status={data_status}).")
+        return data_status
 
 
     def _load_plan_inputs(self, mappings):
@@ -1297,8 +1504,11 @@ class BatchProcessor:
         return plan
 
     def run(self, skip_computed_today: bool = True):
-        logger.info("Starting Batch Processing Loop...")
+        logger.info(f"Starting Batch Processing Loop... commit={os.getenv('RENDER_GIT_COMMIT') or 'unknown'}")
         run_started_at = datetime.now(timezone.utc)
+        run_clock_start = time.monotonic()
+        self.stock_timers = []
+        self.stock_statuses = []
         mappings = self.db.query(models.SymbolMapping).all()
         logger.info(f"Found {len(mappings)} total stocks in symbol_mapping.")
 
@@ -1333,27 +1543,48 @@ class BatchProcessor:
         critical_error_count = 0
         time_budget_stopped = False
 
-        for idx, mapping in pending:
-            elapsed = datetime.now(timezone.utc) - run_started_at
-            if elapsed >= RUN_TIME_BUDGET:
-                remaining = len(mappings) - idx + 1
-                logger.warning(
-                    f"Time budget of {RUN_TIME_BUDGET} exceeded after {processed_count} stocks processed "
-                    f"({elapsed} elapsed) -- stopping early to leave headroom for the alerts/filings "
-                    f"steps and avoid Render's 12h cron hard kill. Remaining stocks left unprocessed "
-                    f"this run; they'll be first in line next run since they were never computed today."
-                )
-                time_budget_stopped = True
-                break
+        try:
+            for idx, mapping in pending:
+                elapsed = datetime.now(timezone.utc) - run_started_at
+                if elapsed >= RUN_TIME_BUDGET:
+                    remaining = len(mappings) - idx + 1
+                    logger.warning(
+                        f"Time budget of {RUN_TIME_BUDGET} exceeded after {processed_count} stocks processed "
+                        f"({elapsed} elapsed) -- stopping early to leave headroom for the alerts/filings "
+                        f"steps and avoid Render's 12h cron hard kill. Remaining stocks left unprocessed "
+                        f"this run; they'll be first in line next run since they were never computed today."
+                    )
+                    time_budget_stopped = True
+                    break
 
+                try:
+                    logger.info(f"[{idx}/{len(mappings)}] Processing {mapping.stock_symbol}...")
+                    self.process_stock(mapping, plan.actions.get(mapping.stock_symbol))
+                    processed_count += 1
+                except Exception as e:
+                    critical_error_count += 1
+                    logger.error(f"Critical error processing {mapping.stock_symbol}: {e}")
+                    self.db.rollback()
+        finally:
+            # Always emitted, including on an early stop or an unexpected crash.
             try:
-                logger.info(f"[{idx}/{len(mappings)}] Processing {mapping.stock_symbol}...")
-                self.process_stock(mapping, plan.actions.get(mapping.stock_symbol))
-                processed_count += 1
-            except Exception as e:
-                critical_error_count += 1
-                logger.error(f"Critical error processing {mapping.stock_symbol}: {e}")
-                self.db.rollback()
+                logger.info(format_batch_summary(
+                    job="daily_batch",
+                    wall=time.monotonic() - run_clock_start,
+                    processed=processed_count,
+                    skipped=skipped_count,
+                    # a stock that raises is recorded FAILED by process_stock, so critical errors are already included
+                    failed=sum(1 for st in self.stock_statuses if st == "FAILED"),
+                    rate_limited=sum(1 for st in self.stock_statuses if st == "RATE_LIMITED"),
+                    time_budget_stopped=time_budget_stopped,
+                    workers=1,
+                    tail_mode="off",
+                    timers=self.stock_timers,
+                    commit=os.getenv("RENDER_GIT_COMMIT") or "unknown",
+                ))
+            except Exception as summary_err:
+                # Never let a reporting bug mask a loop exception or crash the run.
+                logger.error(f"BATCH_SUMMARY formatting failed: {summary_err}")
 
         logger.info(
             f"Batch Processing Loop Complete. "

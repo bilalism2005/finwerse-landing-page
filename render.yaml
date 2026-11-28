@@ -70,6 +70,9 @@ services:
     buildCommand: pip install -r requirements.txt
     startCommand: python -m scripts.run_daily_batch
     schedule: "15 10 * * 1-5"
+    # Batch crons deploy only by deliberate manual deploy: a push mid-run appears to kill the running batch
+    # (spec/capabilities/batch-performance.md rules 38-39). Mirror in dashboard: Settings > Build & Deploy > Auto-Deploy: No.
+    autoDeployTrigger: 'off'
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.2
@@ -103,6 +106,9 @@ services:
     buildCommand: pip install -r requirements.txt
     startCommand: python -m scripts.run_daily_batch
     schedule: "15 10 * * 1-5"
+    # Batch crons deploy only by deliberate manual deploy: a push mid-run appears to kill the running batch
+    # (spec/capabilities/batch-performance.md rules 38-39). Mirror in dashboard: Settings > Build & Deploy > Auto-Deploy: No.
+    autoDeployTrigger: 'off'
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.2
