@@ -15,7 +15,7 @@ spec/                 ← The product (you read & edit this)
   roadmap.md       ← Purpose, goals, success criteria, build status, next increments
   architecture.md  ← System design, layers, data flow, and the chosen ## Stack
   agent.md         ← The Ask AI Chatbot's tool-calling design (finwerse's only agentic surface)
-  data.md          ← Data schema (10 tables, derived from apps/api/models.py)
+  data.md          ← Data schema (12 tables, derived from apps/api/models.py)
   api.md           ← REST surface (derived from apps/api/routers/*.py)
   ui.md            ← Web + mobile screens
   capabilities/    ← One file per discrete capability (9 files)

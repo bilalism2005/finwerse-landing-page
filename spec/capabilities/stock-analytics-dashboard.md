@@ -26,12 +26,14 @@ Lets a user search or browse any tracked NSE stock and see its four precomputed 
 ## Business Rules
 - No live price / day-change shown on dashboard or search dropdown (V1 scope decision, deliberate)
 - Scores are read-only, never computed live — precomputed daily batch is the only writer
+- Safety is recombined daily from stored fundamentals components plus fresh price-driven indicators (52W High Gap, PE rescaled to latest close, RVOL); the fundamentals themselves refresh only every 90 days, and `GET /stocks/{symbol}/score` exposes `safety_as_of` + `sentiment_available` so staleness/absence is visible — see `spec/capabilities/daily-batch-data-refresh.md`
 - Same -100..+100 scale and Red<40/Amber41-65/Green66-100 color bands apply everywhere this data is shown
 
 ## Success Criteria
 - [x] `GET /stocks/top` returns a valid ranked list for every score_type × timeframe combination
 - [x] `GET /stocks/search` returns matches for partial symbol queries (min 2 chars)
 - [x] `GET /stocks/{symbol}/score` returns all 4 scores for the requested timeframe or 404s cleanly
+- [ ] `GET /stocks/{symbol}/score` additionally returns `safety_as_of` (nullable datetime) and `sentiment_available` (bool), with all prior fields unchanged
 - [ ] AI Summary icon on StockDetail correctly pre-loads chatbot context (not verified during this migration — confirm against `apps/web`/`apps/mobile` UI code)
 
 ## Known Gaps / Future Work (mobile Stock Detail redesign, 2026-08-25; stub sections removed 2026-08-26)

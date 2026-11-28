@@ -33,7 +33,10 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 ### `GET /stocks/{symbol}/score`
 **Purpose:** Full score breakdown for one stock — backs StockDetail.
 **Query params:** `timeframe` (required)
-**Response:** `{"symbol", "timeframe", "overall", "technical", "safety", "sentiment", "last_updated"}`
+**Response:** `{"symbol", "timeframe", "overall", "technical", "safety", "sentiment", "last_updated", "safety_as_of", "sentiment_available"}`
+- `safety_as_of` (added 2026-11-28, additive): ISO datetime = `stock_fundamentals.updated_at` — when the stock's fundamentals were last genuinely refreshed. `null` if the stock has no `stock_fundamentals` row or its `safety_components` is NULL (no real refresh yet; the Safety score is then a carried-forward/neutral value). Safety is recombined daily with fresh price-driven indicators, so `last_updated` (daily) and `safety_as_of` (up to ~90 days old) intentionally differ.
+- `sentiment_available` (added 2026-11-28, additive): `true` iff the requested timeframe's `sentiment` value is not `"Not Available"` (e.g. tier-3 stocks, which get no news checks, or no articles in the window).
+- Both are plain reads of stored values; no request-time computation. All pre-existing fields are unchanged — no breaking change, `apps/mobile` needs no change.
 **Error cases:** `404` if symbol not found.
 
 ### `POST /portfolio/holdings` (auth required)

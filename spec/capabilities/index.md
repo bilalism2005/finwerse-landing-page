@@ -16,6 +16,8 @@ A capability is a single, discrete action or behavior finwerse performs. Example
 | Alerts | [alerts.md](alerts.md) | Built (1 known gap — see file) |
 | Impulse Analyzer | [impulse-analyzer.md](impulse-analyzer.md) | Built (1 known gap — see file) |
 | Sentiment Feed | [sentiment-feed.md](sentiment-feed.md) | Built |
+| Daily Batch Data Refresh (IndianAPI quota governance; supports all scoring capabilities) | [daily-batch-data-refresh.md](daily-batch-data-refresh.md) | Spec'd 2026-11-28, not yet built |
+| Batch Performance (Part 2 of the daily batch: timing, rate limiter, technical tail mode, concurrency, split cron) | [batch-performance.md](batch-performance.md) | Spec'd 2026-11-28, not yet built |
 | Chart Analyzer | [chart-analyzer.md](chart-analyzer.md) | Not built — placeholder only |
 
 See `spec/roadmap.md` → Build Status for the full picture including drift found during this migration (2026-08-23).
