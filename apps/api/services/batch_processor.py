@@ -17,6 +17,7 @@ import httpx
 
 import models
 from services import tail_mode
+from services.batch_runs import JOB_PRICES, JOB_NEWS
 from services.data_fetcher import AngelOneClient, IndianAPIClient
 from config.holidays import get_trading_days_between
 from services.scoring import (
@@ -406,6 +407,28 @@ def format_batch_summary(job: str, wall: float, processed: int, skipped: int, fa
     return " ".join(parts)
 
 
+def build_batch_summary_dict(job: str, wall: float, processed: int, skipped: int, failed: int,
+                             rate_limited: int, time_budget_stopped: bool, workers: int,
+                             tail_mode: str, timers, commit: str = None) -> dict:
+    """The BATCH_SUMMARY payload as a JSON-able dict (stored in batch_runs.summary,
+    rule 3/32): wall seconds, per-stage sum/p50/p95/max, workers, tail_mode, commit SHA."""
+    stages = {}
+    for stage in TIMING_STAGES:
+        vals = sorted(t.stages[stage] for t in timers)
+        stages[stage] = {
+            "sum": round(sum(vals), 3), "p50": round(_percentile(vals, 50), 3),
+            "p95": round(_percentile(vals, 95), 3), "max": round(vals[-1] if vals else 0.0, 3),
+        }
+    return {
+        "job": job, "wall_seconds": round(wall, 1), "stocks_processed": processed, "skipped": skipped,
+        "failed": failed, "rate_limited": rate_limited, "time_budget_stopped": bool(time_budget_stopped),
+        "workers": workers, "tail_mode": tail_mode,
+        "tail_stocks": sum(1 for t in timers if t.tail == "on"),
+        "tail_fallbacks": sum(1 for t in timers if t.tail_fallback),
+        "stages": stages, "commit": commit,
+    }
+
+
 @dataclass
 class StockAction:
     """What the plan admitted for one stock today. `news` = a /stock news check
@@ -602,6 +625,90 @@ class StockSnapshot:
     angel_token: str = None
     news_tier: int = 3
     last_news_check: datetime = None
+    # Per-job skip decisions (rule 29), made once in run(): which stage(s) this stock needs.
+    run_prices: bool = True
+    run_news: bool = True
+
+
+# ---------------------------------------------------------------------------
+# Split-job helpers (spec/capabilities/batch-performance.md rules 25-29, 35)
+# ---------------------------------------------------------------------------
+JOB_COMBINED = "daily_batch"   # the sequential rollback path (scripts/run_daily_batch.py)
+FRESH_WINDOW = timedelta(hours=20)  # per-job skip / technical-freshness window (rules 27, 29)
+RECENT_CANDLES_LIMIT = 300     # Job B: ORDER BY date DESC LIMIT 300 (rule 8)
+RUNNING_HEARTBEAT_POLL_SECONDS = 30.0  # main loop wakes at least this often to heartbeat
+
+PRICES_JOB_TIME_BUDGET_DEFAULT_MIN = 180
+NEWS_JOB_TIME_BUDGET_DEFAULT_MIN = 240
+NEWS_JOB_MAX_WAIT_DEFAULT_MIN = 120
+
+
+def _minutes_env(name: str, default: int) -> timedelta:
+    raw = os.getenv(name)
+    if raw is None or not str(raw).strip():
+        return timedelta(minutes=default)
+    try:
+        val = float(raw)
+        if val > 0 and math.isfinite(val):
+            return timedelta(minutes=val)
+    except ValueError:
+        pass
+    logger.warning(f"Invalid {name}={raw!r}; using default {default} minutes")
+    return timedelta(minutes=default)
+
+
+def prices_job_time_budget() -> timedelta:
+    """PRICES_JOB_TIME_BUDGET_MINUTES (default 180): Job A self-stop."""
+    return _minutes_env("PRICES_JOB_TIME_BUDGET_MINUTES", PRICES_JOB_TIME_BUDGET_DEFAULT_MIN)
+
+
+def news_job_time_budget() -> timedelta:
+    """NEWS_JOB_TIME_BUDGET_MINUTES (default 240): Job B self-stop, including its wait for Job A."""
+    return _minutes_env("NEWS_JOB_TIME_BUDGET_MINUTES", NEWS_JOB_TIME_BUDGET_DEFAULT_MIN)
+
+
+def news_job_max_wait() -> timedelta:
+    """NEWS_JOB_MAX_WAIT_FOR_PRICES_MINUTES (default 120): Job B's maximum wait for Job A."""
+    return _minutes_env("NEWS_JOB_MAX_WAIT_FOR_PRICES_MINUTES", NEWS_JOB_MAX_WAIT_DEFAULT_MIN)
+
+
+def is_fresh(ts, now_utc: datetime, window: timedelta = FRESH_WINDOW) -> bool:
+    """True iff `ts` is within `window` of `now_utc` (tz-naive values are taken as UTC)."""
+    if ts is None:
+        return False
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return ts >= now_utc - window
+
+
+def merge_data_status(technical_status, technical_computed_at, b_status: str, now_utc: datetime) -> str:
+    """Rule 27: worst(Job A's technical_status, Job B's outcome), FAILED > RATE_LIMITED > SUCCESS.
+    Job A's contribution counts only if technical_computed_at is within 20 h; a stock
+    Job A did not process this cycle (stale/NULL) contributes FAILED."""
+    if is_fresh(technical_computed_at, now_utc) and technical_status in _STATUS_RANK:
+        tech = technical_status
+    else:
+        tech = "FAILED"
+    return _worse_status(b_status, tech)
+
+
+def build_technical_upsert(symbol: str, tech_scores: dict, technical_status: str, now_utc: datetime):
+    """Job A's ONLY write to stock_scores: a keyed upsert of technical_score_*,
+    technical_computed_at and technical_status. The ON CONFLICT DO UPDATE set never
+    includes safety/sentiment/overall/data_status/computed_at. A brand-new row is
+    inserted with computed_at explicitly NULL (so Job B, whose skip check is
+    computed_at within 20 h, does not skip it)."""
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    technical = {
+        "technical_score_short": tech_scores["short"],
+        "technical_score_medium": tech_scores["medium"],
+        "technical_score_long": tech_scores["long"],
+        "technical_computed_at": now_utc,
+        "technical_status": technical_status,
+    }
+    return pg_insert(models.StockScore).values(
+        stock_symbol=symbol, computed_at=None, **technical
+    ).on_conflict_do_update(index_elements=["stock_symbol"], set_=technical)
 
 
 def assemble_sentiment_scores(raw_articles, now) -> dict:
@@ -657,6 +764,10 @@ class BatchProcessor:
         # Per-stock timers/statuses of this run, for BATCH_SUMMARY.
         self.stock_timers = []
         self.stock_statuses = []
+        # Which stage(s) run() executes: JOB_COMBINED (A then B per stock, the
+        # run_daily_batch.py rollback path), JOB_PRICES (Job A) or JOB_NEWS (Job B).
+        self._job = JOB_COMBINED
+        self._time_budget = RUN_TIME_BUDGET
 
     @property
     def db(self):
@@ -965,8 +1076,33 @@ class BatchProcessor:
                 self.stock_statuses.append(status)
             logger.info(format_stock_timing(symbol, status, timer))
 
-    def _process_stock_impl(self, mapping: models.SymbolMapping, action: "StockAction", timer: "StockTimer"):
+    def _process_stock_impl(self, mapping, action: "StockAction", timer: "StockTimer"):
+        """Dispatch to the per-job stage(s) (spec/capabilities/batch-performance.md
+        rules 25-26, 29, 35). Job A runs only the prices+technical stage, Job B only
+        the news+safety stage; the combined rollback path (run_daily_batch.py) runs
+        A's stage then B's stage for the same stock, B reading the technical scores
+        A just committed -- exactly what two separate jobs do. `run_prices` /
+        `run_news` are the per-job skip decisions made in run() (rule 29)."""
         logger.info(f"Processing {mapping.stock_symbol}...")
+        job = self._job
+        run_a = job in (JOB_COMBINED, JOB_PRICES) and getattr(mapping, "run_prices", True)
+        run_b = job in (JOB_COMBINED, JOB_NEWS) and getattr(mapping, "run_news", True)
+        status = "SUCCESS"
+        if run_a:
+            status = self._stage_prices_technical(mapping, timer)
+        if run_b:
+            status = self._stage_news_safety(mapping, action, timer)
+        return status
+
+    # ======================================================================
+    # Job A stage: Prices (Angel One) + Technical (rules 25, 29)
+    # ======================================================================
+    def _stage_prices_technical(self, mapping, timer: "StockTimer"):
+        """Candles (Angel One) + tail Technical compute + historical_scores /
+        indicator_values saves, then writes ONLY technical_score_*,
+        technical_computed_at and technical_status to stock_scores (never
+        safety/sentiment/overall/data_status/computed_at). Returns the stock's
+        Angel One outcome (the technical_status). Needs no IndianAPI/Groq."""
         data_status = "SUCCESS"
 
         # 1. Fetch/Update Daily Candle Data in Database Cache
@@ -1179,10 +1315,10 @@ class BatchProcessor:
                 tail_start = tail_mode.compute_tail_start(affected_from_date, tail_mode.tail_years())
                 if tail_mode.has_candles_before(self.db, models, symbol_, tail_start):
                     candle_rows = tail_mode.load_candle_rows(self.db, models, symbol_, since=tail_start)
-                    if not tail_mode.tail_has_enough_bars(candle_rows):
+                    if not tail_mode.tail_has_enough_bars(candle_rows) or tail_mode.tail_is_ill_conditioned(candle_rows):
                         # Window holds too few weekly bars to warm up (long data gap /
                         # sparse stock): the requirement is a bar count, not calendar time.
-                        logger.info(f"Tail window for {symbol_} has too few weekly bars; using full history.")
+                        logger.info(f"Tail window for {symbol_} is ill-conditioned or has too few weekly bars; using full history.")
                         timer.tail_fallback = True
                         candle_rows = None
                     else:
@@ -1334,6 +1470,57 @@ class BatchProcessor:
             else:
                 tech_scores = {"short": 0.0, "medium": 0.0, "long": 0.0}
 
+        # 2. Write ONLY this job's columns to stock_scores (rule 25): a keyed upsert
+        # so the update path cannot touch safety/sentiment/overall/data_status/
+        # computed_at (a brand-new row gets computed_at NULL, so Job B does not skip it).
+        timer.enter("db_write")
+        self.db.execute(build_technical_upsert(
+            mapping.stock_symbol, tech_scores, data_status, datetime.now(timezone.utc)))
+        self.db.commit()
+        logger.info(f"Wrote technical scores for {mapping.stock_symbol} (technical_status={data_status}).")
+        return data_status
+
+    # ======================================================================
+    # Job B stage: News + Safety + Overall (rules 26-28)
+    # ======================================================================
+    def _load_recent_daily_frame(self, symbol: str):
+        """Latest ~300 daily candles as a DataFrame (oldest first) for Safety
+        recombination: 52W High Gap needs ~252, RVOL 21, plus the latest close.
+        ORDER BY date DESC LIMIT 300 -- Job B never needs the full history
+        (rule 8). None if the stock has no candles."""
+        c = models.StockCandle
+        rows = self.db.query(c.date, c.open, c.high, c.low, c.close, c.volume).filter(
+            c.stock_symbol == symbol, c.timeframe == "D"
+        ).order_by(c.date.desc()).limit(RECENT_CANDLES_LIMIT).all()
+        if not rows:
+            return None
+        return pd.DataFrame([tuple(r) for r in reversed(rows)], columns=tail_mode.CANDLE_COLUMNS)
+
+    def _stage_news_safety(self, mapping, action: "StockAction", timer: "StockTimer"):
+        """IndianAPI fundamentals/news (Part 1 plan), sentiment, Safety
+        recombination, Overall, data_status merge (rule 27) and the explicit
+        computed_at write. Reads Job A's stored technical scores -- it never
+        recomputes Technical. Needs no Angel One credentials."""
+        data_status = "SUCCESS"
+        now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+
+        # Stored technical scores written by Job A (+ previous safety for carry-forward),
+        # captured as plain values before any commit expires the ORM object.
+        timer.enter("candle_load")
+        prev = self.db.query(models.StockScore).filter(models.StockScore.stock_symbol == mapping.stock_symbol).first()
+        tech_scores = {
+            "short": (prev.technical_score_short if prev is not None and prev.technical_score_short is not None else 0.0),
+            "medium": (prev.technical_score_medium if prev is not None and prev.technical_score_medium is not None else 0.0),
+            "long": (prev.technical_score_long if prev is not None and prev.technical_score_long is not None else 0.0),
+        }
+        tech_computed_at = prev.technical_computed_at if prev is not None else None
+        tech_status = prev.technical_status if prev is not None else None
+        prev_safety = None
+        if prev is not None and prev.safety_score_short is not None:
+            prev_safety = {"short": prev.safety_score_short, "medium": prev.safety_score_medium,
+                           "long": prev.safety_score_long}
+        df_daily = self._load_recent_daily_frame(mapping.stock_symbol)
+
         # 2. Safety score (spec/capabilities/daily-batch-data-refresh.md).
         # The IndianAPI plan (which stocks get a /stock news check and/or the
         # 6-request fundamentals bundle today) was decided up front in run()
@@ -1400,17 +1587,9 @@ class BatchProcessor:
             # including every pre-change row): do NOT recompute Safety from
             # price-only indicators -- carry the previously stored score forward
             # (neutral 50.0 if none was ever stored).
-            score_record_cache = self.db.query(models.StockScore).filter(models.StockScore.stock_symbol == mapping.stock_symbol).first()
-            if score_record_cache and score_record_cache.safety_score_short is not None:
+            if prev_safety is not None:
                 logger.info(f"No stored safety components for {mapping.stock_symbol}; carrying forward stored safety scores...")
-                safety_scores = {
-                    "scores": {
-                        "short": score_record_cache.safety_score_short,
-                        "medium": score_record_cache.safety_score_medium,
-                        "long": score_record_cache.safety_score_long
-                    },
-                    "metrics": {}
-                }
+                safety_scores = {"scores": dict(prev_safety), "metrics": {}}
 
         # 3. News ingestion from the /stock response, scored via FinVADER
         # (escalating to Groq for ambiguous/disagreement cases -- see
@@ -1568,11 +1747,14 @@ class BatchProcessor:
             score_record = models.StockScore(stock_symbol=mapping.stock_symbol)
             self.db.add(score_record)
             
+        # data_status = worst(Job A's technical_status if fresh, else FAILED; Job B's
+        # outcome) -- rule 27. Technical columns are Job A's: not written here.
+        data_status = merge_data_status(
+            tech_status, tech_computed_at, data_status, datetime.now(timezone.utc))
         score_record.data_status = data_status
-        score_record.technical_score_short = tech_scores['short']
-        score_record.technical_score_medium = tech_scores['medium']
-        score_record.technical_score_long = tech_scores['long']
-        
+        # Job B finished this stock's full refresh (rule 28): explicit, the model has no onupdate.
+        score_record.computed_at = datetime.now(timezone.utc)
+
         score_record.safety_score_short = safety_scores['scores']['short']
         score_record.safety_score_medium = safety_scores['scores']['medium']
         score_record.safety_score_long = safety_scores['scores']['long']
@@ -1658,51 +1840,70 @@ class BatchProcessor:
         )
         return plan
 
-    def run(self, skip_computed_today: bool = True):
-        logger.info(f"Starting Batch Processing Loop... commit={os.getenv('RENDER_GIT_COMMIT') or 'unknown'}")
-        run_started_at = datetime.now(timezone.utc)
+    def run(self, skip_computed_today: bool = True, job: str = JOB_COMBINED,
+            time_budget: timedelta = None, budget_started_at: datetime = None, heartbeat=None):
+        """Run the stock loop for one job and return a result dict.
+
+        job=JOB_COMBINED: A's stage then B's stage per stock (rollback path, rule 35).
+        job=JOB_PRICES:   Job A only; skips stocks with technical_computed_at < 20 h old.
+        job=JOB_NEWS:     Job B only (Part 1 plan); skips stocks with computed_at < 20 h old.
+        `time_budget` defaults to RUN_TIME_BUDGET; `budget_started_at` lets Job B count
+        its wait for Job A against its budget. `heartbeat(done)` is called from the
+        main loop at least every RUNNING_HEARTBEAT_POLL_SECONDS (rule 30)."""
+        logger.info(f"Starting Batch Processing Loop (job={job})... commit={os.getenv('RENDER_GIT_COMMIT') or 'unknown'}")
+        self._job = job
+        self._time_budget = time_budget if time_budget is not None else RUN_TIME_BUDGET
+        run_started_at = budget_started_at or datetime.now(timezone.utc)
         run_clock_start = time.monotonic()
         self.stock_timers = []
         self.stock_statuses = []
         mappings = self.db.query(models.SymbolMapping).all()
         logger.info(f"Found {len(mappings)} total stocks in symbol_mapping.")
 
-        # Batch-load every stock's last computed_at once instead of issuing one
-        # query per mapping inside the loop below.
+        # Batch-load every stock's last computed_at / technical_computed_at once
+        # instead of issuing one query per mapping inside the loop below.
+        want_prices = job in (JOB_COMBINED, JOB_PRICES)
+        want_news = job in (JOB_COMBINED, JOB_NEWS)
         computed_at_map = {}
+        technical_at_map = {}
         if skip_computed_today:
-            computed_at_map = dict(
-                self.db.query(models.StockScore.stock_symbol, models.StockScore.computed_at).all()
-            )
+            if want_news:
+                computed_at_map = dict(
+                    self.db.query(models.StockScore.stock_symbol, models.StockScore.computed_at).all()
+                )
+            if want_prices:
+                technical_at_map = dict(
+                    self.db.query(models.StockScore.stock_symbol, models.StockScore.technical_computed_at).all()
+                )
 
-        # Decide up front which stocks actually need processing today, so the
-        # IndianAPI allowance is not spent on stocks that will be skipped.
+        # Decide up front which stocks actually need processing today (per-job skip
+        # rules, rule 29), so the IndianAPI allowance is not spent on skipped stocks.
+        # Job A skips on technical_computed_at, Job B on computed_at (within 20 h).
         pending = []
         skipped_count = 0
-        cutoff = datetime.now(timezone.utc) - timedelta(hours=20)
+        now_utc = datetime.now(timezone.utc)
         for idx, mapping in enumerate(mappings, 1):
-            if skip_computed_today:
-                score_time = computed_at_map.get(mapping.stock_symbol)
-                if score_time:
-                    if score_time.tzinfo is None:
-                        score_time = score_time.replace(tzinfo=timezone.utc)
-                    if score_time >= cutoff:
-                        logger.info(f"[{idx}/{len(mappings)}] Skipping {mapping.stock_symbol} (already computed in this batch).")
-                        skipped_count += 1
-                        continue
-            pending.append((idx, mapping))
+            run_prices = want_prices and not (skip_computed_today and is_fresh(technical_at_map.get(mapping.stock_symbol), now_utc))
+            run_news = want_news and not (skip_computed_today and is_fresh(computed_at_map.get(mapping.stock_symbol), now_utc))
+            if not run_prices and not run_news:
+                logger.info(f"[{idx}/{len(mappings)}] Skipping {mapping.stock_symbol} (already computed in this batch).")
+                skipped_count += 1
+                continue
+            pending.append((idx, mapping, run_prices, run_news))
 
         # Plain snapshots for the workers, taken BEFORE the planning queries
         # (their commits expire ORM attributes; no ORM instance crosses threads).
         pending = [
             (idx, StockSnapshot(
                 stock_symbol=m.stock_symbol, angel_token=m.angel_token,
-                news_tier=_tier_of(m), last_news_check=m.last_news_check))
-            for idx, m in pending
+                news_tier=_tier_of(m), last_news_check=m.last_news_check,
+                run_prices=rp, run_news=rn))
+            for idx, m, rp, rn in pending
         ]
 
-        # Part 1's allowance/priority plan is computed once, up front, on the main session.
-        plan = self.build_run_plan([snap for _, snap in pending])
+        # Part 1's allowance/priority plan (IndianAPI) is only for stocks whose News+Safety
+        # stage runs; Job A never plans or spends IndianAPI. Computed once, on the main session.
+        plan = self.build_run_plan([snap for _, snap in pending if snap.run_news]) if want_news else Plan()
 
         workers = batch_workers()
         logger.info(f"Batch workers: {workers}")
@@ -1713,11 +1914,13 @@ class BatchProcessor:
         executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="batch-worker")
         inflight = {}
 
+        budget = self._time_budget
+
         def log_budget_stop(idx):
             elapsed = datetime.now(timezone.utc) - run_started_at
             remaining = len(mappings) - idx + 1
             logger.warning(
-                f"Time budget of {RUN_TIME_BUDGET} exceeded after {processed_count} stocks processed "
+                f"Time budget of {budget} exceeded after {processed_count} stocks processed "
                 f"({elapsed} elapsed) -- stopping early to leave headroom for the alerts/filings "
                 f"steps and avoid Render's 12h cron hard kill. Remaining stocks left unprocessed "
                 f"this run; they'll be first in line next run since they were never computed today. "
@@ -1736,7 +1939,7 @@ class BatchProcessor:
                         exhausted = True
                         break
                     idx, snap = nxt
-                    if datetime.now(timezone.utc) - run_started_at >= RUN_TIME_BUDGET:
+                    if datetime.now(timezone.utc) - run_started_at >= budget:
                         time_budget_stopped = True
                         stop.set()
                         log_budget_stop(idx)
@@ -1748,7 +1951,14 @@ class BatchProcessor:
                     inflight[fut] = (idx, snap)
                 if not inflight:
                     break
-                done, _ = wait(list(inflight), return_when=FIRST_COMPLETED)
+                # Wake at least every RUNNING_HEARTBEAT_POLL_SECONDS even if no stock finishes
+                # (e.g. a long first-ever backfill) so the batch_runs heartbeat stays fresh.
+                done, _ = wait(list(inflight), timeout=RUNNING_HEARTBEAT_POLL_SECONDS, return_when=FIRST_COMPLETED)
+                if heartbeat is not None:
+                    try:
+                        heartbeat(processed_count + critical_error_count + len(done))
+                    except Exception as hb_err:  # coordination must never stop the loop
+                        logger.error(f"heartbeat callback failed: {hb_err}")
                 for fut in done:
                     idx, snap = inflight.pop(fut)
                     outcome = fut.result()  # _run_stock_task never raises
@@ -1764,21 +1974,27 @@ class BatchProcessor:
             stop.set()
             executor.shutdown(wait=True)
             # Always emitted, including on an early stop or an unexpected crash.
+            summary_json = None
+            wall = time.monotonic() - run_clock_start
+            failed_count = sum(1 for st in self.stock_statuses if st == "FAILED")
+            rate_limited_count = sum(1 for st in self.stock_statuses if st == "RATE_LIMITED")
             try:
-                logger.info(format_batch_summary(
-                    job="daily_batch",
-                    wall=time.monotonic() - run_clock_start,
+                summary_kwargs = dict(
+                    job=job,
+                    wall=wall,
                     processed=processed_count,
                     skipped=skipped_count,
                     # a stock that raises is recorded FAILED by process_stock, so critical errors are already included
-                    failed=sum(1 for st in self.stock_statuses if st == "FAILED"),
-                    rate_limited=sum(1 for st in self.stock_statuses if st == "RATE_LIMITED"),
+                    failed=failed_count,
+                    rate_limited=rate_limited_count,
                     time_budget_stopped=time_budget_stopped,
                     workers=workers,
                     tail_mode="on" if tail_mode.tail_mode_enabled() else "off",
                     timers=self.stock_timers,
                     commit=os.getenv("RENDER_GIT_COMMIT") or "unknown",
-                ))
+                )
+                logger.info(format_batch_summary(**summary_kwargs))
+                summary_json = json.dumps(build_batch_summary_dict(**summary_kwargs))
             except Exception as summary_err:
                 # Never let a reporting bug mask a loop exception or crash the run.
                 logger.error(f"BATCH_SUMMARY formatting failed: {summary_err}")
@@ -1791,12 +2007,25 @@ class BatchProcessor:
             f"indianapi_circuit_open={self._indianapi_circuit_open} (consecutive_failures={self._indianapi_consecutive_failures}) "
             f"groq_sentiment_circuit_open={self._groq_sentiment_circuit_open} (consecutive_failures={self._groq_sentiment_consecutive_failures})"
         )
+        return {
+            "job": job,
+            "total": len(mappings),
+            "processed": processed_count,
+            "ok": sum(1 for st in self.stock_statuses if st == "SUCCESS"),
+            "failed": failed_count,
+            "rate_limited": rate_limited_count,
+            "skipped": skipped_count,
+            "time_budget_stopped": time_budget_stopped,
+            "workers": workers,
+            "wall": wall,
+            "summary_json": summary_json,
+        }
 
     def _run_stock_task(self, idx, total, snap, action, stop, run_started_at):
         """One stock on a worker thread, with its OWN session (sessions are not
         thread-safe). Never raises: returns "ok" | "error" | "skipped_time_budget".
         Rolls back only this worker's session and always closes it."""
-        if stop.is_set() or datetime.now(timezone.utc) - run_started_at >= RUN_TIME_BUDGET:
+        if stop.is_set() or datetime.now(timezone.utc) - run_started_at >= self._time_budget:
             return "skipped_time_budget"
         session = None
         try:

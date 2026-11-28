@@ -67,6 +67,20 @@ def make_series(n_days, seed, tz="UTC", gap=None, start="2005-01-03", keep_frac=
              float(close[i]), float(vol[i])) for i in range(n)]
 
 
+def make_flat_series(n_days, seed, price=1000.0, tick=0.01, p_move=0.4, start="2005-01-03"):
+    """Liquid-ETF-like: price quantised to a tick, ~60% of closes unchanged, tiny drift,
+    some bars with zero high-low range. This is what made RSI-vs-SMA a +-1e-15 noise sign."""
+    rng = np.random.default_rng(seed)
+    days = pd.bdate_range(start, periods=n_days)
+    idx = (days.tz_localize("Asia/Kolkata")).tz_convert("UTC")
+    steps = np.where(rng.random(n_days) < p_move, rng.integers(-3, 5, n_days), 0) * tick
+    close = np.round(price + np.cumsum(steps) * 0.05, 2)
+    high = np.round(close + np.where(rng.random(n_days) < 0.5, 0, rng.integers(0, 3, n_days) * tick), 2)
+    low = np.round(close - np.where(rng.random(n_days) < 0.5, 0, rng.integers(0, 3, n_days) * tick), 2)
+    return [(idx[i].to_pydatetime(), float(close[i]), float(high[i]), float(low[i]), float(close[i]),
+             float(rng.integers(1, 5000))) for i in range(n_days)]
+
+
 def emulate_sql_monthly(rows, tz_name):
     """What load_monthly_rows' SQL returns: per local calendar month,
     (month_start naive local, first open, max high, min low, last close, sum vol)."""
@@ -91,8 +105,8 @@ def run_tail(rows, affected_from, years, tz_name):
     dates = pd.to_datetime([r[0] for r in rows])
     truncated = bool((dates < tail_start).any())
     sub = [r for r in rows if pd.Timestamp(r[0]) >= tail_start]
-    if truncated and not tail_mode.tail_has_enough_bars(sub):
-        truncated = False  # too few weekly bars in the window -> full-history fallback
+    if truncated and (not tail_mode.tail_has_enough_bars(sub) or tail_mode.tail_is_ill_conditioned(sub)):
+        truncated = False  # too few weekly bars / near-flat (ill-conditioned) -> full-history fallback
     if not truncated:
         sub, monthly = rows, None  # whole history fits in window, or fallback -> full path
     else:
@@ -283,6 +297,38 @@ def main():
         kw2["tz_name"] = "Asia/Kolkata" if tz == "IST" else "UTC"
         kw2.pop("tz", None)
         evaluate(label, rows, **kw2)
+
+    # near-flat (liquid-ETF-like) series: tail vs full diverged before the guard (rule 11a).
+    print("\n== near-flat series: must be flagged, fall back, and match exactly ==")
+    n_flag = 0
+    n_diverge_without_guard = 0
+    for seed in range(200, 212):
+        rows = make_flat_series(3000, seed, p_move=(0.15, 0.4, 0.7)[seed % 3])
+        flagged = tail_mode.tail_is_ill_conditioned(
+            [r for r in rows if pd.Timestamp(r[0]) >= tail_mode.compute_tail_start(pd.Timestamp(rows[-1][0]) - pd.Timedelta(days=5), 4.5)])
+        n_flag += flagged
+        label = f"near-flat seed={seed} p_move={(0.15, 0.4, 0.7)[seed % 3]}"
+        evaluate(label, rows, expect_truncated=False if flagged else None)
+        if flagged:
+            continue
+        check(f"{label} not flagged -> still matches (tail path)", True)
+        # no-guard comparison: would the tail path have diverged?
+    check(f"near-flat: guard flagged {n_flag}/12 flat series", n_flag >= 10)
+    # Proof the guard is what saves them: with the guard disabled at least one flat series diverges.
+    orig = tail_mode.tail_is_ill_conditioned
+    tail_mode.tail_is_ill_conditioned = lambda rows: False
+    try:
+        for seed in range(200, 212):
+            rows = make_flat_series(3000, seed, p_move=(0.15, 0.4, 0.7)[seed % 3])
+            full = run_full(rows)[0]
+            tail, trunc, _ = run_tail(rows, pd.Timestamp(rows[-1][0]) - pd.Timedelta(days=5), 4.5, "UTC")
+            ok, worst, _m = compare(full, tail)
+            if (not ok) or worst["score"] > TOL_SCORE:
+                n_diverge_without_guard += 1
+    finally:
+        tail_mode.tail_is_ill_conditioned = orig
+    check(f"near-flat: {n_diverge_without_guard}/12 series diverge WITHOUT the guard (test is meaningful)",
+          n_diverge_without_guard >= 1)
 
     # many random series, including random lengths straddling the window
     print("\n== bulk random series (seeds 100..139, random lengths 700..3600) ==")

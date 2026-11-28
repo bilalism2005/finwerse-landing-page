@@ -104,6 +104,9 @@ def main():
             if has_older and not tail_mode.tail_has_enough_bars(sub):
                 path, sub, mon = "FALLB", all_rows, "n/a"  # too few weekly bars -> full history
                 tail_frames = tail_mode.build_frames(sub)
+            elif has_older and tail_mode.tail_is_ill_conditioned(sub):
+                path, sub, mon = "GUARD", all_rows, "n/a"  # near-flat series -> full history (rule 11a)
+                tail_frames = tail_mode.build_frames(sub)
             elif has_older:
                 path = "TAIL"
                 mrows = tail_mode.load_monthly_rows(db, sym)
@@ -141,9 +144,10 @@ def main():
     db.rollback()  # end the read-only transaction; nothing to commit
     db.close()
     print(f"\n{len(syms) - fails}/{len(syms)} PASS, {fails} FAIL")
-    for pth, nm in (("TAIL", "tail path"), ("FALLB", "weekly-bar fallback (full history)"), ("FULL", "whole history fits window")):
+    for pth, nm in (("TAIL", "tail path"), ("FALLB", "weekly-bar fallback (full history)"), ("GUARD", "near-flat guard (full history)"), ("FULL", "whole history fits window")):
         sel = [r for r in results if r[1] == pth]
         print(f"{nm}: {len(sel)} stocks ({sum(1 for r in sel if r[2])} PASS)")
+    print("guard-flagged: " + ", ".join(r[0] for r in results if r[1] == "GUARD"))
     tl = [r[3] for r in results if r[1] == "TAIL"]
     if tl:
         print("worst diffs over tail-path stocks: " + " ".join(f"{k}={max(w[k] for w in tl):.1e}" for k in ("score", "cci", "rsi", "macd_rel")))

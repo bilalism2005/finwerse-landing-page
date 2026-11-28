@@ -79,8 +79,8 @@ check("medium Overall unaffected by the fallback (uses medium at 10%)",
       abs(compute_overall_score(tech, safety, s["medium"], "medium") - (tech * 0.60 + s["medium"] * 0.10 + safety * 0.30)) < 1e-9)
 
 # --- applied in exactly one place, before Overall and the write
-src = inspect.getsource(bpmod.BatchProcessor._process_stock_impl)
-check("_process_stock_impl builds sentiment only via assemble_sentiment_scores (single call site)",
+src = inspect.getsource(bpmod.BatchProcessor._stage_news_safety)
+check("_stage_news_safety (Job B stage, formerly inside _process_stock_impl) builds sentiment only via assemble_sentiment_scores (single call site)",
       src.count("assemble_sentiment_scores(") == 1 and "compute_timeframe_sentiment(" not in src)
 check("assemble_sentiment_scores is called before Overall is computed and before the stock_scores write",
       src.index("assemble_sentiment_scores(") < src.index("compute_overall_score(") < src.index("score_record.sentiment_score_short"))

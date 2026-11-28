@@ -68,19 +68,16 @@ services:
     plan: starter
     rootDir: apps/api
     buildCommand: pip install -r requirements.txt
-    startCommand: python -m scripts.run_daily_batch
+    startCommand: python -m scripts.run_batch_prices_technical
     schedule: "15 10 * * 1-5"
     # Batch crons deploy only by deliberate manual deploy: a push mid-run appears to kill the running batch
     # (spec/capabilities/batch-performance.md rules 38-39). Mirror in dashboard: Settings > Build & Deploy > Auto-Deploy: No.
     autoDeployTrigger: 'off'
+    # Job A (Prices + Technical): least-privilege env (rule 36) -- DB + Angel One only. Optional knobs set in the dashboard, not here (a Blueprint value would override a dashboard change): BATCH_WORKERS, ANGEL_ONE_MAX_RPS, BATCH_TAIL_MODE, BATCH_TAIL_YEARS, TAIL_MIN_WEEKLY_BARS, PRICES_JOB_TIME_BUDGET_MINUTES.
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.2
       - key: DATABASE_URL
-        sync: false
-      - key: INDIANAPI_KEY
-        sync: false
-      - key: EODHD_API_KEY
         sync: false
       - key: ANGEL_ONE_CLIENT_ID
         sync: false
@@ -89,12 +86,6 @@ services:
       - key: ANGEL_ONE_TOTP_SECRET
         sync: false
       - key: ANGEL_ONE_API_KEY
-        sync: false
-      - key: SUPABASE_JWT_SECRET
-        sync: false
-      - key: GROQ_API_KEY
-        sync: false
-      - key: TWITTER_API_KEY
         sync: false
 
   - type: cron
@@ -104,19 +95,16 @@ services:
     branch: staging
     rootDir: apps/api
     buildCommand: pip install -r requirements.txt
-    startCommand: python -m scripts.run_daily_batch
+    startCommand: python -m scripts.run_batch_prices_technical
     schedule: "15 10 * * 1-5"
     # Batch crons deploy only by deliberate manual deploy: a push mid-run appears to kill the running batch
     # (spec/capabilities/batch-performance.md rules 38-39). Mirror in dashboard: Settings > Build & Deploy > Auto-Deploy: No.
     autoDeployTrigger: 'off'
+    # Job A (Prices + Technical): least-privilege env (rule 36) -- DB + Angel One only. Optional knobs set in the dashboard, not here (a Blueprint value would override a dashboard change): BATCH_WORKERS, ANGEL_ONE_MAX_RPS, BATCH_TAIL_MODE, BATCH_TAIL_YEARS, TAIL_MIN_WEEKLY_BARS, PRICES_JOB_TIME_BUDGET_MINUTES.
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.2
       - key: DATABASE_URL
-        sync: false
-      - key: INDIANAPI_KEY
-        sync: false
-      - key: EODHD_API_KEY
         sync: false
       - key: ANGEL_ONE_CLIENT_ID
         sync: false
@@ -126,9 +114,48 @@ services:
         sync: false
       - key: ANGEL_ONE_API_KEY
         sync: false
-      - key: SUPABASE_JWT_SECRET
+
+  - type: cron
+    name: finwerse-batch-news-cron
+    env: python
+    plan: starter
+    rootDir: apps/api
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m scripts.run_batch_news_safety
+    schedule: "15 11 * * 1-5"
+    # Batch crons deploy only by deliberate manual deploy: a push mid-run appears to kill the running batch
+    # (spec/capabilities/batch-performance.md rules 38-39). Mirror in dashboard: Settings > Build & Deploy > Auto-Deploy: No.
+    autoDeployTrigger: 'off'
+    # Job B (News + Safety): least-privilege env (rule 36) -- DB + IndianAPI + Groq only. Optional knobs set in the dashboard, not here: BATCH_WORKERS, NEWS_JOB_TIME_BUDGET_MINUTES, NEWS_JOB_MAX_WAIT_FOR_PRICES_MINUTES.
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.2
+      - key: DATABASE_URL
+        sync: false
+      - key: INDIANAPI_KEY
         sync: false
       - key: GROQ_API_KEY
         sync: false
-      - key: TWITTER_API_KEY
+
+  - type: cron
+    name: finwerse-batch-news-cron-staging
+    env: python
+    plan: starter
+    branch: staging
+    rootDir: apps/api
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m scripts.run_batch_news_safety
+    schedule: "15 11 * * 1-5"
+    # Batch crons deploy only by deliberate manual deploy: a push mid-run appears to kill the running batch
+    # (spec/capabilities/batch-performance.md rules 38-39). Mirror in dashboard: Settings > Build & Deploy > Auto-Deploy: No.
+    autoDeployTrigger: 'off'
+    # Job B (News + Safety): least-privilege env (rule 36) -- DB + IndianAPI + Groq only. Optional knobs set in the dashboard, not here: BATCH_WORKERS, NEWS_JOB_TIME_BUDGET_MINUTES, NEWS_JOB_MAX_WAIT_FOR_PRICES_MINUTES.
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.2
+      - key: DATABASE_URL
+        sync: false
+      - key: INDIANAPI_KEY
+        sync: false
+      - key: GROQ_API_KEY
         sync: false

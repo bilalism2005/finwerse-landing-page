@@ -1,0 +1,51 @@
+"""Job A of the split daily batch: Prices (Angel One candles) + Technical scores.
+
+Render cron start command (apps/api): `python -m scripts.run_batch_prices_technical`
+Schedule `15 10 * * 1-5` UTC. See spec/capabilities/batch-performance.md rules 25, 29, 30, 33.
+
+Needs only DATABASE_URL and the ANGEL_ONE_* credentials (no IndianAPI / Groq).
+"""
+import sys
+import os
+import logging
+from datetime import datetime, timezone
+from dotenv import load_dotenv
+
+# Ensure the parent directory (apps/api) is in the python path
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
+load_dotenv()
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+
+def run():
+    from config.holidays import is_market_open
+    from database import SessionLocal
+    from services.batch_jobs import run_prices_technical_job
+    from services.batch_processor import BatchProcessor
+    from services.batch_runs import BatchRunStore, ist_today
+
+    today = ist_today(datetime.now(timezone.utc))
+    if not is_market_open(today):
+        logger.info(f"Market is closed today ({today}). Exiting Job A (prices_technical) early.")
+        sys.exit(0)
+
+    logger.info(
+        f"Market is open today ({today}). Starting Job A (prices_technical). "
+        f"commit={os.getenv('RENDER_GIT_COMMIT') or 'unknown'}"
+    )
+    db = SessionLocal()
+    try:
+        processor = BatchProcessor(db)
+        run_prices_technical_job(processor, BatchRunStore(SessionLocal))
+    except Exception as e:
+        logger.error(f"Job A (prices_technical) failed: {e}")
+        sys.exit(1)
+    finally:
+        db.close()
+    logger.info("Job A (prices_technical) complete.")
+
+
+if __name__ == "__main__":
+    run()

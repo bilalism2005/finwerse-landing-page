@@ -12,6 +12,7 @@ RSI/MACD/CCI need far more than the tail to converge/warm up).
 import logging
 import os
 
+import numpy as np
 import pandas as pd
 
 logger = logging.getLogger(__name__)
@@ -77,6 +78,61 @@ def tail_has_enough_bars(rows, min_weekly_bars=None) -> bool:
     if len(rows) < 252:
         return False
     return count_weekly_bars(rows) >= need
+
+
+# ---- ill-conditioned (near-flat) guard -------------------------------------------------
+# A technical score is a function of the SIGN of (indicator - its signal line). On a
+# near-flat series (liquid-fund ETFs: closes unchanged for runs of 9+ bars) RSI and its
+# 9-SMA are equal up to float rounding, so (rsi - sma) is a +-1e-15 noise value whose
+# sign differs between the tail and full-history paths (LIQUIDIETF/LIQUIDETF, 2026-11-28:
+# score diff up to 24). The seed error of the two paths is ~1e-8, so any recent
+# indicator/signal gap below GUARD_EPS is ill-conditioned: such a stock takes the
+# full-history path (spec/capabilities/batch-performance.md rule 11a).
+GUARD_EPS = 1e-6            # RSI / CCI points (scale 0-100 / ~+-200)
+GUARD_MACD_EPS_REL = 1e-7   # MACD line - signal, relative to the last close
+GUARD_BARS = {"D": 60, "W": 30}  # newest 30 daily dates + ~10-bar age horizon, with margin
+
+
+def _gap_ill_conditioned(gap, eps) -> bool:
+    """True if any recent gap value is within eps of zero (infinities are handled by the caller)."""
+    v = np.asarray(pd.Series(gap).dropna(), dtype="float64")
+    return bool(v.size and (np.abs(v) < eps).any())
+
+
+def tail_is_ill_conditioned(rows) -> bool:
+    """Cheap deterministic near-flat detector over the tail candles already loaded.
+
+    For the daily and weekly frames (resampled exactly as build_frames does) look at
+    the newest GUARD_BARS bars and flag the stock if RSI-vs-SMA, CCI-vs-SMA or
+    MACD-vs-signal is within GUARD_EPS of zero (sign not robust) or CCI is non-finite
+    (zero mean deviation). Only a few vectorised EWM/rolling calls on the last ~100
+    bars; the real scoring math is untouched."""
+    from services import scoring as sc
+    df = candles_to_indexed_df(rows)
+    frames = {"D": df, "W": df.resample("W").agg(_AGG).dropna()}
+    cci_len = {"D": 30, "W": 60}
+    for tf, f in frames.items():
+        if len(f) < 20:
+            continue
+        n = GUARD_BARS[tf]
+        close = f["close"].astype("float64")
+        rsi_v = sc.rsi(close, 14)
+        if _gap_ill_conditioned((rsi_v - sc.sma(rsi_v, 9)).iloc[-n:], GUARD_EPS):
+            return True
+        ml, ms, _ = sc.macd(close, 12, 26, 9)
+        scale = abs(float(close.iloc[-1])) or 1.0
+        if _gap_ill_conditioned((ml - ms).iloc[-n:], GUARD_MACD_EPS_REL * scale):
+            return True
+        tail_rows = n + cci_len[tf] + 9
+        g = f.iloc[-tail_rows:]
+        c = sc.cci(g["high"].astype("float64"), g["low"].astype("float64"), close.loc[g.index], cci_len[tf])
+        if len(g) >= cci_len[tf] + 9:
+            cv = c.iloc[cci_len[tf] - 1:]
+            if not np.isfinite(cv.to_numpy(dtype="float64")).all():
+                return True
+            if _gap_ill_conditioned((cv - sc.sma(cv, 9)).iloc[-n:], GUARD_EPS):
+                return True
+    return False
 
 
 def compute_tail_start(affected_from, years: float = DEFAULT_TAIL_YEARS):

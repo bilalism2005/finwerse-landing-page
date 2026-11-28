@@ -17,13 +17,24 @@ class SymbolMapping(Base):
     news_tier = Column(SmallInteger, nullable=False, server_default="3")
     # Last successful IndianAPI /stock fetch whose recentNews was ingested. Written by the batch job.
     last_news_check = Column(DateTime(timezone=True), nullable=True)
+    # Search metadata, written only by scripts/sync_company_names.py
+    # (spec/capabilities/stock-search.md). aliases is a JSON array as text; NULL = none.
+    company_name = Column(Text, nullable=True)
+    aliases = Column(Text, nullable=True)
 
 class StockScore(Base):
     __tablename__ = "stock_scores"
     stock_symbol = Column(String, primary_key=True)
-    computed_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    # Means "the News+Safety job (Job B) finished this stock's full score refresh"
+    # (spec/capabilities/batch-performance.md rule 28). Deliberately NO onupdate:
+    # Job A's technical-only write must not bump it; Job B sets it explicitly.
+    computed_at = Column(DateTime(timezone=True), server_default=func.now())
     data_status = Column(String, nullable=True, server_default="SUCCESS")  # SUCCESS, RATE_LIMITED, FAILED
-    
+    # Written only by Job A (Prices + Technical): when this stock's technical scores were
+    # last written, and Job A's Angel One outcome (SUCCESS | RATE_LIMITED | FAILED).
+    technical_computed_at = Column(DateTime(timezone=True), nullable=True)
+    technical_status = Column(String, nullable=True)
+
     technical_score_short = Column(Float, nullable=True, index=True)
     technical_score_medium = Column(Float, nullable=True, index=True)
     technical_score_long = Column(Float, nullable=True, index=True)
@@ -93,6 +104,21 @@ class ApiUsage(Base):
     provider = Column(String, primary_key=True)
     period = Column(String, primary_key=True)  # IST calendar month, 'YYYY-MM'
     calls = Column(Integer, nullable=False, default=0, server_default="0")
+
+class BatchRun(Base):
+    """Per-job, per-day run status of the split daily batch (spec/data.md -> BatchRun)."""
+    __tablename__ = "batch_runs"
+    run_date = Column(Date, primary_key=True)        # IST calendar date of the run
+    job = Column(String, primary_key=True)           # 'prices_technical' | 'news_safety'
+    status = Column(String, nullable=False)          # running | completed | time_budget_stopped | failed
+    started_at = Column(DateTime(timezone=True), nullable=False)
+    heartbeat_at = Column(DateTime(timezone=True), nullable=False)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    stocks_total = Column(Integer, nullable=True)
+    stocks_ok = Column(Integer, nullable=True)
+    stocks_failed = Column(Integer, nullable=True)
+    stocks_skipped = Column(Integer, nullable=True)
+    summary = Column(Text, nullable=True)            # BATCH_SUMMARY payload as JSON
 
 class StockNews(Base):
     __tablename__ = "stock_news"
