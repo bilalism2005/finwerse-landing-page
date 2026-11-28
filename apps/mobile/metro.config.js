@@ -14,5 +14,13 @@ config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, 'node_modules'),
   path.resolve(workspaceRoot, 'node_modules'),
 ];
+// 3. Map the workspace package explicitly. On Windows the node_modules entry for
+// @finwerse/shared is a junction that Metro's file crawler does not follow, so a
+// local `eas update` / `expo export` could not resolve it ("Unable to resolve module
+// @finwerse/shared"). Pointing at the real folder works on every platform.
+config.resolver.extraNodeModules = {
+  ...(config.resolver.extraNodeModules || {}),
+  '@finwerse/shared': path.resolve(workspaceRoot, 'packages/shared'),
+};
 
 module.exports = config;
