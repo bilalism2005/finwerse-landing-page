@@ -7,7 +7,7 @@
 ## Entities
 
 ### Entity: SymbolMapping
-Maps a canonical stock symbol to the identifiers each external data provider uses for it.
+Maps a canonical stock symbol to the identifiers each external data provider uses for it, and (from 2026-11-28) carries the display/search metadata — company name, aliases, news tier — read by the mobile search index (`GET /stocks/search-index`).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -18,6 +18,8 @@ Maps a canonical stock symbol to the identifiers each external data provider use
 | created_at | DateTime | yes | |
 | news_tier | SmallInteger | yes | Default `3`. `1` = Nifty 100 (news checked daily), `2` = Nifty 101-500 (news checked every 4th trading day), `3` = everything else (no news request). Populated by `apps/api/scripts/sync_news_tiers.py`, not the daily cron. Added 2026-11-28 — see `spec/capabilities/daily-batch-data-refresh.md` |
 | last_news_check | DateTime (tz) | no | When this stock's IndianAPI `/stock` response was last successfully fetched and its news ingested (by a news check or a fundamentals fetch). NULL = never. Added 2026-11-28 |
+| company_name | Text | no | NSE `NAME OF COMPANY` (e.g. `ETERNAL LIMITED`), whitespace-collapsed. Written only by `apps/api/scripts/sync_company_names.py`. NULL until that script has run / for symbols it cannot match. Backs name search — `spec/capabilities/stock-search.md`. Added 2026-11-28 (spec only) |
+| aliases | Text (JSON array of strings) | no | Former tickers, former company names and curated nicknames, e.g. `["zomato"]`. NULL = none. Fully reassigned by `sync_company_names.py` for rows it matches. Added 2026-11-28 (spec only) |
 
 ### Entity: StockScore
 Current computed scores per stock — the primary read path for `/stocks/*`.
@@ -160,7 +162,7 @@ Per-provider, per-month request counter backing the IndianAPI quota governor (`s
 | calls | Integer | yes | Default 0. Incremented by 1 per HTTP request issued to the provider (successes, 429s and errors all count) via an atomic upsert committed independently of the per-stock transaction |
 
 ### Entity: BatchRun
-Per-job, per-day run status for the split daily batch (`spec/capabilities/batch-performance.md`, Part 2 step 5). Lets Job B (and anyone debugging) know whether Job A finished, and stores each run's timing summary. The schema's 13th table. Added 2026-11-28 (spec only; DDL below, not yet applied).
+Per-job, per-day run status for the split daily batch (`spec/capabilities/batch-performance.md`, Part 2 step 5). Lets Job B (and anyone debugging) know whether Job A finished, and stores each run's timing summary. The schema's 13th table. Added 2026-11-28 (DDL below **applied to Supabase 2026-11-28**).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -201,7 +203,7 @@ Optional guard: `ALTER TABLE symbol_mapping ADD CONSTRAINT symbol_mapping_news_t
 
 ### Part 2 (2026-11-28, `spec/capabilities/batch-performance.md`) — needed only for step 5 (split cron); steps 1-4 need no DDL
 
-Same discipline as above: manual, idempotent, staging first, applied BEFORE deploying the step-5 code (the new code reads/writes these and will fail without them). `Base.metadata.create_all()` would create `batch_runs` but never the two `ALTER`s, so run all of it by hand. `apps/api/models.py` must declare the same columns/table, and must drop `onupdate=func.now()` from `StockScore.computed_at` (Python-side only — no DDL for that).
+**Status: APPLIED to Supabase 2026-11-28** (`batch_runs` table and `stock_scores.technical_computed_at`/`technical_status`; Stage D code reads/writes them). Same discipline as above: manual, idempotent, staging first, applied BEFORE deploying the step-5 code (the new code reads/writes these and will fail without them). `Base.metadata.create_all()` would create `batch_runs` but never the two `ALTER`s, so run all of it by hand. `apps/api/models.py` must declare the same columns/table, and must drop `onupdate=func.now()` from `StockScore.computed_at` (Python-side only — no DDL for that).
 
 ```sql
 ALTER TABLE stock_scores
@@ -226,11 +228,24 @@ CREATE TABLE IF NOT EXISTS batch_runs (
 
 Optional guards: `CHECK (job IN ('prices_technical','news_safety'))` and `CHECK (status IN ('running','completed','time_budget_stopped','failed'))` on `batch_runs`. No backfill is needed: `technical_computed_at` NULL simply makes Job A process every stock on its first run.
 
+### Stock Search (2026-11-28, `spec/capabilities/stock-search.md`) — manual DDL, **APPLIED to Supabase 2026-11-28**; code built and verified, pending deploy + first name sync
+
+Same discipline as the blocks above: manual, idempotent, staging first, applied BEFORE deploying the code that reads these columns (the `GET /stocks/search-index` handler and the updated `GET /stocks/search` select them and will 500 without them). `create_all()` never alters an existing table, so this will not happen automatically. The index endpoint also selects `news_tier`, so the first Migrations block above (Part 1) must already be applied. `apps/api/models.py` must declare the same two columns.
+
+```sql
+ALTER TABLE symbol_mapping
+    ADD COLUMN IF NOT EXISTS company_name text NULL,
+    ADD COLUMN IF NOT EXISTS aliases text NULL;
+```
+
+No backfill in SQL: after deploy, run `cd apps/api && python -m scripts.sync_company_names` once (until then every name is NULL and mobile search works by ticker only). No constraints or indexes: the table is ~2,440 rows and is read whole by the index endpoint.
+
 ## Data Lifecycle
 
 - `StockScore`, `StockCandle`, `StockFundamental`, `StockIndicatorValue`, `StockHistoricalScore` are written by the daily `BatchProcessor` batch job (`apps/api/services/batch_processor.py`), scheduled via the Render cron service `finwerse-batch-cron` (`15 10 * * 1-5` UTC = weekdays) — never written by request-serving code.
 - `StockNews` and `CorporateFiling` are written by `nse_scraper.py` and the news-fetching path within the batch job. `StockNews` rows are only added for tier-1/2 stocks on their scheduled news checks (`SymbolMapping.news_tier`).
 - `StockFundamental` is now refreshed per stock only every 90 days (staggered, quota-governed), not weekly; `ApiUsage` is written by the batch job on every IndianAPI request; `SymbolMapping.news_tier` is written only by `scripts/sync_news_tiers.py` (manual, ~monthly), `last_news_check` by the batch job.
+- `SymbolMapping.company_name`/`aliases` are written only by `scripts/sync_company_names.py` (manual, ~monthly; never by the cron or request-serving code) and are read by `GET /stocks/search-index` and `GET /stocks/search`.
 - **Split batch (Part 2 step 5, spec'd):** Job A (`15 10 * * 1-5` UTC) writes `StockCandle`, `StockHistoricalScore`, `StockIndicatorValue`, `StockScore.technical_*`/`technical_computed_at`/`technical_status`; Job B (`15 11 * * 1-5` UTC) writes `StockScore` safety/sentiment/overall/`data_status`/`computed_at`, `StockFundamental`, `StockNews`, `ApiUsage`, `SymbolMapping.last_news_check`, then alerts/filings. Both write their own `BatchRun` row (retained indefinitely — one row per job per trading day, ~500 rows/year; no pruning planned). Technical computation reads only a warm-up tail of daily candles plus an in-database monthly aggregate (never writes past dates — `StockHistoricalScore` stays append-only).
 - `PortfolioHolding`, `Alert`, `UserDevice` are written directly by user-facing API requests (`portfolio.py`, `alerts.py`).
 - Nothing in this schema is currently archived or time-boxed — historical tables (`StockHistoricalScore`) grow unbounded.

@@ -26,9 +26,17 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 **Notes:** excludes `"Not Available"` rows when `score_type=sentiment`. For `timeframe=short`, a stock whose short sentiment is the stored medium-value fallback is included like any other (`spec/capabilities/daily-batch-data-refresh.md` rule 12).
 
 ### `GET /stocks/search`
-**Purpose:** Symbol search-as-you-type.
-**Query params:** `q` (min length 2, required), `timeframe` (required)
-**Response:** `[{"symbol": str, "overall_score": float}]` (top 10, `ILIKE` match)
+**Purpose:** Server-side search — the web path and the mobile app's degraded fallback. **Not** the primary mobile path since 2026-11-28 (mobile matches on-device against `GET /stocks/search-index`; `spec/capabilities/stock-search.md`).
+**Query params:** `q` (min length 2, required), `timeframe` (required) — unchanged
+**Response:** `[{"symbol": str, "overall_score": float, "company_name": str|null}]` (top 10). `company_name` is **additive** (2026-11-28; built, verified, pending deploy); existing fields unchanged.
+**Matching (changed 2026-11-28; built, verified, pending deploy):** case-insensitive `ILIKE '%q%'` on `stock_scores.stock_symbol` OR `symbol_mapping.company_name` OR `symbol_mapping.aliases` (JSON text), via a left join `stock_scores` -> `symbol_mapping` on `stock_symbol`; rows whose symbol starts with `q` first, then `overall_score_<timeframe>` descending (nulls last). Still substring-only and typo-intolerant — typo tolerance server-side is the later `pg_trgm` option. A request that matched before still matches.
+
+### `GET /stocks/search-index` (no auth — spec'd 2026-11-28; built, verified, pending deploy + first name sync)
+**Purpose:** The compact, static name index the mobile app caches on-device for instant local search (`spec/capabilities/stock-search.md`). Plain read of `symbol_mapping` — **no `stock_scores` read, no computation**.
+**Query params:** none.
+**Response `200`:** `{"schema": 1, "items": [[symbol, company_name|null, aliases, tier, priority], ...]}` — every `symbol_mapping` row, sorted by `symbol`; `aliases` is a (possibly empty) array parsed from `symbol_mapping.aliases` (a malformed value is treated as empty and logged); `tier` is `symbol_mapping.news_tier` (1/2/3); `priority` is an integer (default 0, higher ranks first among equal match tiers on the device) read from the checked-in `config/stock_aliases.json` (static config, e.g. TMPV 1, TMCV 0), per symbol. The 5th element is optional for clients: a 4-element tuple means priority 0. Tuple arrays rather than objects to keep the payload small (~150 KB uncompressed for ~2,440 rows; app-wide gzip is deliberately not enabled because it could interfere with the chatbot's streamed response).
+**Caching:** `ETag` = quoted SHA-1 of the response body (stable because rows and aliases are sorted); `Cache-Control: public, max-age=3600, stale-while-revalidate=86400`. A request with a matching `If-None-Match` returns `304` with an empty body. The handler may keep the serialized body in a process-local cache for up to 5 minutes.
+**Error cases:** `500` if the `company_name`/`aliases` DDL (`spec/data.md` -> Stock Search) has not been applied (it is applied to Supabase as of 2026-11-28). Until `scripts.sync_company_names` has run once, every `company_name` is `null` and aliases are empty.
 
 ### `GET /stocks/{symbol}/score`
 **Purpose:** Full score breakdown for one stock — backs StockDetail.

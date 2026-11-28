@@ -25,13 +25,14 @@ Lets a user search or browse any tracked NSE stock and see its four precomputed 
 
 ## Business Rules
 - No live price / day-change shown on dashboard or search dropdown (V1 scope decision, deliberate)
+- **Search (changed 2026-11-28, built and verified, pending deploy):** on mobile, search is now on-device, name-aware and typo-tolerant, from the first character — owned by `spec/capabilities/stock-search.md`. The "min 2 chars" rule applies only to `GET /stocks/search` (web / fallback path), which also gains name matching and an additive `company_name` field.
 - Scores are read-only, never computed live — precomputed daily batch is the only writer
 - Safety is recombined daily from stored fundamentals components plus fresh price-driven indicators (52W High Gap, PE rescaled to latest close, RVOL); the fundamentals themselves refresh only every 90 days, and `GET /stocks/{symbol}/score` exposes `safety_as_of` + `sentiment_available` so staleness/absence is visible — see `spec/capabilities/daily-batch-data-refresh.md`
 - Same -100..+100 scale and Red<40/Amber41-65/Green66-100 color bands apply everywhere this data is shown
 
 ## Success Criteria
 - [x] `GET /stocks/top` returns a valid ranked list for every score_type × timeframe combination
-- [x] `GET /stocks/search` returns matches for partial symbol queries (min 2 chars)
+- [x] `GET /stocks/search` returns matches for partial symbol queries (min 2 chars) — must not regress when it gains name matching (`spec/capabilities/stock-search.md`)
 - [x] `GET /stocks/{symbol}/score` returns all 4 scores for the requested timeframe or 404s cleanly
 - [ ] `GET /stocks/{symbol}/score` additionally returns `safety_as_of` (nullable datetime) and `sentiment_available` (bool), with all prior fields unchanged
 - [ ] AI Summary icon on StockDetail correctly pre-loads chatbot context (not verified during this migration — confirm against `apps/web`/`apps/mobile` UI code)

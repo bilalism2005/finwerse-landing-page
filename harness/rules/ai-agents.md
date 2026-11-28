@@ -37,7 +37,7 @@ These rules are never optional, never skipped, and must survive context compress
 | Surface | Command | Working dir |
 |---|---|---|
 | `apps/web` | `bun run test` (vitest) | `apps/web` |
-| `apps/mobile` | **No test script exists** (`apps/mobile/package.json` scripts: `start`, `android`, `ios`, `web` only, confirmed 2026-08-23). Verification here means manual smoke-testing via `expo start`, not an automated test run. | `apps/mobile` |
+| `apps/mobile` | `npm run test:search` (Node's built-in test runner on `src/search/matcher.test.ts`; needs Node 22.18+ for native TypeScript stripping) covers only the pure stock-search code (matcher, index validation, paging, row labels). There is still no automated test for screens or components, so UI changes also need manual smoke-testing via `expo start`. Type-check with `npx tsc --noEmit` (baseline: one pre-existing error at `app/_layout.tsx(130,64)`). | `apps/mobile` |
 | `apps/api` | no test runner confirmed as wired up during this migration — `apps/api/test_*.py` / `verify_*.py` files exist at the root but per the main `README.md`'s own note, these are "developer probes, not part of the running service." **Before claiming a passing test for `apps/api`, confirm what (if anything) is the real test command — do not assume `pytest` just runs cleanly.** | `apps/api` |
 
 ## Session Start Checklist

@@ -39,6 +39,8 @@ Two clients, both built to consume the same `apps/api` REST surface via `package
 
 **Positive / Negative / Warning — kept unchanged (`#B8F35A` / `#FF6B67` / `#FFB84D`), not derived from the new palette.** The 4-color Color Hunt source has no red/green/amber-family colors to map these onto, and — same precedent the light theme itself already set — semantic status colors in this design system are a deliberately **separate system from the brand/accent palette**, not derived from it: the light theme's own Positive (`#3F7D4A`) was chosen specifically as "a distinct green hue... rather than a closer olive-green, specifically so momentum-positive status text/badges don't visually read as 'the accent color.'" Keeping the existing semantic trio unchanged here follows that same separation, and avoids a second unforced-approximation problem (there's no source hex to derive red/green/amber values from at all, unlike Accent/Text primary/Canvas/Elevated which had real source hexes to work from).
 
+> **Superseded 2026-11-28:** the per-token derivations and contrast figures in the paragraphs above for Text secondary (`#9EA2A8`, "4.20 on Elevated"), Text tertiary (`#6A6E74`, "sub-AA by design"), Accent (`#00ADB5`, "3.92 on Elevated") and Negative (`#FF6B67`) no longer describe the shipped tokens — the table below and the "Contrast audit 2026-11-28" subsection (after the light token table) are authoritative. The "tertiary is intentionally sub-AA" rationale is withdrawn: every text role must reach 4.5:1 (see Contrast audit). The accent value in the table (`#00CED7`) is what `tokens.ts` has shipped since the 2026-08-27 design audit; the older `#00ADB5` is the Color Hunt source anchor, not the token.
+
 **Color table (12 roles — dark theme, current)**
 | Token | Value | Use |
 |---|---|---|
@@ -48,11 +50,11 @@ Two clients, both built to consume the same `apps/api` REST surface via `package
 | Divider (subtle) | `#3E434B` | Row dividers, subtle borders |
 | Divider (stronger) | `#4D5258` | Stronger separators |
 | Text primary | `#EEEEEE` | Headlines, primary values |
-| Text secondary | `#9EA2A8` | Body/secondary copy |
-| Text tertiary | `#6A6E74` | Metadata, placeholders, muted labels |
-| Accent (teal) | `#00ADB5` | **Selected / actionable / primary-interaction / positive-momentum only — never decorative.** On-accent text/icon color: reuses the Canvas token `#222831` (dark-on-teal — see derivation above). Reserve teal-as-text for large/bold text or Canvas-backed surfaces; on Elevated surfaces, prefer teal as a fill/icon, not small body text (see contrast note above). |
+| Text secondary | `#C9CDD3` | Body/secondary copy (was `#9EA2A8`, 2026-11-28) |
+| Text tertiary | `#B8BCC2` | Metadata, placeholders, muted labels (was `#94989D`, itself retuned 2026-08-27 from `#6A6E74`; 2026-11-28) |
+| Accent (teal) | `#00CED7` | **Selected / actionable / primary-interaction / positive-momentum only — never decorative.** On-accent text/icon color: reuses the Canvas token `#222831` (dark-on-teal — see derivation above). Reserve teal-as-text for large/bold text or Canvas-backed surfaces; on Elevated surfaces, prefer teal as a fill/icon, not small body text (see contrast note above). |
 | Positive | `#B8F35A` | Positive momentum indicators (unchanged — see reasoning above) |
-| Negative | `#FF6B67` | Negative momentum indicators (unchanged — see reasoning above) |
+| Negative | `#FF8582` | Negative momentum indicators (was `#FF6B67`; lightened 2026-11-28 for AA on Elevated — see Contrast audit) |
 | Warning | `#FFB84D` | Warning/caution indicators (unchanged — see reasoning above) |
 
 The score color bands are **unchanged by this redesign** and still apply everywhere a score renders (Red <40, Amber 41-65, Green 66-100 — see Cross-Cutting UI Rules below and `spec/roadmap.md` Key Constraints). The semantic colors above (positive/negative/warning) are for momentum/status language on top of the redesign's own visual system, not a replacement for the score bands.
@@ -103,17 +105,81 @@ Mirrors the dark theme's 12 color roles exactly — same role set, no roles adde
 | Divider (stronger) | `#C7B891` | Stronger separators — derived: a deeper tan-gray, modestly more visible (≈1.7:1 against Elevated) than the subtle divider, same relative jump the dark theme's two divider tokens make |
 | Text primary | `#211F17` | Headlines, primary values — derived: a warm near-black (not flat `#000000`) that keeps the same undertone family as the tan/olive palette; ≈9-13:1 contrast against Canvas/Elevated |
 | Text secondary | `#524C39` | Body/secondary copy — derived: a muted warm olive-gray; ≈5.2:1 against Canvas, ≈7.4:1 against Elevated (AA-safe on both) |
-| Text tertiary | `#655D46` | Metadata, placeholders, muted labels — derived: lighter/more muted than Text secondary; ≈3.5:1 against Canvas, ≈4.9:1 against Elevated — same intentionally-lower tier of contrast the dark theme's own tertiary token (`#6A6E74` as of the 2026-08-25 palette replacement, née `#6F766F`, ≈2.9:1 against its current canvas) uses for this role |
-| Accent (olive) | `#5C6B2E` | **Selected / actionable / primary-interaction / positive-momentum only — never decorative** (same restriction as the dark theme's lime) |
-| Positive | `#3F7D4A` | Positive momentum indicators |
-| Negative | `#B3413A` | Negative momentum indicators |
-| Warning | `#BD722A` | Warning/caution indicators |
+| Text tertiary | `#5A533E` | Metadata, placeholders, muted labels — lighter/more muted than Text secondary; 4.69:1 against Canvas, 6.61:1 against Elevated, 6.98:1 against Secondary (was `#655D46`, 4.00:1 on Canvas — fixed 2026-11-28; the earlier "intentionally lower tier" rationale is withdrawn, all text roles must reach 4.5:1) |
+| Accent (olive) | `#4B5824` | **Selected / actionable / primary-interaction / positive-momentum only — never decorative** (same restriction as the dark theme's accent). Darkened 2026-11-28 from `#5C6B2E` so accent-coloured text passes 4.5:1 on Canvas (was 3.57:1). |
+| Positive | `#305F39` | Positive momentum indicators (shipped value; the earlier `#3F7D4A` here was stale — retuned in code 2026-08-27) |
+| Negative | `#953630` | Negative momentum indicators (shipped value; earlier `#B3413A` stale, same retune) |
+| Warning | `#7B4A1B` | Warning/caution indicators (shipped value; earlier `#BD722A` stale, same retune) |
+
+> Superseded 2026-11-28: the prose below that cites `#5C6B2E` ("≈5-5.8:1", "≥3:1 fill"), `#BD722A` and `#3F7D4A` describes the original derivation; shipped values and ratios are the table above and the Contrast audit. On-accent text stays `#EEEEEE` (now 6.65:1 on the darker olive).
 
 **Accent — olive green, confirmed against contrast, documented:** olive is the obvious accent candidate since it's the dominant supplied color, and it holds up under a WCAG check on the chosen `#D8C9A7` background: as a **fill** (selected segment, filled CTA), `#5C6B2E` reads clearly distinct against both Canvas and Elevated surfaces (≥3:1 non-text contrast, the relevant threshold for a UI-component boundary); as **text** on a surface, it clears AA (≈5-5.8:1 against Elevated/Secondary). One documented difference from the dark theme: at the time this light theme was spec'd, the dark theme's accent was lime (`#C7FF3D`), a *light* color pairing with dark **on-accent text** (reused the Canvas token, then `#090B0A`); as of the 2026-08-25 palette replacement the dark theme's accent is teal (`#00ADB5`, mid-brightness) which — worked out independently, not assumed — *also* pairs with dark on-accent text (now reusing Canvas `#222831`), since teal's luminance still sits above the WCAG light/dark contrast crossover point. Olive is a comparatively *dark* accent regardless of which dark-theme accent it's being contrasted against, so it needs the inverse pairing — **on-accent text/icon color reuses the Elevated-surface token `#EEEEEE`** (a light neutral), not a newly invented "on-accent" role, keeping the "reuse an existing token" principle the dark theme itself follows (both before and after its own palette replacement). Positive was deliberately chosen as a distinct green hue (`#3F7D4A`, blue-leaning) rather than a closer olive-green, specifically so momentum-positive status text/badges don't visually read as "the accent color" — the same separation the dark theme maintains between its accent (lime, then teal) and its unchanged, separately-sourced positive green.
 
 **Orange → mapped to the Warning role, not a new "secondary highlight":** the dark theme's own Warning token (`#FFB84D`) is already an orange-amber, so the supplied orange band maps directly onto the existing Warning role rather than inventing a role the mirrored token table doesn't have. The exact value (`#BD722A`) is deepened from a brighter/more literal orange specifically to clear a 3:1 contrast floor against the light Elevated surface (a brighter orange, checked, fell to ≈2.9:1 — insufficient even for large/bold text) — same warm hue family as the source swatch, adjusted only for legibility.
 
 **Assumed, flagged for confirmation:** the exact olive-green and orange hex values above (`#5C6B2E`, `#BD722A`) are this pass's best-judgment approximation of the swatch's described bands, since no hex was supplied for either. If the actual source image's olive/orange values differ meaningfully, update this table before `code-generator` builds against it — everything else in this table (background choice, accent-role assignment, warning-role mapping, derived neutrals) does not depend on getting that exact shade right.
+
+### Contrast audit 2026-11-28 (both themes; supersedes every earlier contrast claim in this file)
+
+**Rule:** every text token must reach WCAG 2.x 4.5:1 on Canvas, Elevated and Secondary surfaces in both themes (Secondary is used as a background on most screens — inputs, chips, cards, modals — so text-on-Secondary is not special-cased). Large (>=18pt, or >=14pt bold) text and non-text UI need only 3:1. Dividers are decorative (the controls they separate are identified by fill and text), so they are exempt from 3:1; their ratios are listed for the record. Ratios are relative-luminance math from the real hexes (method validated by reproducing the review's figures: 4.00, 3.71, 4.20, 3.87, 3.41). A re-runnable script is in the verification section below. Do not change any of these hexes without recomputing all three surfaces in both themes.
+
+**Rule (added 2026-11-28, light theme): no alpha-tinted status boxes behind text.** Band/status-coloured text on its own alpha tint over the light Canvas measures only 3.7-3.85:1 (fails 4.5:1). In light theme, badges, pills and status boxes therefore use a **solid `elevatedSurface` (`#EEEEEE`) background with a 1px border of the band colour at alpha `0x4D`** carrying the semantic cue (text on it: negative 6.35, positive 6.41, warning 6.38). Implemented by `getBadgeBackground(tokens, band, mode)` / `getBadgeBorder(tokens, band, mode)` in `apps/mobile/src/theme/score-band.ts`; use both together. Dark theme is unchanged: solid `#6E0300` for red, `0x26` alpha tints of the band colour for green/amber, no border.
+
+**Findings fixed (before -> after):**
+| Pair | Before | After |
+|---|---|---|
+| Light textTertiary on Canvas | 4.00 | 4.69 |
+| Dark textTertiary on Elevated (search placeholder) | 3.71 | 5.64 |
+| Dark textSecondary on Elevated (unselected segment label) | 4.20 | 6.75 |
+| Dark negative on Elevated (error text) | 3.87 | 4.58 |
+| Dark textSecondary on Secondary (score tip) | 3.41 | 5.48 |
+| Light accent as text on Canvas (found by this audit, not in the review) | 3.57 | 4.72 |
+| Dark textTertiary on Secondary (found by this audit) | 3.01 | 4.58 |
+
+**Token changes (apply verbatim to `apps/mobile/src/theme/tokens.ts`; `color.ts` holds no colour values):**
+| Theme | Token | Old | New |
+|---|---|---|---|
+| dark | textSecondary | `#9EA2A8` | `#C9CDD3` |
+| dark | textTertiary | `#94989D` | `#B8BCC2` |
+| dark | negative | `#FF6B67` | `#FF8582` |
+| light | textTertiary | `#655D46` | `#5A533E` |
+| light | accent | `#5C6B2E` | `#4B5824` |
+
+No other token changes; no surface changed; the four anchor colours `#222831 #393E46 #EEEEEE` are untouched (`#00ADB5` was already retuned to `#00CED7` in code on 2026-08-27 and stays). Hue is preserved (dark neutrals keep the B>G>R cool lean; negative stays coral-red at hue ~1.5 deg, saturation lowered from 60% to 49%; light neutrals keep the olive-tan lean). Dark negative: lightening the token was chosen over rendering error text on Canvas because it needs no layout change and also lifts the red badge text (`#6E0300` solid badge background: 4.51 -> 5.33).
+
+**Documented waiver:** dark `negative` on Secondary surface is 3.72:1 — large/non-text only. A coral that passes 4.5:1 on Secondary (needs relative luminance >= 0.49) would read salmon-pink and lose the red identity. Rule: in dark theme, small negative-coloured text must sit on Canvas or Elevated, never Secondary (verify with a grep of negative-coloured text on `secondarySurface` backgrounds; see open questions).
+
+**Matrix — dark** (Canvas / Elevated / Secondary)
+| Token | Canvas | Elevated | Secondary |
+|---|---|---|---|
+| textPrimary `#EEEEEE` | 12.78 | 9.29 | 7.54 |
+| textSecondary `#C9CDD3` | 9.29 | 6.75 | 5.48 |
+| textTertiary `#B8BCC2` | 7.76 | 5.64 | 4.58 |
+| accent `#00CED7` | 7.63 | 5.55 | 4.51 |
+| positive `#B8F35A` | 11.28 | 8.20 | 6.66 |
+| warning `#FFB84D` | 8.56 | 6.22 | 5.05 |
+| negative `#FF8582` | 6.31 | 4.58 | 3.72 (waived) |
+| onAccent `#222831` on accent | 7.63 | | |
+| dividerSubtle `#3E434B` (decorative) | 1.49 | 1.08 | |
+| dividerStrong `#4D5258` (decorative) | 1.88 | 1.37 | 1.11 |
+
+**Matrix — light** (Canvas / Elevated / Secondary)
+| Token | Canvas | Elevated | Secondary |
+|---|---|---|---|
+| textPrimary `#211F17` | 10.08 | 14.2 | 15.0 |
+| textSecondary `#524C39` | 5.24 | 7.38 | 7.79 |
+| textTertiary `#5A533E` | 4.69 | 6.61 | 6.98 |
+| accent `#4B5824` | 4.72 | 6.66 | 7.02 |
+| positive `#305F39` | 4.55 | 6.41 | 6.77 |
+| warning `#7B4A1B` | 4.53 | 6.38 | 6.74 |
+| negative `#953630` | 4.51 | 6.36 | 6.71 |
+| onAccent `#EEEEEE` on accent | 6.65 | | |
+| dividerSubtle `#E2D9C2` (decorative) | 1.16 | 1.21 | |
+| dividerStrong `#C7B891` (decorative) | 1.21 | 1.71 | 1.80 |
+
+Score-band colours (positive/warning/negative) therefore pass 4.5:1 on Canvas in both themes (dark 11.28 / 8.56 / 6.31; light 4.55 / 4.53 / 4.51). Light margins on positive/warning/negative are thin (0.01-0.05 over the floor) — do not lighten them.
+
+**Verification:** `code-generator` runs the script at `C:\Users\bilal\AppData\Local\Temp\claude\8ede9261f0cdc3b1\b101cf4a-dacd-4fd4-8020-389b834f7d30\scratchpad\contrast.js` (or re-creates it from the formula) after applying the change; it must exit 0. Figures above were computed by hand, not by running that script (no shell was available when this was written) — a script mismatch of more than 0.05 on any cell means the table here is wrong, not the script; fix the table. Header comments in `tokens.ts` and `score-band.ts` that quote old values (e.g. "3.87:1") must be updated to match.
 
 ### Theme mechanism (architecture)
 
@@ -303,11 +369,11 @@ Auth group (`(auth)/login` — **added to the redesign 2026-08-25**, full spec b
 
 **Purpose:** Help the user discover the most interesting stocks quickly — within 2-3 seconds, understand what market view they're seeing, which timeframe is active, which stocks are strongest, and each stock's relative strength. Replaces the old card-grid "Discover" list entirely; same underlying feature (Feature 1, Stock Analytics Dashboard, `spec/roadmap.md` Build Status row 1).
 
-**Data source — unchanged, no new wiring:** ranked list from `GET /stocks/top` (`score_type=overall` fixed, `timeframe` = the selected horizon, `limit=10` — `spec/api.md`); search from `GET /stocks/search` (`q`, `timeframe`). Both already wired via `stockService.ts` / `useAppStore`. This is a presentation-only redesign — the data layer does not change.
+**Data source:** ranked list from `GET /stocks/top` (`score_type=overall` fixed, `timeframe` = the selected horizon, `limit=10` — `spec/api.md`), already wired via `stockService.ts` / `useAppStore`; the redesign itself was presentation-only. **Search (changed 2026-11-28, built and verified, pending deploy):** no longer `GET /stocks/search` per keystroke — it matches on-device against a cached name index, per the "Search behavior" subsection below and `spec/capabilities/stock-search.md`.
 
 **Structure (top to bottom):**
-1. **Header row.** "Finwerse" wordmark, 30px/650 weight, left-aligned. Right-aligned: a 38x38px rounded-icon notification/status control. Confirmed inert-for-now (`noop` in the source prototype) but must render as a real, tappable element with visible press feedback — not a dead-looking decoration. No destination/behavior defined yet; do not wire it to anything.
-2. **Search field.** Background `#131613`, 12px radius, no heavy border, leading search icon, placeholder "Search stocks, e.g. RELIANCE" in `#6F766F`.
+1. **Header row.** "Finwerse" wordmark, 30px/650 weight, left-aligned. Right-aligned: a 38x38px rounded-icon notification/status badge. **Changed 2026-11-28 (reconciles spec with shipped code):** no notifications feature exists, so it is a non-interactive decorative `View`, not a `Pressable` (the 2026-08-27 design audit removed press feedback because it promised functionality that isn't built). It carries `accessibilityElementsHidden` and `importantForAccessibility="no"` so screen readers skip it. Do not wire it to anything; when a notifications feature is specced, it becomes a labelled button then.
+2. **Search field.** Background `#131613`, 12px radius, no heavy border, leading search icon, placeholder in `#6F766F`. **Changed 2026-11-28:** placeholder "Search by name or ticker, e.g. Reliance", `autoCapitalize="none"` (was `"characters"`, which forced company names to upper case; matching is case-insensitive), `autoCorrect` stays off (it fights the typo-tolerant matcher).
 3. **Time horizon control.** 3-way segmented control (Short / Medium / Long), track background `#131613`. Selected segment: lime `#C7FF3D` background, `#090B0A` text. Unselected: transparent background, `#A4AAA3` text.
 4. **Context sentence**, 13px, `#A4AAA3`, directly below the segmented control, changes with the selected horizon. Exact copy, no paraphrasing:
    - Short: "Short-term reads use daily signals. Momentum names lead this view."
@@ -317,10 +383,10 @@ Auth group (`(auth)/login` — **added to the redesign 2026-08-25**, full spec b
 6. **Ranked list** (replaces the old card grid entirely). Each row:
    - 2-digit rank (`01`, `02`, …), 12px, `#6F766F`, tabular figures
    - Ticker, 16px/600
-   - One-line descriptor, 12.5px, `#6F766F` — populated from the existing `sector` field already returned by `GET /stocks/top` (`spec/api.md`); no new field, no new wiring
+   - One-line descriptor, 13px, Text tertiary — populated from the existing `sector` field already returned by `GET /stocks/top` (`spec/api.md`); no new field, no new wiring
    - Thin 3px signal-strength bar: track `#1A1E1A`, filled portion lime `#C7FF3D` at 85% opacity — width formula per the "Flagged — score scale conflict" note below
-   - Right-aligned score, 22px/650, tabular figures — displayed as the raw score value (per the same note below), with a one-word status label directly below it: **"Strong"** in lime `#C7FF3D` if the score is in the Green band (≥66, same threshold as the standing color bands), **"Building"** in `#A4AAA3` otherwise (Amber/Red) — see the "Strong/Building threshold" note below
-   - Row divider: 1px `#1A1E1A`; vertical padding 16px; press feedback: scale to ~0.985
+   - Right-aligned score, 22px/650, tabular figures, **coloured by score band** (Green/Amber/Red tokens; **changed 2026-11-28** — previously neutral Text primary, which broke Standing Platform Rule 2) using the shared rule in "Score display" below — displayed as the raw score value (per the same note below), with a one-word status label directly below it: **"Strong"** in lime `#C7FF3D` if the score is in the Green band (≥66, same threshold as the standing color bands), **"Building"** in `#A4AAA3` otherwise (Amber/Red) — see the "Strong/Building threshold" note below
+   - Row divider: 1px `#1A1E1A`; vertical padding 16px; press feedback: **opacity 0.6** while pressed (as built; the earlier "scale ~0.985" was never implemented and is dropped)
 7. Tapping a row navigates to Stock Detail (`stock/[symbol]`) — **unchanged, not part of this pass**; only the navigation call site moves into the new row component.
 
 > **Flagged — score scale conflict (needs user confirmation, not silently resolved):** the source design brief's copy ("Score 0–100" section-header label, and "width = the stock's score as a percentage") was written against a 0-100 mock. finwerse's real `overall_score` is **-100..100** (`spec/data.md`, and Standing Platform Rule 2: "all scores -100 to +100, same color bands everywhere"). Per that platform rule, this spec keeps the raw -100..100 value as the displayed score (not rescaled to 0-100, matching StockDetail and every other score display in the app) and normalizes the signal-strength bar's width as `(score + 100) / 2` (mapping the -100..100 domain to a 0-100% bar width) rather than treating the raw score as a literal percentage. The section-header label should read **"Score -100 to 100"** (or an equivalently accurate short label — exact wording is `code-generator`'s call within this constraint) instead of the brief's literal "Score 0–100," which would misstate the actual score domain to users. **Assumed: this resolution (raw score displayed, band-based bar normalization, corrected header label) — confirm before or during build**, since it deviates from the literal design-brief copy given, in favor of Standing Platform Rule 2.
@@ -328,12 +394,30 @@ Auth group (`(auth)/login` — **added to the redesign 2026-08-25**, full spec b
 > **Assumed — "Strong"/"Building" threshold:** the design brief specifies the two status words but not the cutoff between them. This spec ties it to the existing Green color-band threshold (≥66) rather than inventing a new cutoff, since that threshold is already the app's standing definition of "good" (`spec/roadmap.md` Key Constraints). Confirm this mapping is what's intended, or provide a different threshold.
 
 **States** (per `harness/patterns/ui-ux.md`'s bar — all required, not just the populated case):
-- **Loading (initial):** header, search field, and segmented control render immediately (never blocked); the ranked-list area shows a skeleton (5-6 placeholder rows matching the row layout's shape) while `GET /stocks/top` resolves. Existing implementation already renders from local cache first when present (0ms) before the fresh fetch — preserve that pattern; only its visual treatment changes.
-- **Search-active:** search field is focused/non-empty. The segmented control and context sentence stay visible and interactive (search stays scoped to the selected timeframe, per `searchStocks(query, timeframe)`); the section header + ranked list swap for a "Search results" section header and search-result rows.
-- **Search-results (populated):** search rows reuse the same row visual language (ticker, right-aligned score) but omit the rank digit and signal-strength bar, since `GET /stocks/search`'s response shape (`{"symbol", "overall_score"}`, `spec/api.md`) doesn't carry the sector/descriptor or ranking data the strength bar needs.
-- **No-results:** query is 2+ characters and `GET /stocks/search` returns an empty array — explanatory copy in the list area (e.g. "No stocks match '{query}'. Try a different ticker or company name."), never a blank panel.
+- **Loading (initial):** header, search field, and segmented control render immediately (never blocked); the ranked-list area shows a skeleton (6 placeholder rows matching the row layout's shape) while `GET /stocks/top` resolves. Existing implementation already renders from local cache first when present (0ms) before the fresh fetch — preserve that pattern; only its visual treatment changes. **The top-stocks list is stored per timeframe** (`{tf, stocks}`): on a timeframe switch, rows fetched for another timeframe are never shown under the new label — the skeleton shows until the new timeframe's cache or fetch arrives. A fetch that fails while rows exist keeps them and shows "Couldn't refresh. Showing the last saved scores."
+- **Search-active:** search field is non-empty (any length, from the first character — the old "Type at least 2 characters" hint is removed). The segmented control and context sentence stay visible and interactive (the timeframe only selects which overall score each row shows); the section header + ranked list swap for a "Search results" section header and search-result rows.
+- **Search-results (populated):** see "Search behavior" below for row content. Rows omit the rank digit and signal-strength bar (no ranking/sector data in the index).
+- **No-results:** the matcher returns nothing **and the query has settled (not stale)** — explanatory copy in the list area, e.g. "No stocks match '{query}'. Try a ticker or a company name, like 'Reliance' or 'HDFC'.", never a blank panel.
 - **Empty-market-state:** `GET /stocks/top` returns an empty list for the selected timeframe (e.g. batch hasn't populated that bucket yet) — explanatory empty state (e.g. "No ranked signals yet for this timeframe. Check back after today's market update."), not a blank list.
-- **Error/retry:** `GET /stocks/top` fails — human copy naming what failed plus a tap-to-retry action (existing implementation already does this: "Failed to load stocks. Please pull down to retry." / tap-to-retry box) — redesign restyles this to the new tokens, behavior unchanged. Never a raw error body or stack trace.
+- **Error/retry:** `GET /stocks/top` fails with no cached rows to show — copy "Couldn't load the strongest signals. Check your connection." (sentence case) in Negative colour on an Elevated box, plus a "Tap to retry" button (accent, sentence case, `accessibilityRole="button"`, whole box pressable; re-runs the fetch). **Changed 2026-11-28:** earlier copy ("Failed to load stocks. Please pull down to retry." in spec; "Failed to load stocks. Please try again." / "Tap to Retry" in code) is replaced; pull-to-refresh also still works but is not what the copy tells the user to do. If cached rows exist, they stay on screen and no error box shows. Never a raw error body or stack trace. **Known open item:** the sentence-case "Tap to retry" change was applied to Home and Impulse Analyzer only; these screens still render "Tap to Retry" in code: `(tabs)/health.tsx`, `(tabs)/portfolio.tsx`, `alerts.tsx`, `article/[id].tsx`, `news.tsx`, `stock/[symbol].tsx`. Align them in a later pass (copy-only change).
+
+#### Search behavior (spec'd 2026-11-28; built, verified, pending deploy — rules in `spec/capabilities/stock-search.md`)
+
+- **Local, instant, no debounce.** Results are computed synchronously on every keystroke from the on-device index (`search(index, query)`, a pure function — matching tiers, typo tolerance and ordering are in the capability file, not restated here). Expected cost is a few ms for ~2,440 rows; **target** under 50 ms per keystroke on a low-end Android device, to verify on hardware. As a cheap guard the query fed to the matcher goes through React's `useDeferredValue`, which keeps typing responsive and keeps the previous results on screen until the new render is ready (a `requestAnimationFrame` deferral is an acceptable alternative). No `setTimeout` debounce on the local path.
+- **Never a spinner over the list.** The result list is never replaced by a spinner or blanked while results update. The single exception is the very first launch with no cached index while the download is in flight: a spinner row with "Getting the stock list…". If the download fails/exceeds 15 s the screen shows the message in the capability file (rule 22) and degrades to the legacy network search (which keeps its previous results on screen during requests).
+- **Result row** (max 10): left column — ticker (16px/600) and beneath it, as **two separate `Text` nodes** (13px, Text tertiary — was 12.5px; as built the company name allows up to 2 lines, `numberOfLines={2}`, and the alias line is single-line with ellipsis): (1) the company name, title-cased, full legal name including "Limited" (noise-word stripping is matching-only); (2) only when the match came through an alias, a second line "Also known as {Alias}" (replaces the earlier single line "{Company name} · Also known as {Alias}"). Right column — the score block described under "Score display" below. Divider, padding and press feedback match the ranked list rows. Tap opens `stock/[symbol]` (Stock Detail) exactly as today.
+- **Score display (shared by search rows and ranked-list rows — one helper, no duplicates):** both use `getBand` / `getBandColor` from `apps/mobile/src/theme/score-band.ts`; the local `scoreBandColor` function and its `66`/`40` constants in `index.tsx` are deleted. The band is computed on the **displayed integer**, `getBand(Math.round(score))`, so the number and colour can never disagree (65.6 displays 66 and is Green). The "Strong"/"Building" word uses the same rounded value (Strong when the rounded score is Green, i.e. >=66; Building otherwise; "Strong" in Positive colour, "Building" in Text secondary). Note `getBand` treats an integer 40 as Amber (Red is `< 40`); that is the shared helper's existing behaviour and is not changed here. Score text 22px/650 tabular figures. Score column: `minWidth: 56`, `flexShrink: 0`, right-aligned, `maxFontSizeMultiplier={1.6}` on the score and status `Text` so large Dynamic Type cannot push the name off-screen.
+- **Empty-index / legacy scores:** an index that loads with zero items is treated as unavailable (legacy path + "Couldn't load the full stock list" message). The legacy `searchStocks` returns `overall_score` as `number | null`; a null score is never coerced to 0 and the row shows "No score yet".
+- **Empty-score state (both lists):** when a row has no score (search rows with no entry in the scores map, or a top-list row with a null/undefined score), the score column still renders in the same reserved width: "—" (em dash) in Text tertiary at the score's size, with "No score yet" beneath in the status-label style (Text tertiary), instead of an empty column. It is not banded and shows no Strong/Building word. (Supersedes "A symbol with no score shows neither.")
+- **Accessibility labels (rows):** every search row and every top-list row is `accessibilityRole="button"` with `accessibilityHint="Opens stock detail"` and an `accessibilityLabel` assembled as: "{SYMBOL}" + ", {Company name}" (when known; top-list rows use the company name when present, else the sector is not read) + ", also known as {Alias}" (only when matched via alias) + ", score {rounded score}, {Strong|Building}" or ", no score yet". Example: "RELIANCE, Reliance Industries Limited, also known as RIL, score 66, Strong". The rank digit and signal bar are not read separately (they are covered by the row label; the rank is announced as "rank {n}" first on top-list rows only).
+- **Search input:** `accessibilityLabel="Search stocks by name or ticker"`, `accessibilityRole="search"`, `returnKeyType="search"`, `autoComplete="off"`, `spellCheck={false}`, `autoCapitalize="none"`, `autoCorrect={false}`; the enclosing `ScrollView` uses `keyboardDismissMode="on-drag"` (with the existing `keyboardShouldPersistTaps="handled"`). When the field is non-empty a trailing clear (x) control appears, `accessibilityRole="button"`, `accessibilityLabel="Clear search"`, hit target >=44x44pt (`hitSlop` allowed), which empties the query and returns to the ranked list. Placeholder colour is Text tertiary (4.5:1+ on Elevated after the contrast fix).
+- **No flash of "No stocks match":** the no-results copy renders only when the deferred query has settled, i.e. `isStale === false` (`useStockSearch` exposes `isStale = query !== deferredQuery`). While stale, the previous rows stay on screen; if there are none yet (first keystroke), render nothing in the list area (not the no-results copy and not a spinner).
+- **Legacy path** (index unavailable, network `GET /stocks/search`, query >=2 chars): while the request is pending and no rows are on screen, show an inline "Searching…" row (small spinner + text, as the first-launch row) **only after a 150 ms delay** (so a fast response never flashes a spinner); the legacy network request itself is debounced 300 ms (the only debounce in search). If the legacy request **failed** (network/server error — distinct from an empty result), show "Can't reach the market data service. Check your connection and try again." instead of "No stocks match"; "No stocks match" appears only for a successful empty result. `useStockSearch` therefore exposes a legacy `failed` flag in addition to `legacyPending`. Previous rows still stay on screen during a request (spinner-vs-previous-results rule below is unchanged).
+- **Other Home accessibility/touch rules:** the Short/Medium/Long segments are `accessibilityRole="tab"` with `accessibilityState={{ selected }}`, and are >=44pt tall (padding raised from 12 so the segment is at least 44pt including the 13px label; the track container may carry `accessibilityRole="tablist"`); section titles ("Strongest signals", "Search results") are `accessibilityRole="header"`; the first-launch "Getting the stock list…" spinner row has `accessibilityRole="progressbar"` and `accessibilityLiveRegion="polite"` (and the label as its `accessibilityLabel`); the search result count ("{n} results" / "No results") is announced only once the query has settled (same `isStale` guard; never while legacy pending/failed or the index is loading) and **only when the message text changes**: on **iOS** via `AccessibilityInfo.announceForAccessibility`, debounced 500 ms (iOS has no live regions); on **Android** via a visually hidden `Text` node with `accessibilityLiveRegion="polite"` rendered on Android only (so there is no double announcement). It is not a single cross-platform live region. The first-run score tip's dismiss control keeps its "Dismiss tip" label.
+- **Scores for rows** come from one cached all-overall-scores map for the selected timeframe (capability rule 24), never a per-keystroke request; changing the timeframe re-scores the visible rows in place without re-matching or clearing them.
+- **Offline:** with a cached index, search works with no connection; scores shown are the cached ones; tapping a row is unchanged (Stock Detail needs the network).
+- **Title-casing display name:** each word title-cased, except words with no vowel (`HDFC`, `NTPC`) which stay upper case. Known cosmetic imperfection: `ICICI` renders `Icici` — open question, not a blocker.
+- Standing rules preserved: no buy/sell/avoid/invest language in any search copy; score bands and -100..100 scale unchanged; no raw sub-scores in results.
 
 **Success Criteria**
 - [ ] All 6 structural elements (header, search, segmented control, context sentence, section header, ranked list) render using only the Design System tokens above — no ad hoc colors/sizes.
@@ -341,7 +425,14 @@ Auth group (`(auth)/login` — **added to the redesign 2026-08-25**, full spec b
 - [ ] Each ranked row's signal-strength bar width and score display are consistent with the -100..100 scale resolution above (no negative-width bars, no rescaled-looking score number).
 - [ ] All 6 states (loading, search-active, search-results, no-results, empty-market-state, error/retry) render distinctly and are reachable via a real interaction (typing a query, an empty API response, a failed request).
 - [ ] Tapping a ranked row or a search result navigates to `stock/[symbol]` for that ticker.
-- [ ] The header's right-side icon-button is tappable with visible press feedback and does nothing else (no dead-looking static icon, no wired destination).
+- [ ] Search criteria in `spec/capabilities/stock-search.md` (Experience section) hold: results from the first character, no spinner over the list once an index is cached, no network request while typing, offline search from cache, rows showing symbol + company name + band-colored score.
+- [ ] The header bell is a non-interactive `View` (not a `Pressable`) with `accessibilityElementsHidden` and `importantForAccessibility="no"`; it is not reachable by a screen reader or focus. (Replaces the earlier "tappable with press feedback" criterion, which the shipped code never met.)
+- [ ] A top-list row and a search row for the same symbol/timeframe show the same score colour; a score of 65.6 renders "66" in the Green colour with "Strong"; `index.tsx` contains no local band thresholds (grep for `66`/`40` constants finds none) and imports `getBand`/`getBandColor`.
+- [ ] A row with no score shows "—" and "No score yet" in a column that keeps the same width as scored rows (no horizontal shift between rows).
+- [ ] With `/stocks/top` failing and no cache, the screen shows "Couldn't load the strongest signals. Check your connection." and a "Tap to retry" button that re-fetches.
+- [ ] Typing the first character never renders "No stocks match" before results settle; with the legacy path, a failed request shows "Can't reach the market data service. Check your connection and try again." and a pending request with no rows shows "Searching…".
+- [ ] Search input, clear control, rows, segments, section titles and the first-launch spinner expose the roles, labels, hints and states specified under "Search behavior"; segments are >=44pt tall.
+- [ ] After the 2026-11-28 token change, the contrast script exits 0 and the Home text pairs (placeholder, unselected segment label, error text, score tip, company/descriptor/meta/rank text) are >=4.5:1 in both themes.
 
 ### Screen: Stock Detail (`stock/[symbol].tsx`) — REDESIGNED 2026-08-25; stub sections removed 2026-08-26
 
