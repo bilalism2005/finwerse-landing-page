@@ -23,7 +23,7 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 **Query params:** `score_type` (`overall`\|`technical`\|`safety`\|`sentiment`, required), `timeframe` (`short`\|`medium`\|`long`, required), `limit` (default 10)
 **Response:** `[{"symbol": str, "score": float, "sector": str}]`
 **Error cases:** `400` invalid score_type/timeframe combination.
-**Notes:** excludes `"Not Available"` rows when `score_type=sentiment`.
+**Notes:** excludes `"Not Available"` rows when `score_type=sentiment`. For `timeframe=short`, a stock whose short sentiment is the stored medium-value fallback is included like any other (`spec/capabilities/daily-batch-data-refresh.md` rule 12).
 
 ### `GET /stocks/search`
 **Purpose:** Symbol search-as-you-type.
@@ -36,6 +36,7 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 **Response:** `{"symbol", "timeframe", "overall", "technical", "safety", "sentiment", "last_updated", "safety_as_of", "sentiment_available"}`
 - `safety_as_of` (added 2026-11-28, additive): ISO datetime = `stock_fundamentals.updated_at` — when the stock's fundamentals were last genuinely refreshed. `null` if the stock has no `stock_fundamentals` row or its `safety_components` is NULL (no real refresh yet; the Safety score is then a carried-forward/neutral value). Safety is recombined daily with fresh price-driven indicators, so `last_updated` (daily) and `safety_as_of` (up to ~90 days old) intentionally differ.
 - `sentiment_available` (added 2026-11-28, additive): `true` iff the requested timeframe's `sentiment` value is not `"Not Available"` (e.g. tier-3 stocks, which get no news checks, or no articles in the window).
+- **Short-timeframe fallback (decided 2026-11-28):** for `timeframe=short`, `sentiment` may be the batch's medium (15-day-window) value when no article fell in the last 3 days (`spec/capabilities/daily-batch-data-refresh.md` rule 12); `sentiment_available` is then `true`. **No `sentiment_short_is_fallback` field is exposed.** Knowing it would need a new nullable `stock_scores` column set by the batch (it cannot be derived at request time without re-reading `stock_news` and recomputing, which is forbidden), and there is no user-facing need: the UI shows only a plain-language label for the sentiment pillar (`spec/ui.md`), never article age, and the stored value is a legitimate score on the same -100..100 scale. Additive-only, so it can be added later with a DDL + one field if a real need appears (open question in the spec change summary).
 - Both are plain reads of stored values; no request-time computation. All pre-existing fields are unchanged — no breaking change, `apps/mobile` needs no change.
 **Error cases:** `404` if symbol not found.
 

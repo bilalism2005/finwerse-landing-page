@@ -300,7 +300,7 @@ check("timer: stages + limiter_wait sum to total", abs(sum(st.values()) - tm.tot
 line = format_stock_timing("INFY", "SUCCESS", tm)
 print("   ", line)
 expected = ("STOCK_TIMING symbol=INFY status=SUCCESS total=6.75s angel_fetch=0.60s limiter_wait=1.40s "
-            "candle_load=0.50s compute=2.00s db_write=0.25s external=2.00s candles_loaded=2700 hist_rows_saved=4")
+            "candle_load=0.50s compute=2.00s db_write=0.25s external=2.00s candles_loaded=2700 hist_rows_saved=4 tail=off")
 check("STOCK_TIMING line matches the spec's key=value format exactly", line == expected)
 kv = dict(p.split("=", 1) for p in line.split()[1:])
 check("STOCK_TIMING parses as key=value with all 6 stage fields + counts",

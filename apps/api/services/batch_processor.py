@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 import httpx
 
 import models
+from services import tail_mode
 from services.data_fetcher import AngelOneClient, IndianAPIClient
 from config.holidays import get_trading_days_between
 from services.scoring import (
@@ -309,6 +310,8 @@ class StockTimer:
         self._wait_in_stage = 0.0
         self.candles_loaded = 0
         self.hist_rows_saved = 0
+        self.tail = "off"  # "on" only if the tail-mode load was actually used for this stock
+        self.tail_fallback = False  # tail mode enabled but this stock took the full path (too few bars / error)
         self.total = 0.0
 
     def enter(self, stage: str):
@@ -341,7 +344,7 @@ def format_stock_timing(symbol: str, status: str, t: StockTimer) -> str:
         f"angel_fetch={s['angel_fetch']:.2f}s limiter_wait={s['limiter_wait']:.2f}s "
         f"candle_load={s['candle_load']:.2f}s compute={s['compute']:.2f}s "
         f"db_write={s['db_write']:.2f}s external={s['external']:.2f}s "
-        f"candles_loaded={t.candles_loaded} hist_rows_saved={t.hist_rows_saved}"
+        f"candles_loaded={t.candles_loaded} hist_rows_saved={t.hist_rows_saved} tail={t.tail}"
     )
 
 
@@ -359,7 +362,9 @@ def format_batch_summary(job: str, wall: float, processed: int, skipped: int, fa
     parts = [
         f"BATCH_SUMMARY job={job} wall={wall:.1f}s stocks_processed={processed} skipped={skipped} "
         f"failed={failed} rate_limited={rate_limited} time_budget_stopped={str(bool(time_budget_stopped)).lower()} "
-        f"workers={workers} tail_mode={tail_mode}"
+        f"workers={workers} tail_mode={tail_mode} "
+        f"tail_stocks={sum(1 for t in timers if t.tail == 'on')} "
+        f"tail_fallbacks={sum(1 for t in timers if t.tail_fallback)}"
     ]
     for stage in TIMING_STAGES:
         vals = sorted(t.stages[stage] for t in timers)
@@ -847,11 +852,20 @@ class BatchProcessor:
         ).order_by(models.StockCandle.date.desc()).first()
 
         # Get existing dates from the DB
-        existing_candles = self.db.query(models.StockCandle.date).filter(
-            models.StockCandle.stock_symbol == mapping.stock_symbol,
-            models.StockCandle.timeframe == 'D'
-        ).all()
-        existing_dates = {to_utc_naive(c[0]) for c in existing_candles}
+        # Tail mode (rule 8): existence checks are limited to the fetch window
+        # (the incremental fetch starts at the last stored candle) instead of
+        # loading every stored date; a stock with no candles has none to load.
+        use_tail = tail_mode.tail_mode_enabled()
+        if use_tail and not max_candle:
+            existing_dates = set()
+        else:
+            existing_q = self.db.query(models.StockCandle.date).filter(
+                models.StockCandle.stock_symbol == mapping.stock_symbol,
+                models.StockCandle.timeframe == 'D'
+            )
+            if use_tail:
+                existing_q = existing_q.filter(models.StockCandle.date >= max_candle.date - timedelta(days=10))
+            existing_dates = {to_utc_naive(c[0]) for c in existing_q.all()}
 
         try:
             if not max_candle:
@@ -1012,50 +1026,59 @@ class BatchProcessor:
             # "current transaction is aborted" instead of the real error.
             self.db.rollback()
 
-        # Load ALL daily candles from the database to build weekly/monthly and compute scores
-        timer.enter("candle_load")
-        db_candles = self.db.query(models.StockCandle).filter(
-            models.StockCandle.stock_symbol == mapping.stock_symbol,
-            models.StockCandle.timeframe == 'D'
-        ).order_by(models.StockCandle.date.asc()).all()
+        # Affected-from boundary: last stored candle date BEFORE this run's fetch,
+        # minus a 5-day buffer. None for a stock that had no candles (first-ever
+        # backfill -> full path, all historical scores inserted).
+        affected_from_date = None
+        if max_candle:
+            affected_from_date = last_date - timedelta(days=5)
 
-        if not db_candles:
+        # Load daily candles to build weekly/monthly and compute scores.
+        # Tail mode (spec rules 7-10): only the daily tail from tail_start, weekly
+        # resampled from it, monthly aggregated in Postgres from the full history.
+        # Full history is kept for the first-ever backfill, BATCH_TAIL_MODE=off, a
+        # history that already fits inside the window, and as the fallback if the
+        # tail load/aggregation errors.
+        timer.enter("candle_load")
+        symbol_ = mapping.stock_symbol
+        candle_rows = None
+        monthly_rows = None
+        if use_tail and affected_from_date is not None:
+            try:
+                tail_start = tail_mode.compute_tail_start(affected_from_date, tail_mode.tail_years())
+                if tail_mode.has_candles_before(self.db, models, symbol_, tail_start):
+                    candle_rows = tail_mode.load_candle_rows(self.db, models, symbol_, since=tail_start)
+                    if not tail_mode.tail_has_enough_bars(candle_rows):
+                        # Window holds too few weekly bars to warm up (long data gap /
+                        # sparse stock): the requirement is a bar count, not calendar time.
+                        logger.info(f"Tail window for {symbol_} has too few weekly bars; using full history.")
+                        timer.tail_fallback = True
+                        candle_rows = None
+                    else:
+                        monthly_rows = tail_mode.load_monthly_rows(self.db, symbol_)
+                        if not candle_rows or not monthly_rows:
+                            candle_rows, monthly_rows = None, None
+                            timer.tail_fallback = True
+                        else:
+                            timer.tail = "on"
+            except Exception as e:
+                logger.warning(f"Tail-mode candle load failed for {symbol_}, falling back to full history: {e}")
+                self.db.rollback()
+                candle_rows, monthly_rows = None, None
+                timer.tail_fallback = True
+                timer.tail = "off"
+        if candle_rows is None:
+            candle_rows = tail_mode.load_candle_rows(self.db, models, symbol_)
+
+        if not candle_rows:
             logger.warning(f"No candle data available in DB for {mapping.stock_symbol}, skipping technicals.")
             tech_scores = {"short": 0.0, "medium": 0.0, "long": 0.0}
             df_daily = None
         else:
-            timer.candles_loaded = len(db_candles)
+            timer.candles_loaded = len(candle_rows)
             timer.enter("compute")
-            daily_list = []
-            for c in db_candles:
-                daily_list.append({
-                    "date": c.date,
-                    "open": c.open,
-                    "high": c.high,
-                    "low": c.low,
-                    "close": c.close,
-                    "volume": c.volume
-                })
-            
-            df_daily = pd.DataFrame(daily_list)
-            for col in ['open', 'high', 'low', 'close', 'volume']:
-                df_daily[col] = pd.to_numeric(df_daily[col], errors='coerce')
-            
-            df_daily['date'] = pd.to_datetime(df_daily['date'])
-            df_daily = df_daily.set_index('date').sort_index()
-            
-            df_weekly = df_daily.resample('W').agg({
-                'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last', 'volume': 'sum'
-            }).dropna()
-            
-            df_monthly = df_daily.resample('ME').agg({
-                'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last', 'volume': 'sum'
-            }).dropna()
-            
-            df_daily = df_daily.reset_index()
-            df_weekly = df_weekly.reset_index()
-            df_monthly = df_monthly.reset_index()
-            
+            df_daily, df_weekly, df_monthly = tail_mode.build_frames(candle_rows, monthly_rows)
+
             # Compute historical scores
             logger.info(f"Computing historical technical scores for {mapping.stock_symbol}...")
             hist_scores, all_indicators = compute_historical_technical_scores(df_daily, df_weekly, df_monthly)
@@ -1066,13 +1089,13 @@ class BatchProcessor:
             # To avoid overwriting thousands of unchanged historical scores over WAN on every run,
             # we only upsert scores starting from our incremental fetch boundary (minus a 5-day buffer).
             timer.enter("db_write")
-            affected_from_date = None
-            if max_candle:
-                affected_from_date = last_date - timedelta(days=5)
-                
-            existing_scores = self.db.query(models.StockHistoricalScore).filter(
+            existing_scores_q = self.db.query(models.StockHistoricalScore).filter(
                 models.StockHistoricalScore.stock_symbol == mapping.stock_symbol
-            ).all()
+            )
+            if use_tail and affected_from_date is not None:
+                # Only dates >= affected_from are ever candidates for saving.
+                existing_scores_q = existing_scores_q.filter(models.StockHistoricalScore.date >= affected_from_date)
+            existing_scores = existing_scores_q.all()
             existing_score_map = {to_utc_naive(es.date): es for es in existing_scores}
             
             score_inserts = []
@@ -1578,7 +1601,7 @@ class BatchProcessor:
                     rate_limited=sum(1 for st in self.stock_statuses if st == "RATE_LIMITED"),
                     time_budget_stopped=time_budget_stopped,
                     workers=1,
-                    tail_mode="off",
+                    tail_mode="on" if tail_mode.tail_mode_enabled() else "off",
                     timers=self.stock_timers,
                     commit=os.getenv("RENDER_GIT_COMMIT") or "unknown",
                 ))

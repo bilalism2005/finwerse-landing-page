@@ -31,7 +31,7 @@ Current computed scores per stock — the primary read path for `/stocks/*`.
 | data_status | String | no | `SUCCESS` \| `RATE_LIMITED` \| `FAILED`. `RATE_LIMITED` only when a provider call actually got a 429 or the monthly IndianAPI cap blocked a needed call; a stock simply not due/not admitted today is `SUCCESS` (semantics fixed 2026-11-28 — `spec/capabilities/daily-batch-data-refresh.md` rule 23) |
 | technical_score_{short,medium,long} | Float | no | -100..100, `CheckConstraint` enforced |
 | safety_score_{short,medium,long} | Float | no | -100..100 |
-| sentiment_score_{short,medium,long} | String | no | Stored as string — value or `"Not Available"` |
+| sentiment_score_{short,medium,long} | String | no | Stored as string — value or `"Not Available"`. Article windows: short 3 d, medium 15 d, long 30 d. **`sentiment_score_short` takes the medium value when the 3-day window is empty but the 15-day one is not** (batch-set, indistinguishable from a genuine short value by design; no flag column — `spec/capabilities/daily-batch-data-refresh.md` rule 12) |
 | overall_score_{short,medium,long} | Float | no | -100..100, indexed — the four-score/three-timeframe matrix the whole product is built on |
 | sector | String | no | |
 | market_cap_category | String | no | |
