@@ -84,4 +84,5 @@ A map of the code lives in `graphify-out/` (local, git-ignored). **The map is fo
 3. **The map is a guide, not proof.** Verify anything important in the code, especially `INFERRED` links. An empty or odd answer is not evidence that something does not exist.
 4. Put rule 2 in every sub-agent prompt that explores code.
 5. A gate (`.claude/hooks/graphify_gate.py`, registered per machine in `.claude/settings.local.json`) blocks code search and code reading until the map has been queried in the last 30 minutes. Do not work around it.
-6. Never install or upgrade graphify without the user asking. Pinned: `graphifyy==0.9.125` in `~/.graphify-venv`. Do not use Graphify Cloud.
+6. Before every map query the gate runs `.claude/hooks/graphify_fresh.py`: code entries are rebuilt, and document entries whose file changed, was deleted or is ignored are removed. When it reports documents "NOT in the map", read those files directly; re-extracting them costs tokens, so do it only when the user asks ("update the map docs"). Superseded notes (`PRODUCT_CONTEXT.md`, `prds/`) stay in `.graphifyignore`.
+7. Never install or upgrade graphify without the user asking. Pinned: `graphifyy==0.9.125` in `~/.graphify-venv`. Do not use Graphify Cloud.

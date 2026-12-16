@@ -11,6 +11,7 @@ call is allowed (with a warning) so work can never get stuck.
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 
@@ -94,6 +95,24 @@ def recently_queried():
         return False
 
 
+def refresh():
+    """Update the map before it answers. A failure warns and lets the query run."""
+    python = os.path.join(os.path.dirname(EXE), "python.exe")
+    if not os.path.isfile(python):
+        return
+    try:
+        r = subprocess.run([python, os.path.join(os.path.dirname(__file__), "graphify_fresh.py")],
+                           cwd=REPO, capture_output=True, text=True, timeout=90,
+                           env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        note = r.stdout.strip() if r.returncode == 0 else "code map: freshness check FAILED, answers may be outdated."
+    except (OSError, subprocess.SubprocessError):
+        note = "code map: freshness check FAILED, answers may be outdated."
+    if note:
+        log("FRESH", note)
+        print(json.dumps({"systemMessage": note, "hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "additionalContext": note}}))
+
+
 def main():
     data = json.load(sys.stdin)
     event = data.get("hook_event_name", "PreToolUse")
@@ -107,6 +126,10 @@ def main():
             with open(STAMP, "w") as f:
                 f.write("ok")
             log("QUERY", cmd or tool)
+        return
+
+    if QUERY_RE.search(str(inp.get("command") or "")) or tool.startswith("mcp__graphify"):
+        refresh()
         return
 
     what = gated(tool, inp)

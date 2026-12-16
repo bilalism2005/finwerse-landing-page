@@ -30,3 +30,6 @@ yarn.lock
 skills-lock.json
 .agents/
 .claude/skills/
+# Historical design notes, superseded by spec/ -- kept out so the map never answers from them
+PRODUCT_CONTEXT.md
+prds/
