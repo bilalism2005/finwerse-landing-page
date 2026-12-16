@@ -72,3 +72,16 @@ Pattern: `spec-writer` designs → `agent-builder` (or you, directly, for small 
 ## For a task that doesn't fit any of the above
 
 Not every change needs the multi-agent orchestration machinery — a small, well-scoped, single-surface fix can be done directly instead of spinning up separate `spec-writer`/`code-generator`/`qa-auditor` dispatches. **"Direct" scales down the orchestration, never the rigor.** Every change, regardless of size, still means: read the relevant `spec/` file(s) and `harness/rules/ai-agents.md` first, make the change, **actually run the real test/smoke command for that surface and show the output** (per rule 2 — "never claim a test passed if you didn't run it" has no size exception), update `spec/` if behavior changed, commit and push to `staging`. Reach for `/zero-shot-fix`/`/zero-shot-build`/`agent-builder` when the task is big enough, ambiguous enough, or multi-surface enough that the orchestration overhead itself earns its keep — not as a signal for when verification suddenly becomes required.
+
+## graphify (code map)
+
+A map of the code lives in `graphify-out/` (local, git-ignored). **The map is for finding code. `spec/` and `harness/` decide things.**
+
+1. **Read the required harness, spec and rule files directly and in full**, as the sections above say. The map never replaces them.
+2. **To find code, or see what a change affects, query the map first**, then read what it points to:
+   `"$HOME/.graphify-venv/Scripts/graphify.exe" query "<words>"` (also `explain "<symbol>"`, `affected "<symbol>"`, `path "<a>" "<b>"`).
+   Prefer exact symbol, file or table names over sentences; `affected` and `explain` are more reliable than free-text `query`.
+3. **The map is a guide, not proof.** Verify anything important in the code, especially `INFERRED` links. An empty or odd answer is not evidence that something does not exist.
+4. Put rule 2 in every sub-agent prompt that explores code.
+5. A gate (`.claude/hooks/graphify_gate.py`, registered per machine in `.claude/settings.local.json`) blocks code search and code reading until the map has been queried in the last 30 minutes. Do not work around it.
+6. Never install or upgrade graphify without the user asking. Pinned: `graphifyy==0.9.125` in `~/.graphify-venv`. Do not use Graphify Cloud.

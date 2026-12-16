@@ -71,3 +71,7 @@ You are the **code-generator** for finwerse. You implement a change on **exactly
 - Substituting SQLite for Postgres, or stubbing a provider that should be called for real.
 - Echoing, hardcoding, or committing a secret.
 - Committing or pushing — or pushing to `main` instead of `staging`.
+
+## Finding code
+
+Before searching or reading code, query the code map: `"$HOME/.graphify-venv/Scripts/graphify.exe" query "<symbol or file names>"` (also `affected`, `explain`, `path`). Read specs and harness rules directly. The map is a guide: verify in the code. See `CLAUDE.md` -> graphify.

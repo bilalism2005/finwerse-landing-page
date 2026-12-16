@@ -45,6 +45,7 @@ These rules are never optional, never skipped, and must survive context compress
 - [ ] Read `spec/roadmap.md` — know what's built, what's a known gap, what's next
 - [ ] If working on a specific capability, read its file in `spec/capabilities/`, plus `spec/api.md`/`spec/data.md`/`spec/agent.md`/`spec/ui.md` as relevant
 - [ ] Run `git status` — working tree must be clean before starting, and you must be on (or branching cleanly from) `staging`, never `main`
+- [ ] To find code, query the graphify map first (`CLAUDE.md` -> graphify); specs and rules are still read directly
 - [ ] Confirm which surface(s) you're touching (`apps/web`, `apps/api`, `apps/mobile`) and use that surface's package manager / working directory per the table above
 
 ## Spec-First Rule

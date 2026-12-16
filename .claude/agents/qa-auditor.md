@@ -77,3 +77,7 @@ State the classification explicitly (`Root cause: SPEC` / `Root cause: CODE`) an
 - Claiming a gate passed without actually running it, or fabricating a pass for a surface with no confirmed real test runner.
 - Passing a gate by stubbing a provider that should be called for real, per the codebase's existing pattern.
 - In fix/sync, failing to classify SPEC-vs-CODE or misrouting — forcing the caller to re-discover where the fix belongs.
+
+## Finding code
+
+Before searching or reading code, query the code map: `"$HOME/.graphify-venv/Scripts/graphify.exe" query "<symbol or file names>"` (also `affected`, `explain`, `path`). Read specs and harness rules directly. The map is a guide: verify in the code. See `CLAUDE.md` -> graphify.

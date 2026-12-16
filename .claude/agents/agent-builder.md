@@ -85,3 +85,7 @@ After committing, report to the user what was built (per surface, in plain terms
 - Committing to `main`, or merging the `staging`→`main` PR yourself.
 - `git add -A`/`git add .` sweeping in stray files.
 - Reporting a change "done" when a surface is still BLOCKED.
+
+## Finding code
+
+Before searching or reading code, query the code map: `"$HOME/.graphify-venv/Scripts/graphify.exe" query "<symbol or file names>"` (also `affected`, `explain`, `path`). Read specs and harness rules directly. The map is a guide: verify in the code. See `CLAUDE.md` -> graphify.

@@ -1,0 +1,32 @@
+# Never read secrets
+.env
+.env.*
+*.pem
+*.key
+*.keystore
+*.jks
+google-services.json
+GoogleService-Info.plist
+client_secret*.json
+credentials*.json
+.claude/settings*.json
+# Dependencies, build output, caches, logs
+node_modules/
+node_modules_old/
+venv/
+.venv/
+dist/
+build/
+android/
+ios/
+.expo/
+__pycache__/
+*.log
+logs/
+graphify-out/
+# Lockfiles and vendored third-party reference material
+package-lock.json
+yarn.lock
+skills-lock.json
+.agents/
+.claude/skills/

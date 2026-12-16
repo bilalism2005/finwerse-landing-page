@@ -34,3 +34,6 @@ bun.lockb
 *.njsproj
 *.sln
 *.sw?
+
+# Graphify map (local, rebuilt per machine; keeps the working tree clean)
+graphify-out/
