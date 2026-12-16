@@ -90,22 +90,28 @@ check(f"due order = tier asc, missing/NULL-components first, updated_at asc, sym
       order == ["DEE", "CEE", "EEE", "ZED", "BEE", "FFF", "AAA"])
 
 # ---------------------------------------------------------------- allowance math
-def indep_remaining(day):
+def indep_remaining(day, cycle_start):
     n, cur = 0, day
     holidays = {date(2026, 11, 8), date(2026, 11, 24), date(2026, 12, 25)}
-    while cur.month == day.month:
+    while cur <= cycle_start + timedelta(days=29):
         if cur.weekday() < 5 and cur not in holidays:
             n += 1
         cur += timedelta(days=1)
-    return n
+    return max(1, n)
 
-check(f"remaining trading days Nov-2 (inclusive) = independent count ({indep_remaining(TODAY)})",
-      remaining_trading_days(TODAY) == indep_remaining(TODAY) == 20)
-check("allowance = floor((9500-0)/20) = 475", compute_daily_allowance(0, TODAY) == 475)
-check("allowance = floor((9500-1501)/20) = 399", compute_daily_allowance(1501, TODAY) == (9500 - 1501) // 20 == 399)
-check("last trading day of month: allowance = whole remainder", compute_daily_allowance(9000, date(2026, 11, 30)) == 500)
-check("allowance never negative at/over the cap", compute_daily_allowance(9500, TODAY) == 0 and compute_daily_allowance(9999, TODAY) == 0)
-check("remaining days min 1 on a closed last day (Dec 25 holiday still >=1)", remaining_trading_days(date(2026, 12, 25)) >= 1)
+CYCLE = date(2026, 10, 28)
+left = indep_remaining(TODAY, CYCLE)
+check(f"trading days left in the billing cycle (inclusive) = independent count ({left})",
+      remaining_trading_days(TODAY, CYCLE) == left)
+check("allowance = cap / trading days left, never above the 600 daily cap",
+      compute_daily_allowance(0, TODAY, CYCLE) == min(600, 9500 // left))
+check("allowance shrinks with usage", compute_daily_allowance(5000, TODAY, CYCLE) == (9500 - 5000) // left)
+check("REGRESSION: last trading day of a calendar month with a fresh budget spends at most 600",
+      compute_daily_allowance(0, date(2026, 11, 30), date(2026, 11, 28)) <= 600)
+check("last day of a cycle: still at most 600", compute_daily_allowance(0, date(2026, 12, 25), date(2026, 11, 28)) == 600)
+check("allowance never negative at/over the cap",
+      compute_daily_allowance(9500, TODAY, CYCLE) == 0 and compute_daily_allowance(9999, TODAY, CYCLE) == 0)
+check("remaining days min 1 past the cycle end", remaining_trading_days(date(2027, 3, 1), CYCLE) == 1)
 
 # ---------------------------------------------------------------- news due rules
 def ist(y, m, dd, h=12):
@@ -394,7 +400,7 @@ bp = make_bp(fake, used=INDIANAPI_MONTHLY_CAP)
 r1 = bp._indianapi_call("AAA", "get_stock_details")
 r2 = bp._indianapi_call("BBB", "get_ratios")
 bpm.logger.removeHandler(cap_handler)
-cap_warnings = [rec for rec in cap_handler.records if "monthly IndianAPI cap reached" in rec.getMessage()]
+cap_warnings = [rec for rec in cap_handler.records if "IndianAPI budget unavailable" in rec.getMessage()]
 check("cap reached: no request issued, RATE_LIMITED, no usage write",
       len(fake.calls) == 0 and r1 == (None, "RATE_LIMITED") and r2 == (None, "RATE_LIMITED") and bp._persisted == [])
 check("cap reached: breaker failure count NOT incremented, circuit not opened",
@@ -504,4 +510,60 @@ if failures:
     for f in failures:
         print(f"  - {f}")
     raise SystemExit(1)
+# ---------------------------------------------------------------- billing cycle (renewal-aware)
+def cycle_bp(stored_period, used, blocked, probe):
+    """probe: None (success) or an exception the probe request raises."""
+    fake = FakeIndianAPI({"get_stock_details": [probe if probe is not None else {"ok": True}]})
+    bp = make_bp(fake)
+    st = {"blocked": blocked, "cleared": False}
+    def load(bp=bp):
+        bp._usage_period, bp._usage_calls = stored_period, used
+        return used
+    bp._load_usage = load
+    bp._is_marked_blocked = lambda: st["blocked"]
+    bp._clear_blocked = lambda: st.update(cleared=True)
+    bp._persist_usage_increment = lambda period, bp=bp: 1 if period != stored_period else used + 1
+    return bp, fake, st
+
+D = date(2026, 12, 17)
+bp, fake, st = cycle_bp("2026-11-28", 10000, False, http_error(429))
+bp._resolve_cycle(D)
+check("exhausted key: one probe, then nothing may be issued", len(fake.calls) == 1 and bp._quota_unavailable and bp._monthly_cap_reached())
+
+bp, fake, st = cycle_bp("2026-11-28", 10000, False, http_error(429))
+bp._resolve_cycle(date(2027, 1, 2))
+check("late renewal, plan still not renewed past day 30: unavailable, old cycle kept",
+      bp._quota_unavailable and bp._usage_period == "2026-11-28")
+
+bp, fake, st = cycle_bp("2026-11-28", 10000, False, None)
+used = bp._resolve_cycle(date(2027, 1, 3))
+check("renewed late: the new cycle starts the day the key works, counter restarts",
+      bp._usage_period == "2027-01-03" and used == 1 and not bp._quota_unavailable)
+
+bp, fake, st = cycle_bp("2026-11-28", 10000, False, None)
+bp._resolve_cycle(date(2026, 12, 20))
+check("renewed early after using the quota up: new cycle", bp._usage_period == "2026-12-20")
+
+bp, fake, st = cycle_bp("2026-11-28", 3000, True, None)
+used = bp._resolve_cycle(date(2026, 12, 5))
+check("a block that clears inside a live cycle keeps the count (no reset)",
+      bp._usage_period == "2026-11-28" and used == 3000 and st["cleared"] and not bp._quota_unavailable)
+
+bp, fake, st = cycle_bp("2026-11-28", 3000, False, None)
+bp._resolve_cycle(date(2026, 12, 5))
+check("healthy live cycle: no probe request at all", len(fake.calls) == 0 and bp._usage_period == "2026-11-28")
+
+bp, fake, st = cycle_bp(None, 0, False, None)
+bp._resolve_cycle(D)
+check("first ever run: cycle starts today", bp._usage_period == D.isoformat())
+
+# ---------------------------------------------------------------- hard daily cap
+fake = FakeIndianAPI()
+bp = make_bp(fake)
+bp._run_calls = bpm.INDIANAPI_DAILY_CAP - 1
+a = bp._indianapi_call("AAA", "get_stock_details")
+b_ = bp._indianapi_call("AAA", "get_ratios")
+check("daily hard cap: the 600th request goes out, the 601st does not",
+      a[1] is None and b_ == (None, "RATE_LIMITED") and len(fake.calls) == 1)
+
 print("ALL CHECKS PASSED")

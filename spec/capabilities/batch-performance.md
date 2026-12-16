@@ -36,7 +36,7 @@ Env knobs (defaults in code; names fixed here so ops and tests agree):
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ANGEL_ONE_MAX_RPS` | `3` | Shared Angel One limiter rate (min interval = `1/ANGEL_ONE_MAX_RPS` s) |
+| `ANGEL_ONE_MAX_RPS` | `2` | Shared Angel One limiter rate (min interval = `1/ANGEL_ONE_MAX_RPS` s). Lowered from 3 on 2026-12-17: at 3/s Angel returned repeated 403s (its historical-candle limit is also 180/minute) |
 | `BATCH_WORKERS` | `4` | Concurrent stocks per job; `1` = sequential (the rollback lever) |
 | `BATCH_TAIL_MODE` | `on` | `off` forces the full-history technical path (kill switch) |
 | `BATCH_TAIL_YEARS` | `4.5` | Daily-candle lookback before the earliest date to be saved (rule 9) |
@@ -72,7 +72,7 @@ Env knobs (defaults in code; names fixed here so ops and tests agree):
 3. **Per-run summary line**, one INFO line at the end of every run (also on early stop): `BATCH_SUMMARY job=<name> wall=..s stocks_processed=N skipped=N failed=N rate_limited=N time_budget_stopped=bool workers=N tail_mode=on|off` plus, per stage, `sum` seconds and per-stock `p50`/`p95`/`max`. Under concurrency the stage sums exceed `wall` (that is expected; both are reported). From step 5 the same summary is stored as JSON in `batch_runs.summary`. Instrumentation adds no DB queries and no sleeps. **Before/after is judged by this line, not by estimate:** one full run on the unchanged code with step 1 deployed is the baseline, recorded in `spec/roadmap.md` once captured.
 
 ### Step 2 — Shared Angel One rate limiter
-4. One process-wide, thread-safe limiter (same mechanism as Part 1's `IndianAPILimiter`: injectable clock/sleep, lock-guarded "next allowed time") gates **every** Angel One HTTP request, including each page of the first-ever backfill loop. Minimum spacing = `1 / ANGEL_ONE_MAX_RPS` (default 3 req/s -> ~0.334 s). Login and TOTP calls also go through it.
+4. One process-wide, thread-safe limiter (same mechanism as Part 1's `IndianAPILimiter`: injectable clock/sleep, lock-guarded "next allowed time") gates **every** Angel One HTTP request, including each page of the first-ever backfill loop. Minimum spacing = `1 / ANGEL_ONE_MAX_RPS` (default 2 req/s -> 0.5 s). Login and TOTP calls also go through it.
 5. `ANGEL_ONE_DELAY` (2.0 s before each candle call), the backfill loop's `sleep(1.0)`, and the flat 3.0 s end-of-stock sleep are removed. The limiter is the only source of Angel One pacing; there is no sleep for stocks served from cache, and none after a stock finishes.
 6. Existing retry/backoff on rate-limit-style responses (`RateLimitException`, `handle_httpx_errors`) is kept unchanged in policy (attempts, classification into `RATE_LIMITED` vs `FAILED`). Addition: on a 429-style response the limiter is **penalized** — its next-allowed time is pushed out by a back-off (initial 5 s, doubling on consecutive 429s up to 30 s, reset on the next success) so that all workers pause together instead of each retrying independently. Sequential (`BATCH_WORKERS=1`) behavior is therefore also safe.
 

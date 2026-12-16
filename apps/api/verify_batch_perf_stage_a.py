@@ -54,14 +54,14 @@ class FakeClock:
 
 # ------------------------------------------------------------ env knob
 saved_env = os.environ.pop("ANGEL_ONE_MAX_RPS", None)
-check("ANGEL_ONE_MAX_RPS unset -> default 3", angel_one_max_rps() == 3.0)
+check("ANGEL_ONE_MAX_RPS unset -> default 2", angel_one_max_rps() == 2.0)
 for bad in ("0", "-2", "abc", "nan", ""):
     os.environ["ANGEL_ONE_MAX_RPS"] = bad
-    check(f"ANGEL_ONE_MAX_RPS={bad!r} -> falls back to 3", angel_one_max_rps() == 3.0)
+    check(f"ANGEL_ONE_MAX_RPS={bad!r} -> falls back to 2", angel_one_max_rps() == 2.0)
 os.environ["ANGEL_ONE_MAX_RPS"] = "5"
 check("ANGEL_ONE_MAX_RPS=5 honoured", angel_one_max_rps() == 5.0 and abs(AngelOneLimiter().min_interval - 0.2) < 1e-12)
 os.environ.pop("ANGEL_ONE_MAX_RPS")
-check("default limiter min_interval = 1/3 s", abs(AngelOneLimiter().min_interval - 1 / 3) < 1e-12)
+check("default limiter min_interval = 1/2 s", abs(AngelOneLimiter().min_interval - 1 / 2) < 1e-12)
 if saved_env is not None:
     os.environ["ANGEL_ONE_MAX_RPS"] = saved_env
 
@@ -171,7 +171,7 @@ module_sleeps = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Call)
 check(f"module has no time.sleep(...) calls at all (found at lines {module_sleeps})", module_sleeps == [])
 const_sleeps = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Constant) and n.value in (2.0, 3.0)
                 and isinstance(n.value, float)]
-# 3.0 only legitimately appears as the ANGEL_ONE_MAX_RPS default
+# 2.0 only legitimately appears as the ANGEL_ONE_MAX_RPS default
 check(f"no stray 2.0/3.0 literals other than the RPS default (lines {const_sleeps})",
       all("ANGEL_ONE_MAX_RPS_DEFAULT" in src.splitlines()[ln - 1] or "ANGEL_ONE_PENALTY" in src.splitlines()[ln - 1]
           for ln in const_sleeps))

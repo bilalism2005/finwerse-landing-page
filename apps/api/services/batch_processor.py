@@ -119,10 +119,12 @@ def validate_candle_sanity(symbol, date, open_p, high, low, close, volume):
 
 
 
-# Angel One allows ~3 requests/second. Pacing is done by one shared limiter
+# Angel One documents 3 requests/second but also 180/minute for historical
+# candles, and pacing at exactly 3/s drew repeated HTTP 403 refusals in
+# production (Dec 2026), so the default is 2/s. Pacing is done by one shared limiter
 # (AngelOneLimiter, below) -- there are no fixed sleeps on the Angel path
 # (spec/capabilities/batch-performance.md rules 4-6).
-ANGEL_ONE_MAX_RPS_DEFAULT = 3.0
+ANGEL_ONE_MAX_RPS_DEFAULT = 2.0
 # Back-off applied to ALL callers after a 429-style response: 5 s, doubling on
 # consecutive 429s up to 30 s, reset on the next success.
 ANGEL_ONE_PENALTY_INITIAL = 5.0
@@ -130,7 +132,7 @@ ANGEL_ONE_PENALTY_MAX = 30.0
 
 
 def angel_one_max_rps() -> float:
-    """ANGEL_ONE_MAX_RPS env knob (default 3). Invalid/non-positive -> default."""
+    """ANGEL_ONE_MAX_RPS env knob (default 2). Invalid/non-positive -> default."""
     raw = os.getenv("ANGEL_ONE_MAX_RPS")
     if raw is None or not str(raw).strip():
         return ANGEL_ONE_MAX_RPS_DEFAULT
@@ -198,8 +200,16 @@ def batch_workers() -> int:
 IST = timezone(timedelta(hours=5, minutes=30))
 
 INDIANAPI_PROVIDER = "indianapi"
-# Developer plan = 10,000 requests/month; hard-stop below that for headroom.
+# Developer plan = 10,000 requests per billing cycle; hard-stop below that.
 INDIANAPI_MONTHLY_CAP = 9500
+# A billing cycle runs from the day the plan was (re)newed, NOT the calendar month.
+INDIANAPI_CYCLE_DAYS = 30
+# No single day may spend more than this, whatever the arithmetic says. A
+# calendar-month budget once spent ~9,500 requests on the month's last day.
+INDIANAPI_DAILY_CAP = 600
+# api_usage.provider for "the key is refusing requests" (period = cycle start).
+INDIANAPI_BLOCKED_PROVIDER = "indianapi_blocked"
+INDIANAPI_PROBE_SYMBOL = "TCS"
 # Plan limit is 1 request/second across the whole process.
 INDIANAPI_MIN_INTERVAL = 1.0
 FUNDAMENTALS_REFRESH_DAYS = 90
@@ -512,18 +522,18 @@ def is_tier2_news_due(last_news_check, today: date) -> bool:
     return get_trading_days_between(last + timedelta(days=1), today) >= TIER2_NEWS_INTERVAL_TRADING_DAYS
 
 
-def remaining_trading_days(today: date) -> int:
-    """NSE trading days from today through month end, inclusive (min 1)."""
-    if today.month == 12:
-        next_month = date(today.year + 1, 1, 1)
-    else:
-        next_month = date(today.year, today.month + 1, 1)
-    return max(1, get_trading_days_between(today, next_month - timedelta(days=1)))
+def remaining_trading_days(today: date, cycle_start: date) -> int:
+    """NSE trading days from today to the end of the billing cycle, inclusive (min 1)."""
+    cycle_end = cycle_start + timedelta(days=INDIANAPI_CYCLE_DAYS - 1)
+    return max(1, get_trading_days_between(today, cycle_end))
 
 
-def compute_daily_allowance(calls_used: int, today: date, cap: int = INDIANAPI_MONTHLY_CAP) -> int:
-    """floor((cap - used) / remaining trading days incl. today), never negative."""
-    return max(0, (cap - calls_used) // remaining_trading_days(today))
+def compute_daily_allowance(calls_used: int, today: date, cycle_start: date,
+                            cap: int = INDIANAPI_MONTHLY_CAP) -> int:
+    """(cap - used) / trading days left in the cycle, never negative and never
+    more than INDIANAPI_DAILY_CAP."""
+    share = max(0, (cap - calls_used) // remaining_trading_days(today, cycle_start))
+    return min(share, INDIANAPI_DAILY_CAP)
 
 
 def build_plan(inputs, allowance, today: date, now_utc: datetime) -> Plan:
@@ -754,8 +764,11 @@ class BatchProcessor:
         self._indianapi_limiter = IndianAPILimiter()
         # One limiter for every Angel One request (login, backfill pages, candle fetches).
         self._angel_limiter = AngelOneLimiter()
-        # Monthly quota counter (mirror of api_usage; authoritative copy is the DB row).
+        # Billing-cycle quota counter (mirror of api_usage; authoritative copy is the
+        # DB row). _usage_period is the cycle's start date, "YYYY-MM-DD".
         self._usage_period = None
+        self._quota_unavailable = False  # key is refusing requests: issue none
+        self._run_calls = 0              # requests issued this run (daily cap)
         self._usage_calls = 0
         # Requests reserved (cap-checked + counted in flight) but not yet
         # persisted to api_usage; cap check = calls + inflight (rule 17).
@@ -784,23 +797,98 @@ class BatchProcessor:
             self._session_factory = SessionLocal
         return self._session_factory()
 
-    # ---- IndianAPI usage counter / monthly hard stop -------------------------
-    @staticmethod
-    def _current_period() -> str:
-        return datetime.now(IST).strftime("%Y-%m")
+    # ---- IndianAPI usage counter / billing-cycle hard stop --------------------
+    def _current_period(self) -> str:
+        return self._usage_period or datetime.now(IST).date().isoformat()
 
     def _load_usage(self) -> int:
-        """Read this month's counter from api_usage into the local mirror."""
-        period = self._current_period()
+        """Read the latest billing cycle's counter from api_usage. Rows keyed
+        "YYYY-MM" (the old calendar-month scheme) are ignored."""
         row = self.db.query(models.ApiUsage).filter(
-            models.ApiUsage.provider == INDIANAPI_PROVIDER, models.ApiUsage.period == period
-        ).first()
+            models.ApiUsage.provider == INDIANAPI_PROVIDER,
+            models.ApiUsage.period.like("____-__-__"),
+        ).order_by(models.ApiUsage.period.desc()).first()
         calls = int(row.calls) if row is not None and row.calls is not None else 0
+        period = row.period if row is not None else None
         # Close the read transaction so it does not stay open for the whole run.
         self.db.commit()
         self._usage_period = period
         self._usage_calls = calls
         return calls
+
+    def _is_marked_blocked(self) -> bool:
+        row = self.db.query(models.ApiUsage).filter(
+            models.ApiUsage.provider == INDIANAPI_BLOCKED_PROVIDER,
+            models.ApiUsage.period == self._usage_period,
+        ).first()
+        self.db.commit()
+        return row is not None
+
+    def _mark_blocked(self):
+        """Remember that this cycle's key is refusing requests (quota used up or
+        plan lapsed), so the next run probes before spending anything."""
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+        try:
+            stmt = pg_insert(models.ApiUsage).values(
+                provider=INDIANAPI_BLOCKED_PROVIDER, period=self._current_period(), calls=1
+            ).on_conflict_do_nothing(index_elements=["provider", "period"])
+            with self.db.get_bind().begin() as conn:
+                conn.execute(stmt)
+        except Exception as e:
+            logger.error(f"Failed to record blocked IndianAPI state: {e}")
+
+    def _clear_blocked(self):
+        self.db.query(models.ApiUsage).filter(
+            models.ApiUsage.provider == INDIANAPI_BLOCKED_PROVIDER,
+            models.ApiUsage.period == self._usage_period,
+        ).delete(synchronize_session=False)
+        self.db.commit()
+
+    def _probe_indianapi(self) -> str:
+        """One request to see whether the key works: "ok", "refused" (429) or
+        "error". Counted only when it succeeds."""
+        try:
+            self._indianapi_limiter.wait()
+            self.indianapi_client.get_stock_details(INDIANAPI_PROBE_SYMBOL)
+            return "ok"
+        except httpx.HTTPStatusError as e:
+            return "refused" if e.response.status_code == 429 else "error"
+        except Exception as e:
+            logger.error(f"IndianAPI probe failed: {e}")
+            return "error"
+
+    def _resolve_cycle(self, today: date) -> int:
+        """Load the current billing cycle, starting a new one once a renewal is
+        confirmed by a working request. Handles a late (or early) renewal: the
+        cycle begins the day the key actually works. Returns calls used."""
+        calls = self._load_usage()
+        self._quota_unavailable = False
+        first_ever = self._usage_period is None
+        cycle_over = (not first_ever and
+                      today >= date.fromisoformat(self._usage_period) + timedelta(days=INDIANAPI_CYCLE_DAYS))
+        exhausted = not first_ever and calls >= INDIANAPI_MONTHLY_CAP
+        blocked = not first_ever and self._is_marked_blocked()
+        if not (first_ever or cycle_over or exhausted or blocked):
+            return calls
+
+        outcome = self._probe_indianapi()
+        # A working key starts a new cycle if the old one ran out its days or its
+        # quota. A block inside a live cycle that simply clears keeps the count.
+        if outcome == "ok" and (first_ever or cycle_over or exhausted):
+            self._usage_period = today.isoformat()
+            self._usage_calls = self._persist_usage_increment(self._usage_period)
+            logger.info(f"IndianAPI key is working: new billing cycle starts {self._usage_period}.")
+        elif outcome == "ok":
+            self._clear_blocked()
+            logger.info("IndianAPI key is working again within the current cycle.")
+        elif outcome == "refused" or cycle_over or exhausted or blocked:
+            self._quota_unavailable = True
+            self._usage_period = self._usage_period or today.isoformat()
+            logger.warning(
+                "IndianAPI is refusing requests (quota used up or plan not renewed) -- "
+                "skipping news and fundamentals this run; will check again next run."
+            )
+        return self._usage_calls
 
     def _persist_usage_increment(self, period: str):
         """Atomic upsert (+1) committed on its own connection, independent of
@@ -828,10 +916,7 @@ class BatchProcessor:
             # Never let a counter-write problem take down the run; keep counting locally.
             logger.error(f"Failed to persist api_usage increment ({period}): {e}")
         with self._state_lock:
-            if period != self._usage_period:
-                # Month rolled over mid-run: the counter restarts for the new period.
-                self._usage_period = period
-                self._usage_calls = 0
+            self._usage_period = period
             self._usage_inflight = max(self._usage_inflight - 1, 0)
             if persisted is None:
                 self._usage_calls += 1
@@ -841,9 +926,8 @@ class BatchProcessor:
 
     def _monthly_cap_reached(self) -> bool:
         with self._state_lock:
-            if self._usage_period is not None and self._current_period() != self._usage_period:
-                self._usage_period = self._current_period()
-                self._usage_calls = 0
+            if self._quota_unavailable or self._run_calls >= INDIANAPI_DAILY_CAP:
+                return True
             return (self._usage_calls + self._usage_inflight) >= INDIANAPI_MONTHLY_CAP
 
     def _indianapi_call(self, symbol: str, method_name: str):
@@ -863,10 +947,12 @@ class BatchProcessor:
             else:
                 blocked = None
                 self._usage_inflight += 1  # reserve before the request is issued
+                self._run_calls += 1
         if blocked is not None:
             if blocked[1]:
                 logger.warning(
-                    f"monthly IndianAPI cap reached ({blocked[2]}/{INDIANAPI_MONTHLY_CAP}) -- "
+                    f"IndianAPI budget unavailable ({blocked[2]}/{INDIANAPI_MONTHLY_CAP} this cycle, "
+                    f"{self._run_calls}/{INDIANAPI_DAILY_CAP} this run) -- "
                     f"no further IndianAPI requests this run."
                 )
             return None, blocked[0]  # cap block is not a failure: breaker count untouched
@@ -917,6 +1003,8 @@ class BatchProcessor:
                 self._indianapi_circuit_open = True
                 self._indianapi_circuit_opened_by_429 = rate_limited
             failures = self._indianapi_consecutive_failures
+        if opened_now and rate_limited:
+            self._mark_blocked()
         if opened_now:  # exactly once, however many workers fail concurrently
             logger.error(
                 f"IndianAPI failed/rate-limited {failures} times in a row "
@@ -1820,21 +1908,22 @@ class BatchProcessor:
         """Load usage + DB state and decide today's IndianAPI spend."""
         now_utc = datetime.now(timezone.utc)
         today = datetime.now(IST).date()
-        calls = self._load_usage()
-        if calls >= INDIANAPI_MONTHLY_CAP:
-            # Cap already reached: nothing can be issued. Plan everything that
-            # would otherwise be due (unconstrained) so those stocks attempt,
-            # are blocked by the cap, and end RATE_LIMITED (spec rule 16).
+        self._run_calls = 0
+        calls = self._resolve_cycle(today)
+        cycle_start = date.fromisoformat(self._current_period())
+        if self._quota_unavailable or calls >= INDIANAPI_MONTHLY_CAP:
+            # Nothing can be issued. Plan everything that would otherwise be due
+            # (unconstrained) so those stocks attempt, are blocked, and end
+            # RATE_LIMITED (spec rule 16).
             allowance = None
-            logger.warning(f"monthly IndianAPI cap reached at run start ({calls}/{INDIANAPI_MONTHLY_CAP}).")
         else:
-            allowance = compute_daily_allowance(calls, today)
+            allowance = compute_daily_allowance(calls, today, cycle_start)
         inputs = self._load_plan_inputs(mappings)
         plan = build_plan(inputs, allowance, today, now_utc)
         logger.info(
-            f"IndianAPI plan: month_used={calls}/{INDIANAPI_MONTHLY_CAP} "
-            f"remaining_trading_days={remaining_trading_days(today)} "
-            f"allowance={'unlimited(cap reached)' if allowance is None else allowance} "
+            f"IndianAPI plan: cycle_start={cycle_start} used={calls}/{INDIANAPI_MONTHLY_CAP} "
+            f"trading_days_left={remaining_trading_days(today, cycle_start)} "
+            f"allowance={'none(key unavailable or cap reached)' if allowance is None else allowance} "
             f"planned_cost={plan.planned_cost} tier1_news={plan.tier1_news} "
             f"fundamentals={plan.fundamentals}/{plan.fundamentals_due_total} due tier2_news={plan.tier2_news}"
         )

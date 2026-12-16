@@ -158,7 +158,7 @@ Per-provider, per-month request counter backing the IndianAPI quota governor (`s
 | Field | Type | Required | Description |
 |---|---|---|---|
 | provider | Text | yes | PK part 1 — e.g. `indianapi` |
-| period | Text | yes | PK part 2 — IST calendar month, `YYYY-MM` |
+| period | Text | yes | PK part 2 — billing-cycle start date `YYYY-MM-DD` (old `YYYY-MM` rows are ignored). `provider = 'indianapi_blocked'` rows mark a cycle whose key is refusing requests |
 | calls | Integer | yes | Default 0. Incremented by 1 per HTTP request issued to the provider (successes, 429s and errors all count) via an atomic upsert committed independently of the per-stock transaction |
 
 ### Entity: BatchRun
