@@ -65,6 +65,36 @@ Before anything is trained, we must also confirm that past prices are adjusted f
 - No proper Indian study on delivery percentage or post-earnings drift turned up.
 - Most sources were summaries. The factor and 52-week-high claims should be read from the original papers before we rely on them.
 
+## Decisions made so far (2026-12-19)
+
+1. Price adjustment comes first: fix price history for splits and bonus issues, and drop ETFs and barely-traded stocks. Checked on a sample of 250 stocks: most of the 15 extreme one-day moves since 2016 are unadjusted splits or bonuses (for example Cordelia -90%, Artemis Medicare -91%, Tech Mahindra -48% on 29 Nov 2026, TD Power -49% in Aug 2026), and four are ETFs. Today's scores for those stocks are distorted by this.
+2. Three ways of choosing between strategies compete, with the same pass mark and the same penalty for number of tries: (a) a fixed blend, (b) weights chosen by market condition, (c) recent winner.
+3. Models: gradient boosting as the main model, logistic regression as the baseline, a blend on top, then calibration. Two separate models per strategy, one for Profit and one for Beating Nifty 50.
+4. Testing: latest ~5 years locked as a one-time final exam; rolling tests inside the older years; calendar-based splits; a gap equal to the holding period; shuffled-answer checks; pass mark written before looking.
+5. Outliers: fix data errors, keep real shocks, soften extreme input values lightly. Outcomes are yes or no, so a huge move counts once.
+6. The user-facing screen should warn when a known event is coming (for example results due) and say what we know about it. We cannot predict the surprise itself.
+
+## Event data: stored, needs extraction, or not available
+
+"Needs extraction" means we do not store it today but can probably fetch and keep it. "Source not checked" means I have not yet confirmed the source exists or how far back it goes.
+
+| Data | Status | Note |
+|---|---|---|
+| Stock prices and volume | Stored | Unadjusted for splits and bonuses |
+| Nifty 50 daily prices | Needs extraction | Confirmed live from Angel One back to 1990 |
+| Splits, bonuses and other corporate actions | Needs extraction | Source not checked (NSE corporate actions) |
+| Past quarterly and yearly results | Needs extraction | We fetch them but keep only the latest. Re-fetching uses IndianAPI quota |
+| Results dates (calendar) | Needs extraction | Source not checked (NSE board meetings) |
+| ASM/GSM surveillance lists, F&O ban list | Needs extraction | Source and history not checked |
+| Bulk and block deals | Needs extraction | Source not checked |
+| SEBI orders | Needs extraction | Text, needs reading by an AI. Source not checked |
+| India VIX and market breadth | Needs extraction | Breadth can be computed from our own prices |
+| Daily FII/DII flows, delivery percentage | Needs extraction | Source not checked |
+| Corporate filings | Stored, but stopped on 12 Nov | Known fault: redirect from nseindia.com to nseindia.in |
+| News | Stored, partial | Since Sept 2025, patchy, none since 1 Dec (IndianAPI quota) |
+| Analyst expected results ("consensus") | Not found | Our sources give ratings, not estimates. Needed to measure real surprise |
+| Social media sentiment | Not decided | Noisy, last priority |
+
 ## Sources
 
 - [52-week-high and momentum in India, 4,400+ stocks (Scribd copy, unverified)](https://www.scribd.com/document/694152012/SSRN-id4587697)
