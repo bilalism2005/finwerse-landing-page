@@ -38,12 +38,18 @@ def run():
     db = SessionLocal()
     try:
         processor = BatchProcessor(db)
-        run_prices_technical_job(processor, BatchRunStore(SessionLocal))
+        from services.adjustment_stage import prepare_run
+        result = run_prices_technical_job(
+            processor, BatchRunStore(SessionLocal), adjustment_factory=lambda: prepare_run(db))
     except Exception as e:
         logger.error(f"Job A (prices_technical) failed: {e}")
         sys.exit(1)
     finally:
         db.close()
+    if result.get("adjustment_sync_failed"):
+        # Scoring finished from the stored corporate actions; the exit code makes Render show the run failed.
+        logger.error("Job A (prices_technical) finished but CORPORATE_ACTIONS_SYNC_FAILED; exiting non-zero.")
+        sys.exit(1)
     logger.info("Job A (prices_technical) complete.")
 
 

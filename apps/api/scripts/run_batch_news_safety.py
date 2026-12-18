@@ -60,7 +60,9 @@ def run():
 
     try:
         processor = BatchProcessor(db)
-        run_news_safety_job(processor, BatchRunStore(SessionLocal), post_steps, gc_step)
+        from services.adjustment_stage import AdjustmentContext
+        run_news_safety_job(processor, BatchRunStore(SessionLocal), post_steps, gc_step,
+                            adjustment_factory=lambda: AdjustmentContext.load(db))
     except Exception as e:
         logger.error(f"Job B (news_safety) failed: {e}")
         sys.exit(1)

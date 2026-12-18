@@ -532,8 +532,8 @@ check("Job A processed flags: run_prices only", all(v == (True, False) for v in 
 res, seen, plans, main = run_job(JOB_NEWS, comp_map, tech_map)
 check("Job B skips by computed_at only: S0,S2 skipped; S1 (technical fresh but computed_at stale) processed",
       "S0" not in seen and "S2" not in seen and all(s in seen for s in ("S1", "S3", "S4")) and res["skipped"] == 2)
-check("Job B plans IndianAPI only over the stocks it will process; never queries technical_computed_at",
-      plans == [sorted(seen)] and not any(len(e) == 2 and e[1] is models.StockScore.technical_computed_at for e in main.queried))
+check("Job B plans IndianAPI only over the stocks it will process; reads technical_computed_at only for the rule-29 'Job A wrote after Job B' check (price-adjustment rule 29)",
+      plans == [sorted(seen)] and any(len(e) == 2 and e[1] is models.StockScore.technical_computed_at for e in main.queried))
 check("Job B processed flags: run_news only", all(v == (False, True) for v in seen.values()))
 res, seen, plans, main = run_job(JOB_COMBINED, comp_map, tech_map)
 check("combined: S0 skipped (both fresh); S1 runs B only; S2 runs A only; S3.. run both",

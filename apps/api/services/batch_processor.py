@@ -18,6 +18,7 @@ import httpx
 import models
 from services import tail_mode
 from services.batch_runs import JOB_PRICES, JOB_NEWS
+from services import adjustment_stage, price_adjustment
 from services.data_fetcher import AngelOneClient, IndianAPIClient
 from config.holidays import get_trading_days_between
 from services.scoring import (
@@ -682,6 +683,15 @@ def news_job_max_wait() -> timedelta:
     return _minutes_env("NEWS_JOB_MAX_WAIT_FOR_PRICES_MINUTES", NEWS_JOB_MAX_WAIT_DEFAULT_MIN)
 
 
+def _technical_newer(technical_at, computed_at) -> bool:
+    """True if Job A wrote this stock's technical scores after Job B last finished it (rule 29)."""
+    if technical_at is None:
+        return False
+    if computed_at is None:
+        return True
+    return _to_naive_utc(technical_at) > _to_naive_utc(computed_at)
+
+
 def is_fresh(ts, now_utc: datetime, window: timedelta = FRESH_WINDOW) -> bool:
     """True iff `ts` is within `window` of `now_utc` (tz-naive values are taken as UTC)."""
     if ts is None:
@@ -781,6 +791,10 @@ class BatchProcessor:
         # run_daily_batch.py rollback path), JOB_PRICES (Job A) or JOB_NEWS (Job B).
         self._job = JOB_COMBINED
         self._time_budget = RUN_TIME_BUDGET
+        # Price adjustment (spec/capabilities/price-adjustment.md): an AdjustmentContext attached by
+        # the entry points (services.adjustment_stage.prepare_run). None = off: every stock behaves
+        # exactly as before (no copy, no cost).
+        self.adjustment = None
 
     @property
     def db(self):
@@ -1182,6 +1196,19 @@ class BatchProcessor:
             status = self._stage_news_safety(mapping, action, timer)
         return status
 
+    def _evaluate_adjustment(self, symbol: str):
+        """Re-evaluate this stock's NSE corporate actions against its stored candles
+        (price-adjustment rules 10, 20, 27). Returns (StockOutcome, full candle rows or None).
+        Only stocks that have NSE rows pay for a full-history load; the rows are reused by the
+        full-history technical path below when that path is taken."""
+        adj = self.adjustment
+        if not adj.has_nse_rows(symbol):
+            return adjustment_stage.StockOutcome(), None
+        rows = tail_mode.load_candle_rows(self.db, models, symbol)
+        outcome = adj.evaluate_stock_actions(
+            self.db, symbol, price_adjustment.candles_to_ist_frame(rows), datetime.now(timezone.utc))
+        return outcome, rows
+
     # ======================================================================
     # Job A stage: Prices (Angel One) + Technical (rules 25, 29)
     # ======================================================================
@@ -1381,6 +1408,17 @@ class BatchProcessor:
             # "current transaction is aborted" instead of the real error.
             self.db.rollback()
 
+        # Price adjustment: re-evaluate this stock's corporate actions on the stored candles just
+        # refreshed. A stock with an applied group (or a pending re-score) takes the full-history
+        # path on the adjusted series (rule 17); everything else is untouched.
+        adj = self.adjustment
+        adj_out, adj_full_rows = None, None
+        if adj is not None:
+            timer.enter("candle_load")
+            adj_out, adj_full_rows = self._evaluate_adjustment(mapping.stock_symbol)
+        force_full = adj_out is not None and adj_out.full_history
+        restate = adj_out is not None and adj_out.pending
+
         # Affected-from boundary: last stored candle date BEFORE this run's fetch,
         # minus a 5-day buffer. None for a stock that had no candles (first-ever
         # backfill -> full path, all historical scores inserted).
@@ -1398,7 +1436,10 @@ class BatchProcessor:
         symbol_ = mapping.stock_symbol
         candle_rows = None
         monthly_rows = None
-        if use_tail and affected_from_date is not None:
+        if use_tail and force_full:
+            logger.info(f"{symbol_} has an applied corporate-action adjustment or a pending re-score; using full history on the adjusted series.")
+            timer.tail_fallback = True
+        if use_tail and affected_from_date is not None and not force_full:
             try:
                 tail_start = tail_mode.compute_tail_start(affected_from_date, tail_mode.tail_years())
                 if tail_mode.has_candles_before(self.db, models, symbol_, tail_start):
@@ -1423,8 +1464,19 @@ class BatchProcessor:
                 timer.tail_fallback = True
                 timer.tail = "off"
         if candle_rows is None:
-            candle_rows = tail_mode.load_candle_rows(self.db, models, symbol_)
+            candle_rows = adj_full_rows if adj_full_rows is not None else tail_mode.load_candle_rows(self.db, models, symbol_)
+        if adj_out is not None and adj_out.applied:
+            candle_rows = price_adjustment.adjust_candle_rows(candle_rows, adj_out.applied)
+        if adj is not None and candle_rows and not adj.has_nse_rows(symbol_):
+            # Advisory: the detector must never fail scoring. (evaluate_stock_actions, for stocks
+            # that have NSE rows, keeps the per-stock rollback + FAILED behaviour.)
+            try:
+                adj.detect_only(self.db, symbol_, price_adjustment.candles_to_ist_frame(candle_rows), datetime.now(timezone.utc))
+            except Exception as detect_err:
+                self.db.rollback()
+                logger.error(f"Unexplained-move detection failed for {symbol_} ({type(detect_err).__name__}); scoring continues.")
 
+        restated = False
         if not candle_rows:
             logger.warning(f"No candle data available in DB for {mapping.stock_symbol}, skipping technicals.")
             tech_scores = {"short": 0.0, "medium": 0.0, "long": 0.0}
@@ -1438,116 +1490,130 @@ class BatchProcessor:
             logger.info(f"Computing historical technical scores for {mapping.stock_symbol}...")
             hist_scores, all_indicators = compute_historical_technical_scores(df_daily, df_weekly, df_monthly)
             
-            # Write/Upsert historical scores in database (Optimized via single query map lookup)
-            logger.info(f"Saving historical score records to database...")
+            if restate:
+                # Rules 30-32: archive-then-update restatement of this stock's history and indicator
+                # values. NOT committed here: committed below together with the technical score
+                # write and rescored_at, so any failure rolls it all back and the stock stays pending.
+                timer.enter("db_write")
+                rr = adjustment_stage.restate_stock(
+                    self.db, adj.store, mapping.stock_symbol, hist_scores, all_indicators,
+                    adj_out.pending_ids, datetime.now(timezone.utc))
+                restated = True
+                timer.hist_rows_saved = rr.inserted
+                logger.info(f"Restated {mapping.stock_symbol}: archived={rr.archived} updated={rr.updated} "
+                            f"inserted={rr.inserted} indicators_changed={rr.indicators_changed}.")
+            else:
+                # Write/Upsert historical scores in database (Optimized via single query map lookup)
+                logger.info(f"Saving historical score records to database...")
             
-            # To avoid overwriting thousands of unchanged historical scores over WAN on every run,
-            # we only upsert scores starting from our incremental fetch boundary (minus a 5-day buffer).
-            timer.enter("db_write")
-            existing_scores_q = self.db.query(models.StockHistoricalScore).filter(
-                models.StockHistoricalScore.stock_symbol == mapping.stock_symbol
-            )
-            if use_tail and affected_from_date is not None:
-                # Only dates >= affected_from are ever candidates for saving.
-                existing_scores_q = existing_scores_q.filter(models.StockHistoricalScore.date >= affected_from_date)
-            existing_scores = existing_scores_q.all()
-            existing_score_map = {to_utc_naive(es.date): es for es in existing_scores}
-            
-            score_inserts = []
-            saved_count = 0
-            for hs in hist_scores:
-                # Skip saving if it's before the affected date range
-                if affected_from_date and hs['date'] < affected_from_date:
-                    continue
-
-                hs_date_utc = to_utc_naive(hs['date'])
-
-                # Append-only (spec/capabilities/impulse-analyzer.md: "Requires
-                # stock_historical_scores to be dated, append-only history" --
-                # shared with the chatbot's planned backtest tool). A date's
-                # score is computed once and frozen; silently revising it on a
-                # later run would let a trade's Impulse-Analyzer verdict flip
-                # with no trade activity involved. Skip dates that already
-                # have a row instead of updating them in place.
-                if hs_date_utc in existing_score_map:
-                    continue
-
-                db_hist_score = models.StockHistoricalScore(
-                    stock_symbol=mapping.stock_symbol,
-                    date=hs['date'],
-                    technical_score_short=hs['short'],
-                    technical_score_medium=hs['medium'],
-                    technical_score_long=hs['long']
+                # To avoid overwriting thousands of unchanged historical scores over WAN on every run,
+                # we only upsert scores starting from our incremental fetch boundary (minus a 5-day buffer).
+                timer.enter("db_write")
+                existing_scores_q = self.db.query(models.StockHistoricalScore).filter(
+                    models.StockHistoricalScore.stock_symbol == mapping.stock_symbol
                 )
-                score_inserts.append(db_hist_score)
-                saved_count += 1
+                if use_tail and affected_from_date is not None:
+                    # Only dates >= affected_from are ever candidates for saving.
+                    existing_scores_q = existing_scores_q.filter(models.StockHistoricalScore.date >= affected_from_date)
+                existing_scores = existing_scores_q.all()
+                existing_score_map = {to_utc_naive(es.date): es for es in existing_scores}
+            
+                score_inserts = []
+                saved_count = 0
+                for hs in hist_scores:
+                    # Skip saving if it's before the affected date range
+                    if affected_from_date and hs['date'] < affected_from_date:
+                        continue
 
-            if score_inserts:
-                self.db.bulk_save_objects(score_inserts)
-            self.db.commit()
-            timer.hist_rows_saved = saved_count
-            logger.info(f"Saved {saved_count} new historical scores for {mapping.stock_symbol}.")
-            
-            # --- Save Raw Indicator Values ---
-            logger.info(f"Saving exact indicator values to database...")
-            
-            # Get existing indicators to update instead of insert (prevent duplicate errors)
-            # Only pull for the affected dates to save memory
-            existing_inds_query = self.db.query(models.StockIndicatorValue).filter(
-                models.StockIndicatorValue.stock_symbol == mapping.stock_symbol
-            )
-            if affected_from_date:
-                existing_inds_query = existing_inds_query.filter(models.StockIndicatorValue.date >= affected_from_date)
-            
-            existing_inds = existing_inds_query.all()
-            
-            # Map: (date_utc, timeframe) -> db_record
-            existing_inds_map = {(to_utc_naive(ei.date), ei.timeframe): ei for ei in existing_inds}
-            
-            ind_inserts = []
-            ind_saved_count = 0
-            
-            for ind in all_indicators:
-                if affected_from_date and ind['date'] < affected_from_date:
-                    continue
-                    
-                ind_date_utc = to_utc_naive(ind['date'])
-                tf = ind['timeframe']
-                
-                exists_ind = existing_inds_map.get((ind_date_utc, tf))
-                
-                if not exists_ind:
-                    db_ind = models.StockIndicatorValue(
+                    hs_date_utc = to_utc_naive(hs['date'])
+
+                    # Append-only (spec/capabilities/impulse-analyzer.md: "Requires
+                    # stock_historical_scores to be dated, append-only history" --
+                    # shared with the chatbot's planned backtest tool). A date's
+                    # score is computed once and frozen; silently revising it on a
+                    # later run would let a trade's Impulse-Analyzer verdict flip
+                    # with no trade activity involved. Skip dates that already
+                    # have a row instead of updating them in place.
+                    if hs_date_utc in existing_score_map:
+                        continue
+
+                    db_hist_score = models.StockHistoricalScore(
                         stock_symbol=mapping.stock_symbol,
-                        date=ind['date'],
-                        timeframe=tf,
-                        cci_value=ind['cci_value'],
-                        cci_sma=ind['cci_sma'],
-                        cci_crossover=ind['cci_crossover'],
-                        rsi_value=ind['rsi_value'],
-                        rsi_sma=ind['rsi_sma'],
-                        rsi_crossover=ind['rsi_crossover'],
-                        macd_line=ind['macd_line'],
-                        macd_signal=ind['macd_signal'],
-                        macd_crossover=ind['macd_crossover']
+                        date=hs['date'],
+                        technical_score_short=hs['short'],
+                        technical_score_medium=hs['medium'],
+                        technical_score_long=hs['long']
                     )
-                    ind_inserts.append(db_ind)
-                    ind_saved_count += 1
-                else:
-                    # Dirty track manually
-                    updated = False
-                    for key in ['cci_value', 'cci_sma', 'cci_crossover', 'rsi_value', 'rsi_sma', 'rsi_crossover', 'macd_line', 'macd_signal', 'macd_crossover']:
-                        if getattr(exists_ind, key) != ind[key]:
-                            setattr(exists_ind, key, ind[key])
-                            updated = True
-                    if updated:
+                    score_inserts.append(db_hist_score)
+                    saved_count += 1
+
+                if score_inserts:
+                    self.db.bulk_save_objects(score_inserts)
+                self.db.commit()
+                timer.hist_rows_saved = saved_count
+                logger.info(f"Saved {saved_count} new historical scores for {mapping.stock_symbol}.")
+            
+                # --- Save Raw Indicator Values ---
+                logger.info(f"Saving exact indicator values to database...")
+            
+                # Get existing indicators to update instead of insert (prevent duplicate errors)
+                # Only pull for the affected dates to save memory
+                existing_inds_query = self.db.query(models.StockIndicatorValue).filter(
+                    models.StockIndicatorValue.stock_symbol == mapping.stock_symbol
+                )
+                if affected_from_date:
+                    existing_inds_query = existing_inds_query.filter(models.StockIndicatorValue.date >= affected_from_date)
+            
+                existing_inds = existing_inds_query.all()
+            
+                # Map: (date_utc, timeframe) -> db_record
+                existing_inds_map = {(to_utc_naive(ei.date), ei.timeframe): ei for ei in existing_inds}
+            
+                ind_inserts = []
+                ind_saved_count = 0
+            
+                for ind in all_indicators:
+                    if affected_from_date and ind['date'] < affected_from_date:
+                        continue
+                    
+                    ind_date_utc = to_utc_naive(ind['date'])
+                    tf = ind['timeframe']
+                
+                    exists_ind = existing_inds_map.get((ind_date_utc, tf))
+                
+                    if not exists_ind:
+                        db_ind = models.StockIndicatorValue(
+                            stock_symbol=mapping.stock_symbol,
+                            date=ind['date'],
+                            timeframe=tf,
+                            cci_value=ind['cci_value'],
+                            cci_sma=ind['cci_sma'],
+                            cci_crossover=ind['cci_crossover'],
+                            rsi_value=ind['rsi_value'],
+                            rsi_sma=ind['rsi_sma'],
+                            rsi_crossover=ind['rsi_crossover'],
+                            macd_line=ind['macd_line'],
+                            macd_signal=ind['macd_signal'],
+                            macd_crossover=ind['macd_crossover']
+                        )
+                        ind_inserts.append(db_ind)
                         ind_saved_count += 1
+                    else:
+                        # Dirty track manually
+                        updated = False
+                        for key in ['cci_value', 'cci_sma', 'cci_crossover', 'rsi_value', 'rsi_sma', 'rsi_crossover', 'macd_line', 'macd_signal', 'macd_crossover']:
+                            if getattr(exists_ind, key) != ind[key]:
+                                setattr(exists_ind, key, ind[key])
+                                updated = True
+                        if updated:
+                            ind_saved_count += 1
             
-            if ind_inserts:
-                self.db.bulk_save_objects(ind_inserts)
-            self.db.commit()
-            logger.info(f"Saved/updated {ind_saved_count} raw indicator values for {mapping.stock_symbol}.")
+                if ind_inserts:
+                    self.db.bulk_save_objects(ind_inserts)
+                self.db.commit()
+                logger.info(f"Saved/updated {ind_saved_count} raw indicator values for {mapping.stock_symbol}.")
             
+
             if hist_scores:
                 latest_hs = hist_scores[-1]
                 tech_scores = {
@@ -1562,9 +1628,14 @@ class BatchProcessor:
         # so the update path cannot touch safety/sentiment/overall/data_status/
         # computed_at (a brand-new row gets computed_at NULL, so Job B does not skip it).
         timer.enter("db_write")
+        now_written = datetime.now(timezone.utc)
         self.db.execute(build_technical_upsert(
-            mapping.stock_symbol, tech_scores, data_status, datetime.now(timezone.utc)))
+            mapping.stock_symbol, tech_scores, data_status, now_written))
+        if restated:
+            adj.store.mark_rescored(self.db, adj_out.pending_ids, now_written)
         self.db.commit()
+        if restated:
+            adj.note_rescored(mapping.stock_symbol, adj_out.pending_ids, now_written)
         logger.info(f"Wrote technical scores for {mapping.stock_symbol} (technical_status={data_status}).")
         return data_status
 
@@ -1608,6 +1679,9 @@ class BatchProcessor:
             prev_safety = {"short": prev.safety_score_short, "medium": prev.safety_score_medium,
                            "long": prev.safety_score_long}
         df_daily = self._load_recent_daily_frame(mapping.stock_symbol)
+        # Price adjustment (rule 16): RVOL (volume) and the 52-week gap read the adjusted series.
+        if self.adjustment is not None:
+            df_daily = self.adjustment.adjust_recent_frame(mapping.stock_symbol, df_daily)
 
         # 2. Safety score (spec/capabilities/daily-batch-data-refresh.md).
         # The IndianAPI plan (which stocks get a /stock news check and/or the
@@ -1666,6 +1740,12 @@ class BatchProcessor:
             pe_for_recombine = fund_record.pe_ratio
             price_for_recombine = fund_record.price_at_fetch
 
+        if (components and self.adjustment is not None and fresh is None and fund_record is not None
+                and price_for_recombine):
+            # PE rescale F correction (rule 16): an action after the fundamentals refresh moved the
+            # price basis the stored real quote (price_at_fetch) is on.
+            price_for_recombine = price_for_recombine * self.adjustment.pe_price_factor(
+                mapping.stock_symbol, fund_record.updated_at, df_daily)
         if components:
             recombined = recombine_safety_scores(components, pe_for_recombine, price_for_recombine, df_daily)
             safety_scores = {"scores": recombined["scores"], "metrics": metrics_for_record or {}}
@@ -1955,12 +2035,14 @@ class BatchProcessor:
         want_news = job in (JOB_COMBINED, JOB_NEWS)
         computed_at_map = {}
         technical_at_map = {}
+        # Stocks whose adjustment changed and are not yet re-scored (rule 27): due even if fresh.
+        pending_adjustment = self.adjustment.pending_symbols() if self.adjustment is not None else set()
         if skip_computed_today:
             if want_news:
                 computed_at_map = dict(
                     self.db.query(models.StockScore.stock_symbol, models.StockScore.computed_at).all()
                 )
-            if want_prices:
+            if want_prices or want_news:
                 technical_at_map = dict(
                     self.db.query(models.StockScore.stock_symbol, models.StockScore.technical_computed_at).all()
                 )
@@ -1972,8 +2054,15 @@ class BatchProcessor:
         skipped_count = 0
         now_utc = datetime.now(timezone.utc)
         for idx, mapping in enumerate(mappings, 1):
-            run_prices = want_prices and not (skip_computed_today and is_fresh(technical_at_map.get(mapping.stock_symbol), now_utc))
-            run_news = want_news and not (skip_computed_today and is_fresh(computed_at_map.get(mapping.stock_symbol), now_utc))
+            sym = mapping.stock_symbol
+            pending_rescore = sym in pending_adjustment
+            run_prices = want_prices and not (skip_computed_today and is_fresh(technical_at_map.get(sym), now_utc)
+                                              and not pending_rescore)
+            # Rule 29: Job B must not skip a stock whose Job A technical write is newer than its own
+            # computed_at, or Overall would stay stale for up to a day.
+            run_news = want_news and not (skip_computed_today and is_fresh(computed_at_map.get(sym), now_utc)
+                                          and not _technical_newer(technical_at_map.get(sym), computed_at_map.get(sym))
+                                          and not pending_rescore)
             if not run_prices and not run_news:
                 logger.info(f"[{idx}/{len(mappings)}] Skipping {mapping.stock_symbol} (already computed in this batch).")
                 skipped_count += 1

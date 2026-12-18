@@ -277,7 +277,7 @@ No backfill in SQL: after deploy, run `cd apps/api && python -m scripts.sync_com
 
 ### Price Adjustment (2026-12-19, `spec/capabilities/price-adjustment.md`) — manual DDL, **NOT YET APPLIED; spec only**
 
-Same discipline as the blocks above: manual, idempotent, staging first, applied BEFORE deploying the code that reads these tables/columns. `create_all()` would create the two new tables but never the `ALTER`, so run it all by hand. `apps/api/models.py` must declare the same columns/tables. The `historical_score_restatements` table is needed because the user approved the restatement (Open Decision 2, Option A).
+Same discipline as the blocks above: manual, idempotent, staging first, applied BEFORE deploying the code that reads these tables/columns. `create_all()` would create the two new tables but never the `ALTER`, so run it all by hand. `apps/api/models.py` must declare the same columns/tables. The `historical_score_restatements` table is needed because the user approved the restatement (Open Decision 2, Option A). **Deployment order: apply this whole block (additive; staging first, then production) BEFORE deploying the code**, because `apps/api/models.py` maps the two new `symbol_mapping` columns (`instrument_type`, `training_eligible`) and every query on `symbol_mapping` would fail without them.
 
 ```sql
 CREATE TABLE IF NOT EXISTS corporate_actions (

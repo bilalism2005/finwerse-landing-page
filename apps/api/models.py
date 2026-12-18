@@ -1,5 +1,5 @@
-from sqlalchemy import Column, Integer, SmallInteger, String, Float, DateTime, Date, UniqueConstraint, CheckConstraint, Text
-from sqlalchemy.sql import func
+from sqlalchemy import Column, Integer, SmallInteger, BigInteger, Boolean, String, Float, DateTime, Date, UniqueConstraint, CheckConstraint, Text
+from sqlalchemy.sql import func, true
 from sqlalchemy.dialects.postgresql import UUID
 import uuid
 from database import Base
@@ -21,6 +21,10 @@ class SymbolMapping(Base):
     # (spec/capabilities/stock-search.md). aliases is a JSON array as text; NULL = none.
     company_name = Column(Text, nullable=True)
     aliases = Column(Text, nullable=True)
+    # equity | etf | other; NULL = not yet classified (treated as eligible). Written only by
+    # scripts/classify_instruments.py (spec/capabilities/price-adjustment.md rules 35-39).
+    instrument_type = Column(Text, nullable=True)
+    training_eligible = Column(Boolean, nullable=False, server_default=true())
 
 class StockScore(Base):
     __tablename__ = "stock_scores"
@@ -178,6 +182,56 @@ class StockIndicatorValue(Base):
     )
 
 from sqlalchemy import Index
+
+class CorporateAction(Base):
+    """NSE splits/bonuses/face-value changes plus quarantined other actions and detector rows,
+    with the batch's own evaluation (spec/data.md -> CorporateAction). Never edited by a human."""
+    __tablename__ = "corporate_actions"
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    stock_symbol = Column(Text, nullable=False)
+    ex_date = Column(Date, nullable=False)
+    action_type = Column(Text, nullable=False)   # split | bonus | other | unexplained
+    subject = Column(Text, nullable=False)
+    expected_factor = Column(Float, nullable=True)
+    status = Column(Text, nullable=False)        # applied | no_seam | quarantined | ignored
+    reason = Column(Text, nullable=True)
+    source = Column(Text, nullable=False)        # nse | detected
+    isin = Column(Text, nullable=True)
+    seam_date = Column(Date, nullable=True)
+    observed_price_ratio = Column(Float, nullable=True)
+    observed_volume_ratio = Column(Float, nullable=True)
+    applied_factor = Column(Float, nullable=True)
+    evaluated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    status_changed_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    rescored_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        UniqueConstraint('stock_symbol', 'ex_date', 'action_type', 'subject', name='corporate_actions_uq'),
+        CheckConstraint('(expected_factor IS NULL OR expected_factor > 0) AND (applied_factor IS NULL OR applied_factor > 0)',
+                        name='corporate_actions_factor_chk'),
+        CheckConstraint("action_type IN ('split','bonus','other','unexplained')", name='corporate_actions_type_chk'),
+        CheckConstraint("status IN ('applied','no_seam','quarantined','ignored')", name='corporate_actions_status_chk'),
+        CheckConstraint("source IN ('nse','detected')", name='corporate_actions_source_chk'),
+        Index('corporate_actions_status_idx', 'status'),
+    )
+
+class HistoricalScoreRestatement(Base):
+    """Pre-restatement copy of a stock_historical_scores row (spec/data.md -> HistoricalScoreRestatement)."""
+    __tablename__ = "historical_score_restatements"
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    stock_symbol = Column(Text, nullable=False)
+    date = Column(DateTime(timezone=True), nullable=False)   # timestamptz, as stock_historical_scores.date
+    technical_score_short = Column(Float, nullable=True)
+    technical_score_medium = Column(Float, nullable=True)
+    technical_score_long = Column(Float, nullable=True)
+    corporate_action_id = Column(BigInteger, nullable=True)   # no FK
+    restated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        Index('historical_score_restatements_sym_date_idx', 'stock_symbol', 'date'),
+    )
 
 class PortfolioHolding(Base):
     __tablename__ = "portfolio_holdings"

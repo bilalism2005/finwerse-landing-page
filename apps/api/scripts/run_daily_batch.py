@@ -26,9 +26,15 @@ def run():
     
     # 2. Run the batch processor
     db = SessionLocal()
+    adjustment = None
     try:
         processor = BatchProcessor(db)
+        # Price adjustment: NSE sync, then the run context (spec/capabilities/price-adjustment.md rule 23).
+        from services.adjustment_stage import prepare_run
+        adjustment = prepare_run(db)
+        processor.adjustment = adjustment
         processor.run()
+        adjustment.finish()
         
         # 3. Run Alerts Processor immediately after scores are updated
         from services.alerts_processor import AlertsProcessor
@@ -57,6 +63,10 @@ def run():
             
         db.close()
     
+    if adjustment is not None and adjustment.sync_failed:
+        # Everything above scored from the stored actions; fail the cron visibly (rule 24).
+        logger.error("Batch finished but CORPORATE_ACTIONS_SYNC_FAILED; exiting non-zero.")
+        sys.exit(1)
     logger.info("Batch job complete.")
 
 if __name__ == "__main__":

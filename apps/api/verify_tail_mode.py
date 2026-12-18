@@ -298,6 +298,29 @@ def main():
         kw2.pop("tz", None)
         evaluate(label, rows, **kw2)
 
+    # Price adjustment (spec/capabilities/price-adjustment.md rules 16-17): a stock with an applied
+    # corporate-action group is scored on the ADJUSTED series. Tail and full paths agree on that
+    # series (so the full-history switch is only needed because tail mode's monthly SQL aggregation
+    # reads STORED candles), and the stored (raw/adjusted mix) tail path really does differ.
+    print("\n== applied stocks: adjusted series, tail vs full ==")
+    from services import price_adjustment as pa_
+    for n, seed, f_ in ((2500, 41, 0.1), (3500, 42, 0.5), (2500, 43, 2.0)):
+        raw = make_series(n, seed)
+        seam_i = n - 40
+        stored = [(r[0], r[1] / f_ if i < seam_i else r[1], r[2] / f_ if i < seam_i else r[2],
+                   r[3] / f_ if i < seam_i else r[3], r[4] / f_ if i < seam_i else r[4],
+                   r[5] * f_ if i < seam_i else r[5]) for i, r in enumerate(raw)]   # old-basis candles before the seam
+        seam_date = pd.Timestamp(stored[seam_i][0]).tz_convert("Asia/Kolkata").date()
+        adjusted = pa_.adjust_candle_rows(stored, [pa_.AppliedGroup(seam_date, f_)])
+        check(f"applied f={f_}: adjusted rows reproduce the always-post-basis series",
+              all(abs(a_[4] - r[4]) <= 1e-9 * abs(r[4]) for a_, r in zip(adjusted, raw)))
+        evaluate(f"applied stock f={f_} n={n}: adjusted series, tail == full", adjusted, expect_truncated=True)
+        full_adj = run_full(adjusted)[0]
+        tail_raw, _, _ = run_tail(stored, pd.Timestamp(stored[-1][0]) - pd.Timedelta(days=5), 4.5, "UTC")
+        ok_raw, worst_raw, _m = compare(full_adj, tail_raw)
+        check(f"applied f={f_}: the STORED-candle tail path differs from the adjusted full path (why rule 17 forces full history)",
+              (not ok_raw) or worst_raw["score"] > TOL_SCORE or worst_raw["rsi"] > TOL_RSI or worst_raw["macd_rel"] > 0)
+
     # near-flat (liquid-ETF-like) series: tail vs full diverged before the guard (rule 11a).
     print("\n== near-flat series: must be flagged, fall back, and match exactly ==")
     n_flag = 0

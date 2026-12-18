@@ -26,9 +26,22 @@ def _finish_counts(result: dict) -> dict:
                 skipped=result["skipped"], summary=result["summary_json"])
 
 
-def run_prices_technical_job(processor, store, now=None, prices_budget=None):
-    """Job A. Returns the processor's result dict. An uncaught crash marks the
-    row `failed` and re-raises (the script exits non-zero)."""
+def _attach_adjustment(processor, adjustment_factory):
+    """Price adjustment (spec/capabilities/price-adjustment.md): build the run context (Job A /
+    the single job also sync NSE inside the factory) and hand it to the processor. Runs inside
+    the job's try block, so an unreadable corporate_actions table fails the run loudly."""
+    if adjustment_factory is None:
+        return None
+    ctx = adjustment_factory()
+    processor.adjustment = ctx
+    return ctx
+
+
+def run_prices_technical_job(processor, store, now=None, prices_budget=None, adjustment_factory=None):
+    """Job A. Returns the processor's result dict (with `adjustment_sync_failed` when an
+    adjustment factory was given: the entry script exits non-zero on it AFTER the run has scored
+    every stock from the stored actions, rule 24). An uncaught crash marks the row `failed` and
+    re-raises (the script exits non-zero)."""
     from services.batch_processor import prices_job_time_budget
     now = now or (lambda: datetime.now(timezone.utc))
     budget = prices_budget if prices_budget is not None else prices_job_time_budget()
@@ -36,11 +49,17 @@ def run_prices_technical_job(processor, store, now=None, prices_budget=None):
     tracker = BatchRunTracker(store, JOB_PRICES, run_date, now=now)
     tracker.start()
     try:
+        ctx = _attach_adjustment(processor, adjustment_factory)
         result = processor.run(job=JOB_PRICES, time_budget=budget, heartbeat=tracker.heartbeat)
     except Exception as e:
         logger.error(f"Job A (prices_technical) crashed: {e}")
         tracker.finish(STATUS_FAILED)
         raise
+    if ctx is not None:
+        from services.adjustment_stage import merge_into_batch_summary
+        ctx.finish()
+        result["summary_json"] = merge_into_batch_summary(result.get("summary_json"), ctx)
+        result["adjustment_sync_failed"] = ctx.sync_failed
     status = STATUS_TIME_BUDGET if result["time_budget_stopped"] else STATUS_COMPLETED
     tracker.finish(status, **_finish_counts(result))
     logger.info(f"Job A (prices_technical) finished with status={status}.")
@@ -48,7 +67,7 @@ def run_prices_technical_job(processor, store, now=None, prices_budget=None):
 
 
 def run_news_safety_job(processor, store, post_steps, gc_step=None, now=None, sleep=None,
-                        news_budget=None, max_wait=None, poll_seconds=None):
+                        news_budget=None, max_wait=None, poll_seconds=None, adjustment_factory=None):
     """Job B. `post_steps()` runs alerts then the NSE filings sync; `gc_step()` the
     old-triggered-alerts garbage collection (always attempted, as in run_daily_batch).
     Returns the processor's result dict. The row becomes terminal only after the post
@@ -72,6 +91,7 @@ def run_news_safety_job(processor, store, post_steps, gc_step=None, now=None, sl
         if outcome != batch_runs.WAIT_COMPLETED:
             logger.error(f"Job B proceeds after Job A outcome={outcome} ({detail}).")
 
+        _attach_adjustment(processor, adjustment_factory)  # read-only: Safety consumes the applied groups
         result = processor.run(job=JOB_NEWS, time_budget=budget, budget_started_at=started,
                                heartbeat=tracker.heartbeat)
         status = STATUS_TIME_BUDGET if result["time_budget_stopped"] else STATUS_COMPLETED
