@@ -20,8 +20,8 @@ Maps a canonical stock symbol to the identifiers each external data provider use
 | last_news_check | DateTime (tz) | no | When this stock's IndianAPI `/stock` response was last successfully fetched and its news ingested (by a news check or a fundamentals fetch). NULL = never. Added 2026-11-28 |
 | company_name | Text | no | NSE `NAME OF COMPANY` (e.g. `ETERNAL LIMITED`), whitespace-collapsed. Written only by `apps/api/scripts/sync_company_names.py`. NULL until that script has run / for symbols it cannot match. Backs name search — `spec/capabilities/stock-search.md`. Added 2026-11-28 (spec only) |
 | aliases | Text (JSON array of strings) | no | Former tickers, former company names and curated nicknames, e.g. `["zomato"]`. NULL = none. Fully reassigned by `sync_company_names.py` for rows it matches. Added 2026-11-28 (spec only) |
-| instrument_type | Text | no | `equity` \| `etf` \| `other`; NULL = not yet classified (treated as eligible). Written only by `apps/api/scripts/classify_instruments.py` after human review of its dry-run list. Spec'd 2026-12-19, not built — `spec/capabilities/price-adjustment.md` rules 32-37 |
-| training_eligible | Boolean | yes | Default `true`. `false` for `etf` in v1; the one flag the (future) model-training pipeline reads. Liquidity is NOT stored here (evaluated point-in-time in training, Open Decision 9). Spec'd 2026-12-19, not built |
+| instrument_type | Text | no | `equity` \| `etf` \| `other`; NULL = not yet classified (treated as eligible). Written only by `apps/api/scripts/classify_instruments.py` (automatic, with a count-plausibility gate; no approval step). Spec'd 2026-12-19, not built — `spec/capabilities/price-adjustment.md` rules 35-39 |
+| training_eligible | Boolean | yes | Default `true`. `false` for `etf` in v1; the one flag the (future) model-training pipeline reads. Liquidity is NOT stored here (a proposal for the later training spec, Open Decision 9). Spec'd 2026-12-19, not built |
 
 ### Entity: StockScore
 Current computed scores per stock — the primary read path for `/stocks/*`.
@@ -49,7 +49,7 @@ OHLCV price history, one row per symbol/timeframe/date.
 | stock_symbol | String | yes | |
 | timeframe | String | yes | `D` \| `W` \| `M` |
 | date | DateTime | yes | |
-| open, high, low, close, volume | Float | yes | `CheckConstraint`: all ≥ 0, high ≥ low. **Raw exchange values as Angel One returns them, NOT adjusted for splits/bonuses — and they stay that way: raw candles are immutable by design.** Price-derived scores/indicators/training read an adjusted series derived in the batch from these rows plus `corporate_actions` (`spec/capabilities/price-adjustment.md`; spec'd 2026-12-19, not built — until built, every price-derived score for a stock with an unadjusted split/bonus is wrong, see `spec/roadmap.md` Build Status) |
+| open, high, low, close, volume | Float | yes | `CheckConstraint`: all ≥ 0, high ≥ low. **Stored as Angel One returned them on the day each candle was fetched, NOT consistently adjusted for splits/bonuses: older candles are raw, recently re-fetched ones may already be adjusted by the provider (it adjusts retroactively, with an unpredictable lag), leaving a jump ("seam") that is not necessarily at the ex-date. The rows are never rewritten by the adjustment capability.** Price-derived scores/indicators/training read an adjusted series derived in the batch from these rows plus `corporate_actions` (`spec/capabilities/price-adjustment.md`; spec'd 2026-12-19, not built — until built, every price-derived score for a stock with an unadjusted split/bonus is wrong, see `spec/roadmap.md` Build Status) |
 
 ### Entity: StockFundamental
 Latest fundamental ratios per stock.
@@ -178,29 +178,29 @@ Per-job, per-day run status for the split daily batch (`spec/capabilities/batch-
 | summary | Text (JSON) | no | The `BATCH_SUMMARY` payload: wall seconds, per-stage sum/p50/p95/max, workers, tail_mode, commit SHA |
 
 ### Entity: CorporateAction
-Splits, bonus issues and other corporate actions per stock, with review/audit state. Backs the derived, split/bonus-adjusted price series (`spec/capabilities/price-adjustment.md`); `stock_candles` itself is never rewritten. The schema's 14th table. **Spec'd 2026-12-19, not built; DDL not yet applied.**
+NSE splits, bonuses and face-value changes (plus quarantined other price-relevant actions and detector rows for unexplained moves), each with the system's own evaluation against the stored candles. Fully automatic: no human writes or approves rows. Backs the derived adjusted price series (`spec/capabilities/price-adjustment.md`); `stock_candles` itself is never rewritten. The schema's 14th table. **Spec'd 2026-12-19, not built; DDL not yet applied.**
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | id | BigInteger | yes | Autoincrement PK |
 | stock_symbol | Text | yes | Canonical symbol (no FK, like every stock join) |
-| ex_date | Date | yes | First trading date on the post-action basis |
-| action_type | Text | yes | `split` \| `bonus` \| `other`. Unique with `stock_symbol` and `ex_date` |
-| ratio_text | Text | no | Ratio as the source or reviewer stated it, e.g. `1:5`, informational only |
-| price_factor | Float | yes | `> 0`. Multiplier applied to prices **before** `ex_date` (1:5 split = 0.2; 1:1 bonus = 0.5; reverse split > 1); volume before `ex_date` is multiplied by `1/price_factor`. `other` rows must be `1.0`. On a `detected` row it is the detector's suggestion (nearest clean factor), not authoritative |
-| status | Text | yes | `detected` \| `confirmed` \| `rejected`. Only `confirmed` `split`/`bonus` rows change any price |
-| source | Text | yes | `detected` \| `manual` \| the feed's name (feed not yet chosen, Open Decision 3) |
-| source_ref | Text | no | Source's identifier/URL or announcement reference |
-| observed_move_pct, observed_volume_ratio | Float | no | Detector evidence: raw one-day close-to-close move and ex-date volume / median of prior 20 volumes |
-| reject_reason | Text | no | `real_move` \| `data_error` \| `duplicate` \| `not_applicable`; required when `status='rejected'` |
-| notes | Text | no | |
-| detected_at | DateTime (tz) | no | Set when the detector created the row |
-| reviewed_by, reviewed_at | Text / DateTime (tz) | no | Operator identifier and time of the last confirm/reject/edit; required when `status` is `confirmed` or `rejected` |
-| rescored_at | DateTime (tz) | no | NULL while a confirmed action is not yet reflected in the stock's derived scores/history; set when the batch has re-scored the stock; reset to NULL whenever the row's status or factor changes |
+| ex_date | Date | yes | NSE ex-date (IST trading date); for a `detected` row, the date of the unexplained move |
+| action_type | Text | yes | `split` (incl. face-value split/consolidation) \| `bonus` \| `other` (price-relevant but unsupported in v1: demerger, rights, merger...) \| `unexplained` (detector row) |
+| subject | Text | yes | NSE `subject` text verbatim (e.g. `Bonus 13:10`); the constant `unexplained one-day move` for detector rows. Part of the unique key |
+| expected_factor | Float | no | `> 0`. Parsed from `subject`: multiplier that puts pre-seam prices on the post-seam basis (1:1 bonus 0.5; face value 10 to 1 gives 0.1; consolidation > 1). NULL for `other`/`unexplained`/unparseable |
+| status | Text | yes | `applied` \| `no_seam` \| `quarantined` \| `ignored` — set by the batch's own evaluation, re-evaluated every run. Only `applied` rows change any price |
+| reason | Text | no | Why not applied: `no_matching_seam` \| `ambiguous_seam` \| `volume_inconsistent` \| `not_persistent` \| `awaiting_persistence` \| `unsupported_type` \| `unparseable_subject` \| `unexplained_move` (also for `ignored`: `duplicate`, `before_first_candle`) |
+| source | Text | yes | `nse` \| `detected` |
+| isin | Text | no | From the NSE row, for provenance only (no matching is done on it in v1) |
+| seam_date | Date | no | First stored candle on the post-seam basis, found by the seam search; set for `applied` (and for `detected` rows = the move date). Where the factor stops applying (candles strictly before it are multiplied) |
+| observed_price_ratio, observed_volume_ratio | Float | no | Evidence at the seam: `close_t/close_(t-1)` and median volume after/before (NULL if volume unusable) |
+| applied_factor | Float | no | = `expected_factor` (group product for compound actions on one ex-date) when `status='applied'`, else NULL |
+| evaluated_at, status_changed_at | DateTime (tz) | yes | Last evaluation; last time `status`/`seam_date`/`applied_factor` changed |
+| rescored_at | DateTime (tz) | no | NULL = the stock's effective adjustment changed and its derived scores/history are not yet re-scored (set NULL by the evaluator on such a change; inserted as `now()` for rows that never applied); set by the batch after a successful re-score |
 | created_at, updated_at | DateTime (tz) | yes | |
 
 ### Entity: HistoricalScoreRestatement
-Archive of `stock_historical_scores` values replaced by the audited, per-stock restatement after a confirmed corporate action (`spec/capabilities/price-adjustment.md` rules 27-31; **only exists if Open Decision 2 is approved**). The schema's 15th table. Spec'd 2026-12-19, not built.
+Archive of `stock_historical_scores` values replaced by the audited, per-stock restatement after an applied corporate action (`spec/capabilities/price-adjustment.md` rule 31; the user approved this restatement, Option A, on 2026-12-19; Sai Krishna still reviews it in the staging-to-main PR). The schema's 15th table. Spec'd 2026-12-19, not built.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -277,7 +277,7 @@ No backfill in SQL: after deploy, run `cd apps/api && python -m scripts.sync_com
 
 ### Price Adjustment (2026-12-19, `spec/capabilities/price-adjustment.md`) — manual DDL, **NOT YET APPLIED; spec only**
 
-Same discipline as the blocks above: manual, idempotent, staging first, applied BEFORE deploying the code that reads these tables/columns. `create_all()` would create the two new tables but never the `ALTER`, so run it all by hand. `apps/api/models.py` must declare the same columns/tables. The `historical_score_restatements` table is needed only if Open Decision 2 is approved. Source names are deliberately not constrained (the feed is undecided).
+Same discipline as the blocks above: manual, idempotent, staging first, applied BEFORE deploying the code that reads these tables/columns. `create_all()` would create the two new tables but never the `ALTER`, so run it all by hand. `apps/api/models.py` must declare the same columns/tables. The `historical_score_restatements` table is needed because the user approved the restatement (Open Decision 2, Option A).
 
 ```sql
 CREATE TABLE IF NOT EXISTS corporate_actions (
@@ -285,25 +285,27 @@ CREATE TABLE IF NOT EXISTS corporate_actions (
     stock_symbol          text        NOT NULL,
     ex_date               date        NOT NULL,
     action_type           text        NOT NULL,
-    ratio_text            text        NULL,
-    price_factor          double precision NOT NULL,
+    subject               text        NOT NULL,
+    expected_factor       double precision NULL,
     status                text        NOT NULL,
+    reason                text        NULL,
     source                text        NOT NULL,
-    source_ref            text        NULL,
-    observed_move_pct     double precision NULL,
+    isin                  text        NULL,
+    seam_date             date        NULL,
+    observed_price_ratio  double precision NULL,
     observed_volume_ratio double precision NULL,
-    reject_reason         text        NULL,
-    notes                 text        NULL,
-    detected_at           timestamptz NULL,
-    reviewed_by           text        NULL,
-    reviewed_at           timestamptz NULL,
+    applied_factor        double precision NULL,
+    evaluated_at          timestamptz NOT NULL DEFAULT now(),
+    status_changed_at     timestamptz NOT NULL DEFAULT now(),
     rescored_at           timestamptz NULL,
     created_at            timestamptz NOT NULL DEFAULT now(),
     updated_at            timestamptz NOT NULL DEFAULT now(),
-    CONSTRAINT corporate_actions_uq UNIQUE (stock_symbol, ex_date, action_type),
-    CONSTRAINT corporate_actions_factor_chk CHECK (price_factor > 0),
-    CONSTRAINT corporate_actions_type_chk CHECK (action_type IN ('split','bonus','other')),
-    CONSTRAINT corporate_actions_status_chk CHECK (status IN ('detected','confirmed','rejected'))
+    CONSTRAINT corporate_actions_uq UNIQUE (stock_symbol, ex_date, action_type, subject),
+    CONSTRAINT corporate_actions_factor_chk CHECK (
+        (expected_factor IS NULL OR expected_factor > 0) AND (applied_factor IS NULL OR applied_factor > 0)),
+    CONSTRAINT corporate_actions_type_chk CHECK (action_type IN ('split','bonus','other','unexplained')),
+    CONSTRAINT corporate_actions_status_chk CHECK (status IN ('applied','no_seam','quarantined','ignored')),
+    CONSTRAINT corporate_actions_source_chk CHECK (source IN ('nse','detected'))
 );
 CREATE INDEX IF NOT EXISTS corporate_actions_status_idx ON corporate_actions (status);
 
@@ -325,7 +327,7 @@ ALTER TABLE symbol_mapping
     ADD COLUMN IF NOT EXISTS training_eligible boolean NOT NULL DEFAULT true;
 ```
 
-Unverified: the `date` column's exact type in `historical_score_restatements` should match `stock_historical_scores.date` as defined in `apps/api/models.py` (this spec lists it as `DateTime`); align before applying. Optional guard: `CHECK (instrument_type IN ('equity','etf','other'))`. No backfill in SQL: the one-time first-run detector scan, `classify_instruments.py` (after human review) and any feed/`review_corporate_actions.py` entries populate the tables. Until the code is deployed the tables are inert.
+Unverified: the `date` column's exact type in `historical_score_restatements` should match `stock_historical_scores.date` as defined in `apps/api/models.py` (this spec lists it as `DateTime`); align before applying. Optional guard: `CHECK (instrument_type IN ('equity','etf','other'))`. No backfill in SQL: the one-time `sync_corporate_actions.py --since 2016-01-01` run (NSE rows, evaluated and scanned over full history) and `classify_instruments.py` populate the tables. Until the code is deployed the tables are inert.
 
 ## Data Lifecycle
 
@@ -334,7 +336,7 @@ Unverified: the `date` column's exact type in `historical_score_restatements` sh
 - `StockFundamental` is now refreshed per stock only every 90 days (staggered, quota-governed), not weekly; `ApiUsage` is written by the batch job on every IndianAPI request; `SymbolMapping.news_tier` is written only by `scripts/sync_news_tiers.py` (manual, ~monthly), `last_news_check` by the batch job.
 - `SymbolMapping.company_name`/`aliases` are written only by `scripts/sync_company_names.py` (manual, ~monthly; never by the cron or request-serving code) and are read by `GET /stocks/search-index` and `GET /stocks/search`.
 - **Split batch (Part 2 step 5, spec'd):** Job A (`15 10 * * 1-5` UTC) writes `StockCandle`, `StockHistoricalScore`, `StockIndicatorValue`, `StockScore.technical_*`/`technical_computed_at`/`technical_status`; Job B (`15 11 * * 1-5` UTC) writes `StockScore` safety/sentiment/overall/`data_status`/`computed_at`, `StockFundamental`, `StockNews`, `ApiUsage`, `SymbolMapping.last_news_check`, then alerts/filings. Both write their own `BatchRun` row (retained indefinitely — one row per job per trading day, ~500 rows/year; no pruning planned). Technical computation reads only a warm-up tail of daily candles plus an in-database monthly aggregate (never writes past dates — `StockHistoricalScore` stays append-only).
-- **Price adjustment (spec'd 2026-12-19, not built):** `StockCandle` rows stay raw and are never rewritten by it. `CorporateAction` candidate rows (`status='detected'`) are written by the daily batch's detector (after the candle upsert); confirm/reject/manual-add and feed rows are written only by the manual scripts `review_corporate_actions.py` / `sync_corporate_actions.py`, never by request-serving code; rows are never deleted. For a stock with a confirmed, not-yet-re-scored action the batch additionally rewrites that stock's `StockIndicatorValue` rows and, only if Open Decision 2 is approved, its `StockHistoricalScore` rows — an audited per-stock exception to append-only, with the replaced values copied to `HistoricalScoreRestatement` first. `SymbolMapping.instrument_type`/`training_eligible` are written only by `classify_instruments.py`.
+- **Price adjustment (spec'd 2026-12-19, not built):** `StockCandle` rows stay as stored and are never rewritten by it. `CorporateAction` rows are written only by the daily batch itself (the NSE sync stage, the per-stock seam evaluation and the unexplained-move detector) and by `scripts/sync_corporate_actions.py` (the same stage, for the one-time 2016 backfill); no human edits or approves rows, nothing in the request path writes them, rows are never deleted, and statuses are re-evaluated every run. For a stock with an applied action whose adjustment changed (`rescored_at IS NULL`) the batch additionally rewrites that stock's `StockIndicatorValue` rows and its `StockHistoricalScore` rows — an audited per-stock exception to append-only, approved by the user 2026-12-19 (Sai Krishna still reviews it in the PR), with the replaced values copied to `HistoricalScoreRestatement` first. `SymbolMapping.instrument_type`/`training_eligible` are written only by `classify_instruments.py`.
 - `PortfolioHolding`, `Alert`, `UserDevice` are written directly by user-facing API requests (`portfolio.py`, `alerts.py`).
 - Nothing in this schema is currently archived or time-boxed — historical tables (`StockHistoricalScore`) grow unbounded.
 
