@@ -189,11 +189,11 @@ NSE splits, bonuses and face-value changes (plus quarantined other price-relevan
 | subject | Text | yes | NSE `subject` text verbatim (e.g. `Bonus 13:10`); the constant `unexplained one-day move` for detector rows. Part of the unique key |
 | expected_factor | Float | no | `> 0`. Parsed from `subject`: multiplier that puts pre-seam prices on the post-seam basis (1:1 bonus 0.5; face value 10 to 1 gives 0.1; consolidation > 1). NULL for `other`/`unexplained`/unparseable |
 | status | Text | yes | `applied` \| `no_seam` \| `quarantined` \| `ignored` — set by the batch's own evaluation, re-evaluated every run. Only `applied` rows change any price |
-| reason | Text | no | Why not applied: `no_matching_seam` \| `ambiguous_seam` \| `volume_inconsistent` \| `not_persistent` \| `awaiting_persistence` \| `unsupported_type` \| `unparseable_subject` \| `unexplained_move` (also for `ignored`: `duplicate`, `before_first_candle`) |
+| reason | Text | no | Why not applied: `no_matching_seam` \| `ambiguous_seam` \| `gap_in_candles` \| `not_persistent` \| `awaiting_persistence` \| `unsupported_type` \| `unparseable_subject` \| `unexplained_move` (also for `ignored`: `duplicate`, `before_first_candle`) |
 | source | Text | yes | `nse` \| `detected` |
 | isin | Text | no | From the NSE row, for provenance only (no matching is done on it in v1) |
-| seam_date | Date | no | First stored candle on the post-seam basis, found by the seam search; set for `applied` (and for `detected` rows = the move date). Where the factor stops applying (candles strictly before it are multiplied) |
-| observed_price_ratio, observed_volume_ratio | Float | no | Evidence at the seam: `close_t/close_(t-1)` and median volume after/before (NULL if volume unusable) |
+| seam_date | Date | no | First stored candle on the post-seam basis, found by the seam search; set for `applied`, for `quarantined` rows where a candidate pair was found (e.g. `gap_in_candles`), and for `detected` rows (= the move date). For `applied` rows it is where the factor stops applying (candles strictly before it are multiplied); for quarantined rows it is the event date used by the detector's coverage test |
+| observed_price_ratio, observed_volume_ratio | Float | no | Evidence at the seam: `close_t/close_(t-1)` and median volume after/before (NULL if volume unusable). The volume ratio is **evidence only**, never a gate (real volumes are noisy and partly provider-adjusted) |
 | applied_factor | Float | no | = `expected_factor` (group product for compound actions on one ex-date) when `status='applied'`, else NULL |
 | evaluated_at, status_changed_at | DateTime (tz) | yes | Last evaluation; last time `status`/`seam_date`/`applied_factor` changed |
 | rescored_at | DateTime (tz) | no | NULL = the stock's effective adjustment changed and its derived scores/history are not yet re-scored (set NULL by the evaluator on such a change; inserted as `now()` for rows that never applied); set by the batch after a successful re-score |
@@ -205,7 +205,7 @@ Archive of `stock_historical_scores` values replaced by the audited, per-stock r
 | Field | Type | Required | Description |
 |---|---|---|---|
 | id | BigInteger | yes | Autoincrement PK |
-| stock_symbol, date | Text / DateTime | yes | The restated `stock_historical_scores` row; index `(stock_symbol, date)` |
+| stock_symbol, date | Text / DateTime (tz) | yes | The restated `stock_historical_scores` row; index `(stock_symbol, date)` |
 | technical_score_{short,medium,long} | Float | no | The values **before** restatement |
 | corporate_action_id | BigInteger | no | The `corporate_actions` row that triggered it (no FK) |
 | restated_at | DateTime (tz) | yes | |
@@ -312,7 +312,7 @@ CREATE INDEX IF NOT EXISTS corporate_actions_status_idx ON corporate_actions (st
 CREATE TABLE IF NOT EXISTS historical_score_restatements (
     id                    bigserial PRIMARY KEY,
     stock_symbol          text        NOT NULL,
-    date                  timestamp   NOT NULL,
+    date                  timestamptz NOT NULL,
     technical_score_short  double precision NULL,
     technical_score_medium double precision NULL,
     technical_score_long   double precision NULL,
@@ -327,7 +327,7 @@ ALTER TABLE symbol_mapping
     ADD COLUMN IF NOT EXISTS training_eligible boolean NOT NULL DEFAULT true;
 ```
 
-Unverified: the `date` column's exact type in `historical_score_restatements` should match `stock_historical_scores.date` as defined in `apps/api/models.py` (this spec lists it as `DateTime`); align before applying. Optional guard: `CHECK (instrument_type IN ('equity','etf','other'))`. No backfill in SQL: the one-time `sync_corporate_actions.py --since 2016-01-01` run (NSE rows, evaluated and scanned over full history) and `classify_instruments.py` populate the tables. Until the code is deployed the tables are inert.
+`historical_score_restatements.date` is `timestamptz`, aligned with `stock_historical_scores.date`. Optional guard: `CHECK (instrument_type IN ('equity','etf','other'))`. No backfill in SQL: the one-time `sync_corporate_actions.py --since 2016-01-01` run (NSE rows, evaluated and scanned over full history) and `classify_instruments.py` populate the tables. Until the code is deployed the tables are inert.
 
 ## Data Lifecycle
 
