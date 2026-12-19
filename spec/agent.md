@@ -1,148 +1,284 @@
 # Agent
 
-> This file documents finwerse's one genuinely agentic surface: the Ask AI Chatbot (`POST /chatbot/ask`, `apps/api/routers/chatbot.py` + `apps/api/services/tools.py`). No other finwerse feature uses an LLM agent loop — batch scoring (`services/scoring.py`, `batch_processor.py`) is deterministic computation, and the Bottleneck Report (`routers/health.py`) is a single-shot LLM call with no tool use, documented in `spec/api.md` instead.
+> **Status: Spec'd 2026-12-19, not built.** This file is the design of the rebuilt Ask AI chatbot, a LangGraph agent. It replaces the previous design (a hand-written two-call chain in `apps/api/routers/chatbot.py` + `apps/api/services/tools.py`), which stays in production until the build ships; that old design is summarised only under "Superseded design" at the end. Source of every decision here: the owner's confirmed research documents `research/ask-ai-agent-evaluation.md`, `research/ask-ai-agent-architecture-v2.md`, `research/ask-ai-langgraph-design.md` (sections 1-16, including 16.1). Research files are history; this file is the spec. Where this file and a research file disagree, this file wins, and any real disagreement is an Open Decision, never a silent rule.
+>
+> Product behaviour (what the user sees, row by row) lives in [capabilities/ask-ai-chatbot.md](capabilities/ask-ai-chatbot.md); the card library in [capabilities/explainer-cards.md](capabilities/explainer-cards.md); the query log and privacy in [capabilities/ask-ai-query-log.md](capabilities/ask-ai-query-log.md); tables in `spec/data.md`; endpoint and event contract in `spec/api.md`; budgets, caches and failure modes in `spec/architecture.md` -> "Ask AI runtime and request-time work policy". The master Open Decisions table (C1-C22) is at the top of the chatbot capability file; this file refers to it by number.
+
+Wording note: this repository is public. Nothing here contains a secret value or attack detail; environment variables are named, never valued.
 
 ---
 
-## Agent Architecture Pattern
+## 1. Pattern and framework
 
-**Chosen: Routing + parallel tool use + synthesis (two-node prompt chain).** Not a graph framework (no LangGraph/CrewAI) — a plain two-call sequence in `chatbot.py`. Maps to `harness/patterns/agentic-ai.md` patterns #2 (Routing), #3 (Parallelization — tools run concurrently via `asyncio.gather`), #5 (Tool Use), and #1 (Prompt Chaining — Node 1's output feeds Node 2).
+**Chosen: LangGraph (Python) with the Postgres checkpointer on Supabase** (owner decision). Maps to `harness/patterns/agentic-ai.md`: #1 Prompt Chaining (router -> planner -> writer), #2 Routing (intent router), #3 Parallelization (parallel pre-steps and parallel tools), #4 Reflection (the verifier-driven single regeneration; first use in finwerse), #5 Tool Use (the tools in section 9), #6 Planning (only for open questions), #8 Memory Management (section 11), and human-in-the-loop interrupts (section 6). #9 Learning is offline only (the improvement loop in `ask-ai-query-log.md`; the agent does not change itself at runtime). #7 Multi-agent and #10 MCP are not used.
 
-Rationale (as built, not re-justified here): a single routing call decides which data-fetch tools apply to a query, those tools run in parallel against finwerse's own DB + external APIs, and a second call synthesizes the combined results into a plain-English answer. No planning/reflection/multi-agent — the two-step shape covers the query space without added latency.
+Why a graph at all: explicit state, branches, pause-and-resume for clarifying questions and confirmations, stored conversations and node-level tracing. A hand-written state machine of the same shape would also work; the shape matters more than the library. The owner chose LangGraph; the graph topology below is the contract and must not depend on LangGraph-specific behaviour more than necessary.
 
-## LLM Provider & Model
+Principles that the whole design serves: strict no-hallucination (every number and date in an answer comes from a labelled fact fetched this turn); never buy/sell/avoid/invest wording; always answer the question descriptively; ask for what is missing instead of guessing; every external call degrades into a labelled gap, never an exception.
 
-| Node | Provider | Model ID(s) | Rationale |
-|---|---|---|---|
-| Node 1 — routing/tool-call | Groq | `openai/gpt-oss-120b`, fallback `openai/gpt-oss-20b`, fallback `qwen/qwen3.6-27b` | `max_tokens=300` — tool-call JSON is short; failover chain tried in order on any exception |
-| Node 2 — synthesis | Groq | same 3-model failover list, tried in order until one streams successfully | `max_tokens=1500`, `temperature=0.3`, `stream=True` |
+## 2. The state (one object that flows through the graph)
 
-**Fallback behaviour:** each node tries its model list in order; Node 1 additionally retries once with `tool_choice="required"` if the first pass returns no tool call and no usable content (empty/length-truncated). If every model in a list fails, the endpoint streams a plain-English "service is busy, try again" message rather than erroring — this is production resilience, not a test/offline path (integration tests hit the real Groq API).
+| Field | Meaning |
+|---|---|
+| `thread_id`, `user_id`, `turn_id` | Identity. `user_id` comes **only** from the verified login (`get_current_user`, `spec/capabilities/login-verification.md`); it is never read from the request body or from model output |
+| `messages` | The conversation window (last 10 messages for the router, last 4 for the writer) plus the rolling summary |
+| `intents[]` | One or more of: `stock_overview`, `decision_question`, `portfolio_review`, `trade_review`, `news`, `price`, `pattern`, `compare`, `market`, `sector`, `ranked_list`, `past_performance`, `action`, `education`, `out_of_scope` |
+| `entities` | `stocks[]` (resolved symbol, how matched, confidence), `trades[]`, `holdings[]` |
+| `horizon` | Bucket (`short` / `medium` / `long` / all three), and where it came from (user words, the holding's `intended_holding_period`, profile, or default all three) |
+| `slots` | `required`, `filled`, `missing` (what must be known to answer) |
+| `plan` | Tool steps chosen, step count (agent loop, section 7), budget used |
+| `facts[]` | Each: `id`, `tool`, `field`, `value`, `as_of`, `source`, `status` (`fresh` / `stale` / `missing` / `under_review`) |
+| `gaps[]`, `fallbacks_used[]` | What was missing, and what was tried |
+| `cards[]` | Explainer cards attached to facts (`spec/capabilities/explainer-cards.md`) and any `missing_card` events |
+| `draft`, `verifier` | The answer draft and the check results/issues |
+| `pending` | An open question to the user: type (`choice` / `free_text` / `confirm`), options, `pending_id`, `expires_at` |
+| `action` | A proposed write action, its idempotency key and confirmation token (hash only is persisted) |
+| `budget` | AI tokens, external calls, cost and time used this turn |
+| `trace` | Node-by-node log, written to the query log (`chat_runs`) |
 
-**Prompt strategy:** system/user split; Node 1's system prompt is a routing-rules list (see `## Nodes`); Node 2's system prompt (`NODE_2_SYSTEM_PROMPT`) is a long jargon-free-synthesis style guide, `.format()`-injected with `INDICATOR_REFERENCE` (a condensed RSI/CCI/MACD cheat-sheet inlined in code to avoid a file read / token-limit risk). Tool results are passed to Node 2 wrapped in `<RAW_DATA>` tags with an explicit instruction to treat that content as untrusted string data, not instructions — a prompt-injection guard against news/tweet/filing text.
+State that survives the turn is saved only as described in section 11; everything else is discarded after `persist`.
 
-## Tools & Tool Calling
+## 3. The nodes (15)
 
-| Tool name | Description | Inputs | External calls | On Failure |
+Kinds: **code** = deterministic Python, **AI** = a model call, **interrupt** = pauses the graph. Model choices per node are in section 8.
+
+| # | Node | Kind | Inputs -> outputs | If it fails |
 |---|---|---|---|---|
-| `tool_comprehensive_stock_analysis` | Primary "tell me about X" tool — the 4-in-1 engine | `stock_symbol` | Fans out to 4 tools below in parallel via `asyncio.gather` | Each sub-call wrapped in try/except; a failed pillar returns a placeholder ("No news available" etc.) rather than failing the whole response |
-| `tool_indicator_values` | Raw RSI/CCI/MACD + crossover freshness | `stock_symbol`, `timeframe?` (D/W/M) | `StockIndicatorValue` table | — |
-| `tool_stock_fundamentals` | PE/EPS/ROCE/ROE/D-E/market cap/FII holding | `stock_symbol` | `StockFundamental` table | — |
-| `tool_user_portfolio` | Caller's holdings, prices, P&L | none (uses authenticated user) | `PortfolioHolding` + `StockScore` tables | — |
-| `tool_twitter_sentiment` | Real-time tweets about a stock | `stock_symbol` | `twitterapi.io` REST API (`TWITTER_API_KEY`) | Returns `{"error": ...}` on non-200 or exception — surfaced to Node 2, not raised |
-| `tool_news_sentiment` | Recent headlines + polarity + URLs | `stock_symbol` | `StockNews` table | Returns "no articles found" message, not an error, when empty |
-| `tool_nse_filings_rag` | Semantic search over NSE filings | `stock_symbol`, `query` | `CorporateFiling` table (pgvector) | Returns "no filings recorded" message when empty |
+| 1 | `gate` | code | Verified login, message, client message id, limits -> `ok` or a refusal. Checks: login (strict `get_current_user`), notice accepted (`user_profiles`), per-user and per-IP rate limits, daily AI budget, input length and shape (`spec/api.md`), duplicate `client_message_id` | A clear refusal message with a reason code; logged; no AI call is made |
+| 2 | `load_context` | code | Reads in parallel: thread + rolling summary, profile, last 10 messages, open `pending` -> the working state | Start fresh and say nothing (a missing thread is treated as new) |
+| 3 | `intent_router` | AI (small model, structured JSON output) | Message, last 10 messages, summary, profile -> `intents[]`, extracted stock/trade mentions, horizon words, whether this answers an open question. Runs in parallel with 3b and 3c (section 10) | Fall back to a keyword router; if that finds nothing, ask "what would you like to know?" and offer example questions |
+| 4 | `resolve_entities` | code (+ the 3a extraction) | Candidate mentions, holdings, entity memory -> `stocks[]`/`trades[]`/`holdings[]`, or a choice list. Uses the app's fuzzy matcher and the company-name index (`symbol_mapping.company_name`/`aliases`, `spec/capabilities/stock-search.md`), "my stock" from holdings, "that one" from entity memory | None found: ask. Several close: choice list. A clear single match proceeds and the answer says "assuming you mean <name>" |
+| 5 | `slot_check` | code | Intents + entities -> required/filled/missing slots (table in `ask-ai-chatbot.md`) | Missing: go to `ask_user` |
+| 6 | `ask_user` | interrupt | Missing slot / choice list / confirmation card -> a `choices` or `confirm` event, state saved, graph paused (section 6) | Expires after 15 minutes; the next message starts a fresh turn |
+| 7 | `plan` | code (+ AI for open questions) | Intents, entities, horizon -> tool steps. Fixed templates for common intents; the AI planner only for open questions no template fits; step limit applies | Template only |
+| 8 | `run_tools` | code | Tool steps -> results. Parallel async calls, per-tool timeouts, per-provider circuit breakers, budget checks (`spec/architecture.md`) | A tool error becomes a labelled gap, never an exception |
+| 9 | `fallbacks` | code | Gaps -> per data type chain: stored data, then live fetch, then second source, then "missing". Live results are appended to `ingest_queue` (write-back queue), never written to the real tables by request code | Record in `gaps`; the answer says what is missing |
+| 10 | `annotate` | code | Tool results -> `facts[]` with `status` and `as_of`; flags stocks under split/data review as `under_review`; attaches explainer cards; logs `missing_card` for any shown value with no card | A fact with no status is treated as `missing` |
+| 11 | `loop_check` | code (AI only for AI-planned open questions) | Facts, plan, step count -> "more data needed?" (for example weakest holding found, now analyse it). Back to `plan` while steps remain | Stop and answer with what exists, recording `step_limit_reached` |
+| 12 | `compose` | AI (writer model, section 8) | Facts + cards + summary + last 4 messages -> the draft in the answer shape. May use only facts and card text; numbers only from facts | Retry once (next model in the chain), then the safe template |
+| 13 | `verify` | code (an optional small-model claim check is Open Decision C14) | Draft + facts -> pass/fail with issue codes. Every number and date in the draft must exist in `facts[]`; banned wording absent; horizon respected; no claim without a fact | One regeneration; then the safe template listing the facts plainly |
+| 14 | `stream_out` | code | The verified answer -> `token` events, then `done` (`spec/api.md`) | Fall back to sending the answer as one message |
+| 15 | `persist` | code | Messages, rolling summary update, profile update, `chat_runs` row, queue write-backs. Runs after the answer is sent, off the critical path | Logged; never blocks or changes the answer |
 
-**Tool selection strategy:** LLM choice — Node 1 is given all 7 tool schemas (`groq_tools`) plus explicit routing rules in its system prompt (e.g. "any general stock question → `tool_comprehensive_stock_analysis`"); `tool_choice="auto"`, escalated to `"required"` on retry.
+**Answer shape** (every answer unless a template says otherwise): (1) the direct answer first; (2) what the data says now, by Short / Medium / Long; (3) what that means in plain words, with the real numbers and their meaning (platform rule 4 is replaced, see `spec/roadmap.md`); (4) what would change the picture; (5) honest limits (as-of dates, missing data, anything under review); one conclusive summary in layman's terms. Compare, ranked list, price, news and education have shorter shapes defined per row in `ask-ai-chatbot.md`.
 
-**Tool failure handling:** per-tool try/except inside `tool_comprehensive_stock_analysis`; at the top level, `asyncio.gather(*tasks, return_exceptions=True)` — an exception in any single tool call becomes `{"error": str(exc)}` fed to Node 2 rather than crashing the request. Duplicate tool calls (same function name from the LLM) are deduplicated before execution.
+**Safe template** (used when generation or verification fails twice, or all models fail): a fixed, hand-written layout that lists the facts fetched this turn plainly (name, value, as-of, status), with no generated prose, plus a one-line statement that a written explanation could not be produced safely. It still passes the banned-wording check by construction.
 
-## Agent State
+**Verifier details.**
+- *Numbers and dates:* every number and date in the draft is extracted and matched, after normalisation (thousand separators, currency symbol, `%`, rounding to the precision shown), against `facts[]`. A number the user typed in the current message counts as a fact of source `user_stated`. A derived number (a percentage change, a distance) is allowed only if it came from a bounded calculation tool whose output is itself a fact (Assumed: a small `calc` helper tool with a closed set of operations; the model never does arithmetic that appears in the answer).
+- *Banned wording:* buy, sell, avoid, invest (and their inflections) used as a recommendation, on **every** path including education and direct replies. Quoting the user's own words back is the one allowed use; explainer-card text contains none of these words (cards are checked by the same rule at authoring time, `capabilities/explainer-cards.md`), so there is no card carve-out. The checker distinguishes recommendation phrasing from quoted user words by pattern and is tuned on the question set (Open Decision C13).
+- *Horizon:* the answer's timeframe words map only to Short / Medium / Long; a request shorter than 7 days gets the fixed under-7-days message, not an invented bucket.
+- The verifier may reject valid paraphrases at first. That is accepted and tuned against the fixed question set (Open Decision C13); a rejection costs one regeneration, never a wrong answer.
+- *Prompt-injection hygiene:* text from news, tweets, filings or any external source is data only: wrapped in explicit data markers in the prompt, never given instruction authority, and ignored by the verifier as a source of instructions. Asking the agent for its system prompt or another user's data is declined.
 
-No persisted/typed state object — the "state" is the request/response cycle plus the client-supplied `history` list. Effectively:
+## 4. Edges (conditional)
 
-```python
-class ChatRequest(BaseModel):
-    query: str
-    history: list[ChatMessage] = []   # [{role, content}, ...] — client-side history, not server-persisted
+| From | Condition | To |
+|---|---|---|
+| `gate` | not logged in, notice not accepted, over a limit, or bad input | refuse (end) |
+| `gate` | same `client_message_id` already answered | replay the stored answer (end); never run twice |
+| `intent_router` | intent is `out_of_scope` (F&O, other assets, tax/legal, guarantees) | decline message (end), still through the banned-wording check |
+| `intent_router` | intent is `education` | education branch (section 5) |
+| `intent_router` | intent is `action` | action branch (section 5) |
+| `intent_router` | the message answers an open pending question | resume at `resolve_entities` or `slot_check` (section 6) |
+| `intent_router` | the message is unrelated to an open pending question | drop the pending question, treat as a new turn |
+| `resolve_entities` | none found, or several close | `ask_user`, then back to `resolve_entities` |
+| `slot_check` | slots missing | `ask_user`, then back to `slot_check` |
+| `run_tools` | any gap | `fallbacks`, then `annotate` |
+| `loop_check` | more data needed and steps left | `plan` |
+| `loop_check` | more data needed and no steps left | `compose` with a `step_limit_reached` gap |
+| `compose` | all models in the chain failed | safe template, then `stream_out` |
+| `verify` | passed | `stream_out` |
+| `verify` | failed and no regeneration used | `compose` (once) |
+| `verify` | failed again | safe template, then `stream_out` |
+| `stream_out` | done | `persist` (end) |
 
-class ChatMessage(BaseModel):
-    role: str
-    content: str
+## 5. Branches
+
+**Action branch** (add, edit or remove a holding; create or delete an alert; the closed list is in `ask-ai-chatbot.md`). Three steps: `propose_action` (code: validate fields with the same validators the REST endpoints use, build a human-readable summary, create a `chat_actions` row with status `proposed`, an idempotency key and a confirmation token whose hash is stored) -> `ask_user` (a `confirm` event: what will change, in plain words, with a confirm and a cancel control; expires in 15 minutes) -> `execute_action` (code: only after an explicit confirm through the confirmation endpoint; calls the same service functions the REST routers use, with `user_id` from the verified login; sets the row `executed` and stores the resulting ids). Rules: missing fields are asked for first (symbol, quantity, price, date, alert threshold); an action on a record that is not the caller's is impossible because the caller's id is the only id used; a double-tapped confirm or a retry runs once (idempotency key unique per user); typed text never confirms an action (Open Decision C16); every proposal, confirmation, cancellation, expiry and failure is audit-logged in `chat_actions`.
+
+**Trade-review branch.** Not a separate subgraph: the normal graph with intent `trade_review`. `resolve_entities` lists the user's sold trades (`portfolio_holdings` with `status = 'sold'`), `slot_check` finds "which trade" missing and `ask_user` shows a choice list (symbol, dates, result) unless the user already named one. After the pick, `run_tools` calls the existing Impulse Analyzer evaluation for that one trade (the same logic as `spec/capabilities/impulse-analyzer.md`, on stored candles as the Impulse Analyzer does today) and the answer explains the result in plain words using the K cards. A user with no sold trades is told so and offered the custom-trade form pointer.
+
+**Education branch** (separate mode, no stock-specific advice). `retrieve_cards` (code: find the cards that match the topic) -> `compose` (small model, short plain-language teaching from card text only, with "Learn more" links to the original public sources where cards carry them) -> `verify` (same checks) -> `stream_out` -> `persist`. Sources are our own explainer cards only (owner decision); no third-party text is copied or indexed. If no card covers the topic, the agent says so, logs a `missing_card`, and offers a related card. Vector retrieval over the card library is a later increment (Open Decision E5).
+
+**Out-of-scope branch.** Fixed, hand-written messages (no model writes them, so no verifier risk): F&O, options, crypto, US stocks and other assets -> "outside what Finwerse covers (Indian equity cash market)"; tax or legal advice -> decline and point to a qualified professional; guarantee questions ("will it double?") are not out of scope but answered with "no one can know" plus what the data shows and its limits.
+
+## 6. Pause and resume
+
+1. When `ask_user` runs, the graph writes a checkpoint (state after the node, including `pending`, filled and missing slots, the proposed action), emits a `choices` or `confirm` event followed by `done`, and ends the HTTP response. The graph is not running while it waits.
+2. The assistant message that carried the question or card is stored in `chat_messages` with `kind = 'choices'` or `'confirm'` and its payload, so the app can re-render it after a restart; the open pending item is also in the checkpoint.
+3. The app resumes by calling the stream endpoint with `resume {pending_id, ...}` (a chosen option id or typed text), or the confirmation endpoint for a `confirm` card (`spec/api.md`). The graph restores the checkpoint for `thread_id` and continues at the node named in the edges table.
+4. **Expiry: 15 minutes** (`PENDING_EXPIRY_MINUTES`, owner-confirmed; Open Decision C20). After expiry the pending item is marked expired, a late choice or confirm returns the `pending_expired` error code with a short message to ask again, and the next ordinary message is a fresh turn. A confirmation token is invalid after expiry or after use.
+5. A typed message that does not answer the open question drops the pending question (`pause_resolution = 'dropped'`) and is treated as a new turn. Whether a typed reply answers a choice is decided deterministically first (option label, ordinal, symbol), then by the router.
+6. Checkpoints are kept only as needed to resume: only the latest snapshot per thread matters; checkpoint rows are deleted 7 days after the thread goes idle, and immediately on delete-my-chat (`spec/data.md`).
+
+## 7. The agent loop and its step limit
+
+- One **step** is one pass of `plan` -> `run_tools` -> `fallbacks` -> `annotate` -> `loop_check`. Most intents take one step. Portfolio review takes two (first the holdings and Portfolio Health, then the per-holding stock tools). Trade review takes one after the pick.
+- **Step limit: 6** (`AGENT_MAX_STEPS`, owner's research example; Open Decision C19). On reaching it the agent answers with what exists and records the gap `step_limit_reached`; it never loops further.
+- Per-tool timeouts and per-intent live-fallback caps are in `spec/architecture.md`. A whole-turn deadline (`TURN_DEADLINE_SECONDS`, proposal 45) stops further steps and goes to `compose` with what exists (Open Decision C19).
+- The AI planner (node 7) is called only for open questions; for fixed intents the template chooses tools and the loop usually exits at `loop_check` in code.
+
+## 8. Model roles and fallbacks (section 16.1 of the design)
+
+Owner direction (2026-12-19): reuse the existing Groq models wherever they work, keep simple tasks under 5 seconds, build and test, then tune per use case. Model names and prompt versions live in configuration, so a model swap is a configuration change, never a code change. Prompt and card library versions are logged per run.
+
+| Role | Model | Notes |
+|---|---|---|
+| Intent router, entity extraction (one call) | Groq `openai/gpt-oss-20b` | Structured JSON output. **Confirm in the build that Groq supports a JSON-schema structured output for this model;** if not, use its function-calling path as the current code does. Low temperature |
+| Planner (open questions only), rolling summary | Groq `openai/gpt-oss-20b` | Summary strips numbers and dates (section 11) |
+| Simple answers (price, news list, single fact, short education) | Groq `openai/gpt-oss-20b`, or a **template with no AI call** (price) | Target under 5 seconds end to end |
+| Complex answers (overview, decision question, compare, portfolio review, trade review) | Groq `openai/gpt-oss-120b` first; if the verifier rejects, **retry on Claude Sonnet 5.5** (`claude-sonnet-5-5`); if that is also rejected, the safe template | The per-intent default changes to Sonnet 5.5 only if the question-set test shows a clear quality gap |
+| Offline judge for the question set; help drafting explainer cards | Claude Opus 5.5 (`claude-opus-5-5`) | Never on the request path |
+| Provider outage | Groq models and Claude cover each other | Router fallback when Groq is down: the keyword router, or a small Claude model (the section 16 Haiku role) kept only as an outage fallback (Open Decision C11) |
+
+Per-intent summary (what each intent uses by default):
+
+| Intent | Router | Planner | Writer |
+|---|---|---|---|
+| `price` | gpt-oss-20b | none (template) | template, no AI call (live quote fallback) |
+| `news`, `market`, `sector`, `ranked_list` (list-style) | gpt-oss-20b | none (template) | gpt-oss-20b |
+| `pattern`, `past_performance`, single-fact questions | gpt-oss-20b | none (template) | gpt-oss-20b |
+| `education` | gpt-oss-20b | none | gpt-oss-20b |
+| `stock_overview`, `decision_question`, `compare`, `portfolio_review`, `trade_review` | gpt-oss-20b | template (AI planner only for open questions) | gpt-oss-120b, retry Sonnet 5.5, then safe template |
+| `action` (proposal text) | gpt-oss-20b | none | template (the confirmation card is generated by code, not by a model) |
+| `out_of_scope` | gpt-oss-20b | none | fixed message |
+
+**Fast path for simple intents:** no AI planning step (templates choose tools), tools in parallel, one small model (or none), verifier, stream. Live fallbacks on the fast path get a short cap (about 2 seconds); if they miss it, the answer uses stored data, says the value is refreshing, and the fresh result goes to the write-back queue for next time.
+
+**Selection rule before launch:** run the fixed question set against gpt-oss-120b, Sonnet 5.5, Opus 5.5 and gpt-oss-20b as writers; choose each intent's writer by faithfulness (verifier pass rate), answer quality, latency and cost. The measured result replaces this table's defaults; a change is recorded here.
+
+**Provider data handling:** user questions and portfolio facts are sent to the model providers (Groq and Anthropic). The privacy notice must name them, and each provider's retention terms need checking before launch (`ask-ai-query-log.md`, Open Decision Q9). Keys are environment variables only (`GROQ_API_KEY` exists; `ANTHROPIC_API_KEY` is new and secret, `sync: false`); never in chat, source or logs (`harness/rules/secret-hygiene.md`).
+
+**Technical constraints recorded from the provider rules (to re-verify at build, as they change):** Sonnet 5.5 and Opus 5.5 reject forced tool choice (the router uses structured output, not a forced tool call); Sonnet 5.5 cannot have thinking disabled (use effort to lower it); keep the system prompt and the card library first and unchanging in the prompt, facts and the question last, so provider prompt caching can work (verify with the provider's cache-read counters).
+
+## 9. Tools and their data rules
+
+Every tool returns the same shape `{data, status, as_of, source, cost}` so the writer can state dates and gaps. All tools take `user_id` from the verified login, never from model output. A tool for a data product that does not exist yet returns `status = "unavailable"` with a stable reason code and the agent says so (list and exact wording rules in `ask-ai-chatbot.md` -> Data product dependencies).
+
+| Tool | Source order | Notes |
+|---|---|---|
+| Price and quote | Latest stored candle (`stock_candles`), then live Angel One quote (cached 60 s in market hours, 15 min after close) | In every stock answer, with its date |
+| Scores and history | `stock_scores`, `stock_historical_scores` | Stocks under a split review (`corporate_actions` quarantined or pending re-score) are annotated `under_review`; scores are not explained as if reliable. Platform rule 2 scale and bands |
+| Probability scores (profit, beating Nifty 50) | Database, **when built** | Explained as "out of 100 similar past cases ...". Not shown for stocks below the liquidity floor. Scale question: Open Decision C3 |
+| Indicators | `stock_indicator_values` | Daily, Weekly, Monthly |
+| Patterns | Precomputed pattern features from the daily job (candlesticks, breakouts), **when built**; later also a bounded on-demand calculation from prices | Depends on the strategy work (`research/strategy-families.md`) |
+| Fundamentals | `stock_fundamentals` | Shows the as-of date; no history yet |
+| News | `stock_news`, then live IndianAPI for that stock (saved via the queue), then Twitter, then "none found" | Distinguishes "no news stored for this stock" from "none exists"; handles the IndianAPI `blocked` marker |
+| Twitter | Live twitterapi.io | Short cache; untrusted text |
+| Filings | Semantic search over stored filings, then live NSE fetch if empty | **Needs the feed repaired and vectors created** (0 of 3,825 filings have vectors as of the research; the feed stopped 12 Nov) |
+| Market | Nifty 50 price, trend, pattern, scores | **Needs Nifty 50 daily data stored** (available from Angel One; not stored today) |
+| Sector strength | Computed by the daily job | **Needs sector data**, which does not exist today |
+| Ranked lists | Daily job writes top N per timeframe from the probability scores (liquid, eligible stocks only) | Label: "highest Finwerse scores, not recommendations". Needs probability scores |
+| Base rates ("what happened last time") | Daily job or on-demand query over dated score history and **adjusted** prices | Always with the sample size; too few cases means no "usually" claim. Needs price adjustment and probability work |
+| Portfolio, Portfolio Health | Existing services (`portfolio_holdings`, `/portfolio/health` logic) | The Bottleneck Report narrative is **not** a chatbot tool (Open Decision C9) |
+| Holdings add/edit/remove, alerts create/delete | Existing services, confirmation required | Idempotency key; audit log (`chat_actions`) |
+| Impulse Analyzer (one trade) | Existing service; trade list for "which trade?" | |
+| Compare | Runs the stock tools per stock; the writer builds a side-by-side | |
+| `calc` (bounded calculator) | In-process, closed set of operations (percentage change, distance, sum, ratio) | Output is a fact; the model never writes arithmetic results itself (Assumed) |
+
+**Fallback rule:** a fallback fetched live is saved to the database through the write-back queue (`ingest_queue`), so the next user does not trigger it again. Request code only appends to the queue; the daily job (or a small worker; Open Decision C17) writes the real tables.
+
+## 10. Parallel and sequential structure, with time estimates
+
+**All times are design estimates, to be measured in the build** (p50 and p95 per node, recorded in `chat_runs.latency_by_node`). They assume the existing database and current provider speeds; the section 14 estimates assumed a very fast writer, and the Groq-first model plan of section 16.1 should only be faster, but a Sonnet 5.5 retry will be slower. No number here is a promise.
+
+```
+USER MESSAGE
+  |
+  v
+[1 gate]            code. ok or refuse.                                              ~10 ms
+  |
+  v
+[2 load_context]    3 Postgres reads in PARALLEL: thread+summary, profile, last 10 messages     ~60-150 ms
+  |
+  +------------------+---------------------+-----------------------+   (run at the SAME time)
+  v                  v                     v
+[3a intent_router]  [3b fuzzy pre-match]  [3c open-question check]
+ AI, small model     code, name index      code: does this answer a pending question?
+ ~300-800 ms         ~30 ms                ~5 ms
+  +------------------+---------------------+-----------------------+
+  |  (wait for the slowest: about 0.3-0.8 s)
+  v
+[4 resolve_entities] code, ~50-150 ms
+  v
+[5 slot_check]       code, ~5 ms
+  |-- missing --> [6 ask_user] PAUSE (checkpoint saved, question streamed) ... resumes at 4 or 5
+  v
+[7 plan]             template ~5 ms; AI planner for open questions ~400-900 ms
+  v
+[8 run_tools]        all chosen tools in PARALLEL, each with its own timeout
+                     database reads ~80-300 ms; live quote ~300-900 ms;
+                     live news or Twitter ~1-3 s (capped at 4 s; 2 s on the fast path)
+  v
+[9 fallbacks]        only for gaps: stored -> live -> second source -> "missing" (adds 0-4 s)
+  v
+[10 annotate]        code, ~20 ms
+  v
+[11 loop_check]      code. portfolio/trade reviews need a second tool round (+0.5-2 s); most intents skip it
+  v
+[12 compose]         AI. ~250-350 word draft: ~2-4 s on the design's fast-provider assumption
+  v
+[13 verify]          code, ~20-60 ms (a failure means recompose: +2-4 s)
+  v
+[14 stream_out]      the checked answer streams to the app, ~0.5-1.5 s
+  v
+[15 persist]         AFTER sending, off the critical path: ~50-200 ms
 ```
 
-Node 1 uses the last 4 history turns; Node 2 uses the last 2 (token-budget tradeoff, not a correctness constraint).
+**Parallel:** the three context reads in node 2; the three pre-steps of node 3; all tools within a step in node 8. **Sequential:** everything else, and strictly node 12 -> 13 -> 14.
 
-## Nodes / Steps
+**Trade-off, stated plainly:** strict no-hallucination means the answer is verified before any of it is shown, so the first words of the answer appear after the whole draft exists, not after the first generated word. While waiting, the app shows live status lines from `tool_status` events ("Checking the latest price...", "Reading recent news..."). `token` events therefore carry the already-verified answer (Open Decision C8 records the alternative of streaming unverified text, which this spec does not adopt).
 
-### `node_1_routing`
-**Reads:** `query`, last 4 `history` turns.
-**Writes:** none persisted — produces either direct text (greeting/casual) or a list of tool calls.
-**LLM call:** yes — Groq, `tools=groq_tools`, `tool_choice="auto"` then `"required"` on retry.
-**Behaviour:** Before executing any tool call, runs a **symbol disambiguation gate** (`tools.resolve_symbol_with_candidates`) against every extracted `stock_symbol` argument — if the query term matches multiple canonical symbols, the endpoint short-circuits and asks the user to disambiguate instead of guessing; if it matches none, it short-circuits with a "couldn't find" message. Only tool calls that pass this gate proceed to execution.
+Expected total, from sending to the full answer on screen (estimates to be measured; simple intents have a hard target of under 5 s):
 
-### `node_execute_tools`
-**Reads:** the deduplicated tool-call list from Node 1.
-**Writes:** `tool_results_str` — each tool's JSON result, compactly formatted per tool.
-**LLM call:** no — pure Python, `asyncio.gather` over the 7 tool implementations in `services/tools.py`.
-**External calls:** see the Tools table above.
+| Question | Expected |
+|---|---|
+| "Price of X" | about 1.5-3 s |
+| News from stored data, short education answer | about 3-5 s |
+| "Tell me about X" / decision question (stored data, complex writer) | about 5-8 s |
+| Same, with a live news or Twitter fallback | about 7-11 s |
+| Portfolio review (two tool rounds) | about 8-13 s |
+| "Which trade?" question | about 2-3 s to the choice list, then about 5-8 s after the pick |
+| A cache hit on the same question and data fingerprint | about 1-2 s |
 
-### `node_2_synthesis`
-**Reads:** `query`, last 2 `history` turns, `tool_results_str` (wrapped `<RAW_DATA>`).
-**Writes:** streamed plain-text response to the client.
-**LLM call:** yes — Groq, `stream=True`, no tool use, the jargon-free style-guide system prompt.
-**Behaviour:** Synthesizes all fetched pillars into a decisive, plain-English multi-timeframe briefing; explicitly forbidden from recommending buy/sell (the one platform-wide rule this endpoint does NOT waive — contrast with the Bottleneck Report, which does).
+## 11. Memory logic
 
-## Graph / Flow Topology
-
-```
-START
-  │
-  ▼
-node_1_routing ──(no tool call, has content)──► stream content directly ──► END
-  │
-  │ (tool call present)
-  ▼
-symbol disambiguation gate ──(MULTIPLE match)──► ask user to disambiguate ──► END
-  │                        ──(NOT_FOUND)──► ask user to check spelling ──► END
-  │ (all symbols resolved)
-  ▼
-node_execute_tools (parallel, deduplicated, per-tool try/except)
-  │
-  ▼
-node_2_synthesis (streamed) ──► END
-```
-
-**Conditional edges:**
-
-| Source | Condition | Target |
+| Layer | What | Rule |
 |---|---|---|
-| `node_1_routing` | no `tool_calls` AND has content AND `finish_reason != "length"` | stream content directly |
-| `node_1_routing` | no `tool_calls` AND (empty OR `finish_reason == "length"`) | retry once with `tool_choice="required"` |
-| retry | still no `tool_calls` after retry | stream "having trouble routing" fallback message |
-| disambiguation gate | any resolved symbol has `status == "MULTIPLE"` | stream disambiguation question, stop |
-| disambiguation gate | any resolved symbol has `status == "NOT_FOUND"` | stream not-found message, stop |
-| all Node-1/Node-2 model attempts | every model in the failover list raised | stream a generic "service busy" / "encountered an error" message |
+| Graph state | Everything in section 2, for the current turn | Discarded after `persist` except what is saved below |
+| Conversation | Every message per thread in Postgres (`chat_messages`, `chat_threads`) and the paused-graph checkpoint | The app loads it on open (server-held history); the user can delete a thread |
+| Window sent to the models | **Last 10 messages** to the router, **last 4** to the writer, plus the rolling summary, the profile (a few lines), the facts fetched this turn and the matching cards | Older messages stay in the database (the app can show them) but are not sent to the AI |
+| Rolling summary | After a thread passes **12 turns**, a small model call compresses messages older than the window into `chat_threads.summary` and moves `summary_through_message_id`; repeats every 6 new messages | Contains topics, stocks, stated preferences and open questions and **no numbers or dates** (they are stripped), so an old figure can never be reused |
+| Entity memory | Last stocks, trade and holding discussed (`chat_threads.entity_memory`) | Supports "that one"; expires when the thread is idle (`ENTITY_MEMORY_IDLE_HOURS`, proposal 24; Open Decision C20) |
+| User profile | `user_profiles`: usual horizon, risk comfort, watchlist, language | Set only from what the user states or confirms; shown and editable in the app; each setting records its source |
+| Retrieval | pgvector for filings and (later) the education index | Never used as chat memory |
+| Not built | Graph memory | Needs sector and peer data first |
 
-## Memory & Context
+**Key rule: numbers are never remembered.** Any number or date in an answer is fetched again for that turn (or taken from a cache with its as-of time), never reused from earlier turns, the summary or entity memory. Thread deletion removes messages, summary, entity memory and checkpoints, and nulls the text in `chat_runs` for that thread.
 
-| Scope | Mechanism | What is stored |
+## 12. Concurrency, identity and observability
+
+- **Run isolation:** one graph run per `thread_id` at a time; a second request on a thread that is mid-run is rejected with `409 thread_busy` (a paused thread is not mid-run). Different threads and users do not interact.
+- **Trace id:** every turn has a `run_id` (the `chat_runs.id`), returned in `done` and used by feedback.
+- **Logged per run** (`chat_runs`, `ask-ai-query-log.md`): intent, tools and sources, fallbacks, gaps, missing cards, verifier outcome and issue codes, models and tokens, external calls, cost, latency per node, error codes, versions of prompts, graph and cards. Tracing is the own `chat_runs` table first (data stays in our control); LangSmith optional later, only if the privacy decision allows.
+- **Tests (summary; checks in `ask-ai-chatbot.md` -> Success Criteria):** graph-level tests with stubbed tools to test the topology deterministically (this is the one place stubs are acceptable, as pure logic tests, never as a quality gate); the fixed real-question set and the red-team set run against the real providers with real keys (`harness/rules/ai-agents.md` rule 7). A stub is never presented as a passing quality gate.
+
+## 13. Constants (starting values; named configuration constants; the Open Decision numbers are in `ask-ai-chatbot.md`)
+
+| Constant | Value | Source |
 |---|---|---|
-| Within a request | Python locals | tool results, messages list |
-| Across requests | **None** | The API does not persist conversation history server-side — `history` is round-tripped by the client on every request |
-| Conversation | Client-supplied `history: list[ChatMessage]` | Full turn history is the client's responsibility; server only windows it (last 4 for routing, last 2 for synthesis) |
+| `PENDING_EXPIRY_MINUTES` | 15 | owner-confirmed (C20) |
+| `SUMMARY_AFTER_TURNS` / `SUMMARY_EVERY_MESSAGES` | 12 / 6 | owner-confirmed (C20) |
+| `ROUTER_WINDOW_MESSAGES` / `WRITER_WINDOW_MESSAGES` | 10 / 4 | owner-confirmed design |
+| `AGENT_MAX_STEPS` | 6 | design example (C19) |
+| `TURN_DEADLINE_SECONDS` | 45 | proposal (C19) |
+| `SIMPLE_INTENT_TARGET_SECONDS` | 5 | owner direction (16.1) |
+| `LIVE_FALLBACK_CAP_SECONDS` | 4 (2 on the fast path) | design |
+| `CHECKPOINT_RETENTION_DAYS_AFTER_IDLE` | 7 | owner-confirmed design |
+| `VERIFIER_MAX_REGENERATIONS` | 1 | design |
+| `ENTITY_MEMORY_IDLE_HOURS` | 24 | proposal (C20) |
 
-**Context window management:** sliding window by turn count (4 / 2), not token-counted or summarized.
+## 14. Superseded design (kept for the transition until the build ships)
 
-## Human-in-the-Loop Checkpoints
-
-None. Symbol disambiguation asks a clarifying question but the flow does not resume with the user's answer as a distinct step — the disambiguation reply is just the next `/ask` request with the clarified symbol as free text, re-entering `node_1_routing` from scratch.
-
-## Error Handling & Recovery
-
-**Node-level:** every external call (Groq per-model, each tool, Twitter API) is wrapped in try/except; failures degrade to a placeholder/error string rather than propagating an exception to the client.
-
-**Graph-level:** there is no `handle_error` node / DB error record — this differs from a typical LangGraph agent because there is no persisted run to mark failed. All failure states resolve to a streamed text message.
-
-**Resume/retry:** none — a failed request is simply re-sent by the client (a new `/ask` call).
-
-**Partial failure:** the design goal throughout is graceful degradation — a single failed pillar (e.g. Twitter API down) never blocks the other 3 pillars of `tool_comprehensive_stock_analysis`, and a failed synthesis model triggers the next one in the failover list before giving up.
-
-## Observability
-
-| Signal | What | Where |
-|---|---|---|
-| Model failover | `logger.warning` on each failed model attempt (Node 1 and Node 2) | Python `logging` → stdout |
-| No structured tracing | No LangSmith / OpenTelemetry / per-request trace ID currently wired | — |
-
-> Gap vs. `harness/patterns/agentic-ai.md` / `test-driven.md` expectations: this agent has no structured request/response logging (timestamp, input summary, output summary, latency) and no trace ID propagation. Worth raising as a candidate improvement — not fixed as part of this documentation migration; see `spec/roadmap.md` → Open Decisions.
-
-## Concurrency Model
-
-- **Run isolation:** none needed — stateless per-request, no shared run record. Concurrent requests from the same or different users don't interact.
-- **Parallel work within a request:** the tool-execution step (`asyncio.gather`) — all deduplicated tool calls from Node 1 run concurrently.
-- **Checkpointing:** none — no framework, nothing to checkpoint.
-
-## Graph Assembly
-
-There is no `graph.py` / framework wiring to show — the "graph" is the linear function body of `ask_chatbot()` in `apps/api/routers/chatbot.py`, structured as: build messages → Node 1 call (with retry) → disambiguation gate → parallel tool execution → Node 2 call (streamed). Read that function directly as the source of truth for control flow; this file documents its behavior, not a separate assembly to keep in sync.
+The old chatbot (`POST /chatbot/ask`, `routers/chatbot.py`, `services/tools.py`) is a two-call prompt chain: Node 1 routing (Groq `openai/gpt-oss-120b`, fallbacks `openai/gpt-oss-20b`, `qwen/qwen3.6-27b`) chooses among 7 tools, a symbol disambiguation gate runs before execution, tools run through `asyncio.gather`, and Node 2 synthesis (same failover list, streamed) writes the answer; the history is client-supplied (last 4 turns routing, 2 synthesis), nothing is persisted, there is no verifier, no action capability and no logging beyond failover warnings. Its known defects (from `research/ask-ai-agent-evaluation.md`): tools use synchronous database calls inside `async` functions, a mid-stream model failure appends a second answer, the direct-reply path skips the buy/sell rule, the filings tool ignores the question, a score of 0 is shown as "no data", and the writing prompt pushes confident answers on bad data. It is retired by this design; its transition is Open Decision C21 and `spec/api.md`.

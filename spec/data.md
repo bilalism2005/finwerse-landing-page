@@ -159,7 +159,7 @@ Per-provider, per-month request counter backing the IndianAPI quota governor (`s
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| provider | Text | yes | PK part 1 — e.g. `indianapi` |
+| provider | Text | yes | PK part 1 — e.g. `indianapi`. Proposed 2026-12-19 (not built, `ask-ai-chatbot.md` C1): a lane row `indianapi_chat` counts the Ask AI agent's live IndianAPI calls against its capped share; no schema change, only a new value |
 | period | Text | yes | PK part 2 — billing-cycle start date `YYYY-MM-DD` (old `YYYY-MM` rows are ignored). `provider = 'indianapi_blocked'` rows mark a cycle whose key is refusing requests |
 | calls | Integer | yes | Default 0. Incremented by 1 per HTTP request issued to the provider (successes, 429s and errors all count) via an atomic upsert committed independently of the per-stock transaction |
 
@@ -209,6 +209,21 @@ Archive of `stock_historical_scores` values replaced by the audited, per-stock r
 | technical_score_{short,medium,long} | Float | no | The values **before** restatement |
 | corporate_action_id | BigInteger | no | The `corporate_actions` row that triggered it (no FK) |
 | restated_at | DateTime (tz) | yes | |
+
+### Ask AI rebuild entities (16th-22nd tables; spec'd 2026-12-19, not built; DDL not applied)
+Seven new tables for the rebuilt Ask AI chatbot (`spec/agent.md`, `spec/capabilities/ask-ai-chatbot.md`, `spec/capabilities/ask-ai-query-log.md`). **Row-level security is on for all of them with no policies and no grants to `anon`/`authenticated`: there is no direct app read; only the API (service/database role) reads or writes.** `user_id` is the Supabase auth UUID as text, like every other user-keyed table, with no FK to `auth.users`. Full types, checks and indexes are in the DDL block under "Ask AI rebuild" below; the tables are summarised here.
+
+| Entity | One row per | Key columns (see DDL for all) | Written by |
+|---|---|---|---|
+| `chat_threads` | conversation | `id` UUID PK, `user_id`, `title`, `summary` (rolling summary, no numbers or dates), `summary_through_message_id`, `entity_memory` JSONB (last stocks, trade, holding discussed), `message_count`, `created_at`, `last_active_at` | the agent (`persist`) |
+| `chat_messages` | message | `id`, `thread_id` (FK, cascade delete), `user_id`, `role` (`user`\|`assistant`), `kind` (`text`\|`choices`\|`confirm`), `content`, `payload` JSONB (choice options, confirmation card), `run_id`, `client_message_id` (unique per user, double-tap safety), `created_at` | the agent |
+| `chat_runs` | question (the query log) | `id` (= trace id), `user_id` (nullable after retention/deletion), `user_pseudo_id`, `thread_id`, scrubbed `query_text`/`answer_text`, `primary_intent`, `intents`, `stock_symbols`, `tools_used`, `fallback_types`/`fallbacks_used`, `gaps`, `missing_cards`, `verifier`/`verifier_issue_codes`, `models`, `cost_usd`, `latency_ms`/`latency_by_node`, `error_codes`, `interrupt`/`pause_resolution`, `outcome`, `improvement_consent`, `prompt_version`/`graph_version`/`cards_version`, `created_at`, `content_deleted_at` | the agent |
+| `chat_feedback` | rating of an assistant message | `run_id`, `message_id`, `user_id`, `rating` (`up`\|`down`), `reason_code`, scrubbed `reason_text`; unique per (message, user) | `POST /chat/feedback` |
+| `chat_actions` | proposed write action (audit) | `id`, `user_id`, `thread_id`, `run_id`, `action_type`, `params`, `summary`, `status`, `idempotency_key` (unique per user), `confirmation_token_hash`, `proposed_at`, `expires_at`, `decided_at`, `executed_at`, `result`, `error_code` | the agent / confirmation endpoint |
+| `user_profiles` | user | `user_id` PK, `usual_horizon`, `risk_comfort`, `watchlist` (symbols), `language`, `setting_sources` JSONB, `notice_version_accepted`, `notice_accepted_at`, `improvement_consent`, `improvement_consent_version`, `improvement_consent_at` | the agent (from what the user states or confirms) and the consent/profile endpoints |
+| `ingest_queue` | item to write back | `kind` (`news_article`\|`filing`\|`other`), `stock_symbol`, `idempotency_key` (source URL or key; unique with `kind`), `payload` JSONB, `status`, `attempts`, `last_error`, `created_at`, `processed_at` | the agent appends; the daily job (or a small worker, `ask-ai-chatbot.md` C17) processes |
+
+**LangGraph's own tables.** The Postgres checkpointer (`langgraph-checkpoint-postgres`) creates and migrates its own tables (checkpoints, checkpoint blobs, writes and a migrations table; the exact names are the library's and are **Unverified until the build**). They are not declared in `models.py`, are created once by a deliberate manual setup step run on staging first (not as a side effect of API startup, same discipline as the manual DDL here), get row-level security enabled and no grants to `anon`/`authenticated` after creation, and are keyed by the chat `thread_id`. **Retention:** only the latest snapshot per thread matters; checkpoint rows are deleted 7 days after the thread goes idle by the daily maintenance stage, and immediately when the user deletes the chat. Build check: the checkpointer needs a direct or session-mode database connection (it uses prepared statements; the Supabase transaction pooler does not support them) — confirm which connection string `DATABASE_URL` is before build.
 
 ### Relationships
 All entities relate to a stock via `stock_symbol` (no FK constraint — string join, not enforced at the DB level). `PortfolioHolding`, `Alert`, and `UserDevice` relate to a user via `user_id` (Supabase auth UUID, stored as string, also no FK — Supabase auth is a separate system). No entity has a SQLAlchemy `relationship()` — all joins are done at query time in the routers/services.
@@ -329,8 +344,263 @@ ALTER TABLE symbol_mapping
 
 `historical_score_restatements.date` is `timestamptz`, aligned with `stock_historical_scores.date`. Optional guard: `CHECK (instrument_type IN ('equity','etf','other'))`. No backfill in SQL: the one-time `sync_corporate_actions.py --since 2016-01-01` run (NSE rows, evaluated and scanned over full history) and `classify_instruments.py` populate the tables. Until the code is deployed the tables are inert.
 
+### Ask AI rebuild (2026-12-19, `spec/capabilities/ask-ai-chatbot.md`, `ask-ai-query-log.md`) — manual DDL, **NOT YET APPLIED; spec only**
+
+Same discipline as the blocks above: manual, idempotent, staging first, applied BEFORE deploying the code that reads/writes these tables. `create_all()` would create the tables but never the row-level-security statements, the partial indexes or the views, so run all of it by hand; `apps/api/models.py` must declare the same columns. Nothing here alters an existing table. The LangGraph checkpoint tables are separate (see the entity section above). Assumed: `gen_random_uuid()` is available (it is built into the Postgres version Supabase runs).
+
+```sql
+CREATE TABLE IF NOT EXISTS chat_threads (
+    id                         uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id                    text        NOT NULL,
+    title                      text        NULL,
+    summary                    text        NULL,
+    summary_through_message_id uuid        NULL,
+    entity_memory              jsonb       NOT NULL DEFAULT '{}'::jsonb,
+    message_count              integer     NOT NULL DEFAULT 0,
+    created_at                 timestamptz NOT NULL DEFAULT now(),
+    last_active_at             timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS chat_threads_user_active_idx ON chat_threads (user_id, last_active_at DESC);
+CREATE INDEX IF NOT EXISTS chat_threads_active_idx      ON chat_threads (last_active_at);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id                uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+    thread_id         uuid        NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+    user_id           text        NOT NULL,
+    role              text        NOT NULL,
+    kind              text        NOT NULL DEFAULT 'text',
+    content           text        NOT NULL,
+    payload           jsonb       NULL,
+    run_id            uuid        NULL,
+    client_message_id uuid        NULL,
+    created_at        timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT chat_messages_role_chk CHECK (role IN ('user','assistant')),
+    CONSTRAINT chat_messages_kind_chk CHECK (kind IN ('text','choices','confirm'))
+);
+CREATE INDEX IF NOT EXISTS chat_messages_thread_idx  ON chat_messages (thread_id, created_at);
+CREATE INDEX IF NOT EXISTS chat_messages_created_idx ON chat_messages (created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS chat_messages_client_uq
+    ON chat_messages (user_id, client_message_id) WHERE client_message_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS chat_runs (
+    id                    uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id               text        NULL,
+    user_pseudo_id        text        NOT NULL,
+    thread_id             uuid        NULL,
+    turn_index            integer     NULL,
+    user_message_id       uuid        NULL,
+    assistant_message_id  uuid        NULL,
+    query_text            text        NULL,
+    answer_text           text        NULL,
+    primary_intent        text        NULL,
+    intents               text[]      NOT NULL DEFAULT '{}',
+    stock_symbols         text[]      NOT NULL DEFAULT '{}',
+    entities              jsonb       NOT NULL DEFAULT '{}'::jsonb,
+    slots_missing         text[]      NOT NULL DEFAULT '{}',
+    tools_used            jsonb       NOT NULL DEFAULT '[]'::jsonb,
+    fallback_types        text[]      NOT NULL DEFAULT '{}',
+    fallbacks_used        jsonb       NOT NULL DEFAULT '[]'::jsonb,
+    gaps                  jsonb       NOT NULL DEFAULT '[]'::jsonb,
+    missing_cards         jsonb       NOT NULL DEFAULT '[]'::jsonb,
+    verifier              jsonb       NULL,
+    verifier_issue_codes  text[]      NOT NULL DEFAULT '{}',
+    regenerations         smallint    NOT NULL DEFAULT 0,
+    safe_template_used    boolean     NOT NULL DEFAULT false,
+    cache_hit             boolean     NOT NULL DEFAULT false,
+    models                jsonb       NOT NULL DEFAULT '[]'::jsonb,
+    external_calls        jsonb       NOT NULL DEFAULT '[]'::jsonb,
+    tokens_in             integer     NULL,
+    tokens_out            integer     NULL,
+    cost_usd              numeric(12,6) NULL,
+    latency_ms            integer     NULL,
+    latency_by_node       jsonb       NULL,
+    error_codes           text[]      NOT NULL DEFAULT '{}',
+    interrupt             jsonb       NULL,
+    pause_resolution      text        NULL,
+    outcome               text        NOT NULL,
+    improvement_consent   boolean     NOT NULL DEFAULT false,
+    prompt_version        text        NULL,
+    graph_version         text        NULL,
+    cards_version         text        NULL,
+    created_at            timestamptz NOT NULL DEFAULT now(),
+    content_deleted_at    timestamptz NULL,
+    CONSTRAINT chat_runs_outcome_chk CHECK (outcome IN
+        ('answered','partial','asked','declined','refused','error','cancelled','expired')),
+    CONSTRAINT chat_runs_pause_chk CHECK (pause_resolution IS NULL OR pause_resolution IN
+        ('answered','expired','dropped','cancelled')),
+    CONSTRAINT chat_runs_gaps_chk CHECK (jsonb_typeof(gaps) = 'array'),
+    CONSTRAINT chat_runs_missing_cards_chk CHECK (jsonb_typeof(missing_cards) = 'array')
+);
+CREATE INDEX IF NOT EXISTS chat_runs_created_idx        ON chat_runs (created_at);
+CREATE INDEX IF NOT EXISTS chat_runs_user_created_idx   ON chat_runs (user_id, created_at) WHERE user_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS chat_runs_thread_idx         ON chat_runs (thread_id) WHERE thread_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS chat_runs_intent_created_idx ON chat_runs (primary_intent, created_at);
+CREATE INDEX IF NOT EXISTS chat_runs_outcome_idx        ON chat_runs (outcome, created_at) WHERE outcome <> 'answered';
+CREATE INDEX IF NOT EXISTS chat_runs_symbols_gin        ON chat_runs USING gin (stock_symbols);
+CREATE INDEX IF NOT EXISTS chat_runs_fallbacks_gin      ON chat_runs USING gin (fallback_types);
+CREATE INDEX IF NOT EXISTS chat_runs_verifier_gin       ON chat_runs USING gin (verifier_issue_codes);
+CREATE INDEX IF NOT EXISTS chat_runs_missing_cards_idx  ON chat_runs (created_at) WHERE missing_cards <> '[]'::jsonb;
+CREATE INDEX IF NOT EXISTS chat_runs_training_idx       ON chat_runs (created_at)
+    WHERE improvement_consent AND content_deleted_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS chat_feedback (
+    id          bigserial   PRIMARY KEY,
+    run_id      uuid        NOT NULL,
+    message_id  uuid        NOT NULL,
+    user_id     text        NULL,
+    rating      text        NOT NULL,
+    reason_code text        NULL,
+    reason_text text        NULL,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT chat_feedback_rating_chk CHECK (rating IN ('up','down')),
+    CONSTRAINT chat_feedback_uq UNIQUE (message_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS chat_feedback_down_idx ON chat_feedback (created_at) WHERE rating = 'down';
+CREATE INDEX IF NOT EXISTS chat_feedback_run_idx  ON chat_feedback (run_id);
+
+CREATE TABLE IF NOT EXISTS chat_actions (
+    id                       uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id                  text        NOT NULL,
+    thread_id                uuid        NULL,
+    run_id                   uuid        NULL,
+    action_type              text        NOT NULL,
+    params                   jsonb       NULL,
+    summary                  text        NULL,
+    status                   text        NOT NULL DEFAULT 'proposed',
+    idempotency_key          text        NOT NULL,
+    confirmation_token_hash  text        NOT NULL,
+    proposed_at              timestamptz NOT NULL DEFAULT now(),
+    expires_at               timestamptz NOT NULL,
+    decided_at               timestamptz NULL,
+    executed_at              timestamptz NULL,
+    result                   jsonb       NULL,
+    error_code               text        NULL,
+    CONSTRAINT chat_actions_type_chk CHECK (action_type IN
+        ('add_holding','edit_holding','remove_holding','create_alert','delete_alert')),
+    CONSTRAINT chat_actions_status_chk CHECK (status IN
+        ('proposed','confirmed','executed','cancelled','expired','failed')),
+    CONSTRAINT chat_actions_idem_uq UNIQUE (user_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS chat_actions_user_idx    ON chat_actions (user_id, proposed_at DESC);
+CREATE INDEX IF NOT EXISTS chat_actions_pending_idx ON chat_actions (expires_at) WHERE status = 'proposed';
+
+CREATE TABLE IF NOT EXISTS user_profiles (
+    user_id                      text        PRIMARY KEY,
+    usual_horizon                text        NULL,
+    risk_comfort                 text        NULL,
+    watchlist                    text[]      NOT NULL DEFAULT '{}',
+    language                     text        NOT NULL DEFAULT 'en',
+    setting_sources              jsonb       NOT NULL DEFAULT '{}'::jsonb,
+    notice_version_accepted      text        NULL,
+    notice_accepted_at           timestamptz NULL,
+    improvement_consent          boolean     NOT NULL DEFAULT false,
+    improvement_consent_version  text        NULL,
+    improvement_consent_at       timestamptz NULL,
+    created_at                   timestamptz NOT NULL DEFAULT now(),
+    updated_at                   timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT user_profiles_horizon_chk CHECK (usual_horizon IS NULL OR usual_horizon IN ('short','medium','long')),
+    CONSTRAINT user_profiles_risk_chk    CHECK (risk_comfort IS NULL OR risk_comfort IN ('low','moderate','high'))
+);
+
+CREATE TABLE IF NOT EXISTS ingest_queue (
+    id               bigserial   PRIMARY KEY,
+    kind             text        NOT NULL,
+    stock_symbol     text        NULL,
+    idempotency_key  text        NOT NULL,
+    payload          jsonb       NOT NULL,
+    source           text        NULL,
+    status           text        NOT NULL DEFAULT 'pending',
+    attempts         integer     NOT NULL DEFAULT 0,
+    last_error       text        NULL,
+    enqueued_by_run  uuid        NULL,
+    created_at       timestamptz NOT NULL DEFAULT now(),
+    processed_at     timestamptz NULL,
+    CONSTRAINT ingest_queue_kind_chk   CHECK (kind IN ('news_article','filing','other')),
+    CONSTRAINT ingest_queue_status_chk CHECK (status IN ('pending','processing','done','failed','skipped')),
+    CONSTRAINT ingest_queue_uq UNIQUE (kind, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS ingest_queue_pending_idx ON ingest_queue (created_at) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS ingest_queue_done_idx    ON ingest_queue (processed_at) WHERE status IN ('done','skipped');
+
+-- Row-level security: on, no policies, nothing granted to the app roles (service/database role only).
+ALTER TABLE chat_threads   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE chat_messages  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE chat_runs      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE chat_feedback  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE chat_actions   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE user_profiles  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ingest_queue   ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON chat_threads, chat_messages, chat_runs, chat_feedback, chat_actions,
+              user_profiles, ingest_queue FROM anon, authenticated;
+```
+
+Indexes serve: retention (`created_at` / `last_active_at` scans), the thread list (`chat_threads_user_active_idx`), thread load (`chat_messages_thread_idx`), double-tap protection (`chat_messages_client_uq`), the analytics views (`chat_runs_created_idx`, intent, outcome, the three GIN indexes for stocks / fallbacks / verifier codes, the missing-cards and training partial indexes), feedback review (`chat_feedback_down_idx`) and the queue drain (`ingest_queue_pending_idx`). Assumed (to be re-checked against real query plans at build): the table sizes are small enough (tens of thousands of runs per month at most) that these are sufficient.
+
+Analytics views (service-role only; `security_invoker` so the caller's privileges apply; none granted to the app roles). Definitions are part of the same manual DDL:
+
+```sql
+CREATE OR REPLACE VIEW v_chat_top_stocks WITH (security_invoker = true) AS
+SELECT date_trunc('day', r.created_at)::date AS day, s AS stock_symbol,
+       count(*) AS questions, count(DISTINCT r.user_pseudo_id) AS users
+FROM chat_runs r CROSS JOIN LATERAL unnest(r.stock_symbols) AS s
+GROUP BY 1, 2;
+
+CREATE OR REPLACE VIEW v_chat_unanswered WITH (security_invoker = true) AS
+SELECT id, created_at, primary_intent, outcome, query_text, gaps, error_codes
+FROM chat_runs
+WHERE outcome IN ('partial','declined','error') OR gaps <> '[]'::jsonb;
+
+CREATE OR REPLACE VIEW v_chat_fallback_rate WITH (security_invoker = true) AS
+WITH d AS (SELECT date_trunc('day', created_at)::date AS day, count(*) AS runs FROM chat_runs GROUP BY 1)
+SELECT date_trunc('day', r.created_at)::date AS day, f AS fallback_type, count(*) AS uses,
+       d.runs AS runs_that_day, round(count(*)::numeric / d.runs, 4) AS share_of_runs
+FROM chat_runs r CROSS JOIN LATERAL unnest(r.fallback_types) AS f
+JOIN d ON d.day = date_trunc('day', r.created_at)::date
+GROUP BY 1, 2, d.runs;
+
+CREATE OR REPLACE VIEW v_chat_abandoned_pauses WITH (security_invoker = true) AS
+SELECT date_trunc('day', created_at)::date AS day, primary_intent, pause_resolution, count(*) AS pauses
+FROM chat_runs WHERE interrupt IS NOT NULL GROUP BY 1, 2, 3;
+
+CREATE OR REPLACE VIEW v_chat_cost_daily WITH (security_invoker = true) AS
+SELECT date_trunc('day', created_at)::date AS day, primary_intent, count(*) AS runs,
+       sum(cost_usd) AS cost_usd, avg(cost_usd) AS avg_cost_usd,
+       percentile_cont(0.5)  WITHIN GROUP (ORDER BY latency_ms) AS p50_ms,
+       percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95_ms
+FROM chat_runs GROUP BY 1, 2;
+
+CREATE OR REPLACE VIEW v_chat_verifier_rejects WITH (security_invoker = true) AS
+SELECT date_trunc('day', r.created_at)::date AS day, c AS issue_code, count(*) AS runs
+FROM chat_runs r CROSS JOIN LATERAL unnest(r.verifier_issue_codes) AS c GROUP BY 1, 2;
+
+CREATE OR REPLACE VIEW v_chat_thumbs_down WITH (security_invoker = true) AS
+SELECT f.created_at, f.run_id, f.reason_code, f.reason_text, r.primary_intent, r.query_text, r.answer_text
+FROM chat_feedback f JOIN chat_runs r ON r.id = f.run_id WHERE f.rating = 'down';
+
+CREATE OR REPLACE VIEW v_chat_cards_to_write WITH (security_invoker = true) AS
+SELECT mc->>'tool' AS tool, mc->>'field' AS field, count(*) AS runs,
+       (array_agg(r.query_text ORDER BY r.created_at DESC) FILTER (WHERE r.query_text IS NOT NULL))[1] AS example_question
+FROM chat_runs r CROSS JOIN LATERAL jsonb_array_elements(r.missing_cards) AS mc
+WHERE r.created_at >= now() - interval '24 hours'
+GROUP BY 1, 2;
+
+CREATE OR REPLACE VIEW v_chat_training_candidates WITH (security_invoker = true) AS
+SELECT id, user_pseudo_id, primary_intent, query_text, answer_text, created_at
+FROM chat_runs
+WHERE improvement_consent AND content_deleted_at IS NULL AND outcome = 'answered'
+  AND query_text IS NOT NULL AND answer_text IS NOT NULL;
+
+REVOKE ALL ON v_chat_top_stocks, v_chat_unanswered, v_chat_fallback_rate, v_chat_abandoned_pauses,
+              v_chat_cost_daily, v_chat_verifier_rejects, v_chat_thumbs_down, v_chat_cards_to_write,
+              v_chat_training_candidates FROM anon, authenticated;
+```
+
+`v_chat_cards_to_write` is ordered by `runs` descending by the reader (`ORDER BY runs DESC`), not inside the view. **Deployment order:** apply this block (staging first, then production) before deploying the code; the LangGraph checkpointer setup is a separate manual step after it. New non-secret and secret configuration: `ANALYTICS_PSEUDONYM_KEY` (secret, `sync: false`), `ANTHROPIC_API_KEY` (secret, `sync: false`), the Render Key Value connection variable (secret, `sync: false`); the owner adds them in Render and `.env`, never in chat or source (`harness/rules/secret-hygiene.md`, whose secret-name list needs these added; not edited by this spec).
+
 ## Data Lifecycle
 
+- **Ask AI rebuild (spec'd 2026-12-19, not built):** `chat_threads`, `chat_messages`, `chat_runs`, `chat_feedback`, `chat_actions` and `user_profiles` are written by the Ask AI agent's `persist` node and the chat endpoints in `apps/api` (request-serving code, an intentional exception to "only the batch writes" because they hold the user's own conversation and audit trail, not market data). `ingest_queue` is appended to by the agent when a live fetch succeeds; it is **drained only by the daily job or a small worker** (`ask-ai-chatbot.md` C17), which writes `stock_news` / `corporate_filings`; request code never writes those tables. Retention (proposal, `ask-ai-query-log.md` Q1): conversation and run text 12 months, then run text and identifiers are nulled and counts kept; checkpoints 7 days after idle; processed queue rows pruned after 30 days; a daily maintenance stage applies it.
 - `StockScore`, `StockCandle`, `StockFundamental`, `StockIndicatorValue`, `StockHistoricalScore` are written by the daily `BatchProcessor` batch job (`apps/api/services/batch_processor.py`), scheduled via the Render cron service `finwerse-batch-cron` (`15 10 * * 1-5` UTC = weekdays) — never written by request-serving code.
 - `StockNews` and `CorporateFiling` are written by `nse_scraper.py` and the news-fetching path within the batch job. `StockNews` rows are only added for tier-1/2 stocks on their scheduled news checks (`SymbolMapping.news_tier`).
 - `StockFundamental` is now refreshed per stock only every 90 days (staggered, quota-governed), not weekly; `ApiUsage` is written by the batch job on every IndianAPI request; `SymbolMapping.news_tier` is written only by `scripts/sync_news_tiers.py` (manual, ~monthly), `last_news_check` by the batch job.
@@ -344,4 +614,5 @@ ALTER TABLE symbol_mapping
 
 - `PortfolioHolding`, `Alert`, `UserDevice` all key off `user_id` (a Supabase auth UUID) — access is scoped to the authenticated user via `auth.get_current_user` in every read/write path; there is no admin/cross-user read path in the API.
 - No PII beyond `user_id` is stored in these tables (email/name live in Supabase `auth.users`, not queried by this API).
+- **Ask AI conversations and log (spec'd 2026-12-19, not built):** `chat_messages`, `chat_runs`, `chat_feedback`, `chat_actions` and `user_profiles` hold personal data (a user's questions, portfolio facts quoted in answers, actions, preferences, consent records). Row-level security is on with no policies and no grants to `anon`/`authenticated`; only the API reads or writes; analytics use a pseudonymous id and scrubbed text; users can delete their chats. The privacy design, retention proposal and the legal questions (India's DPDP Act 2023 and 2025 Rules; needs the owner, Sai Krishna and possibly legal advice) are in `spec/capabilities/ask-ai-query-log.md`. No legal conclusion is stated here.
 - `SUPABASE_JWT_SECRET`, provider API keys (`INDIANAPI_KEY`, `EODHD_API_KEY`, `ANGEL_ONE_*`, `GROQ_API_KEY`, `TWITTER_API_KEY`) are Render environment variables (`render.yaml`, `sync: false`) — never in the DB or source.

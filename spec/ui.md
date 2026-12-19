@@ -576,6 +576,8 @@ Auth group (`(auth)/login` — **added to the redesign 2026-08-25**, full spec b
 
 **Purpose:** Let the user ask free-text questions about a stock, their portfolio, technical indicators, fundamentals, news/Twitter sentiment, or NSE filings, and get a streamed plain-English answer — also the landing point for Portfolio Health's Bottleneck Report handoff. Same underlying feature (Feature 4, Ask AI Chatbot; full agent design in `spec/agent.md`); see `spec/capabilities/ask-ai-chatbot.md`.
 
+> **Superseded in part by "Ask AI rebuild — mobile changes" below (spec'd 2026-12-19, not built).** When the rebuild ships, the data source, the 500-character limit, the plain-text response rendering (item 6), the clear-history button, the loading indicator copy and the in-thread error handling described in this redesign are replaced as stated there. Until then this section describes the shipped screen.
+
 **Data source — unchanged, no new wiring:** `POST /chatbot/ask` (`spec/api.md`) via `useChatStore.sendMessage`. Presentation-only redesign — does not touch the request/response contract and does not resolve the already-tracked "no markdown rendering" known gap (`spec/ui.md`'s mobile screens table, above) — that gap is unaffected by this restyle.
 
 **Structure (top to bottom):**
@@ -602,6 +604,53 @@ Auth group (`(auth)/login` — **added to the redesign 2026-08-25**, full spec b
 - [ ] No structural parsing of the response is added — the response renders as plain restyled text, confirming the documented decision above.
 - [ ] The Bottleneck Report handoff from the Health tab (auto-sent prompt via `sendMessage`) still lands correctly in this screen's message thread.
 - [ ] All 4 states (empty, populated, streaming, in-thread error) render distinctly and are reachable via a real interaction.
+
+### Ask AI rebuild — mobile changes (spec'd 2026-12-19, not built; `apps/mobile` only)
+
+**Purpose:** change the Ask AI screen (`chat.tsx`) to work with the rebuilt agent (`spec/agent.md`, `spec/capabilities/ask-ai-chatbot.md`) and its contract (`spec/api.md` -> "Ask AI chatbot (rebuild)"). `apps/web` is not touched (it stays a static prototype, `spec/roadmap.md`). Follow `harness/patterns/ui-ux.md` and the existing Design System in this file (tokens by **role name**: Text primary/secondary/tertiary, elevated surface, secondary surface, accent, Positive/Negative/Warning, divider; the hex values quoted in the Ask AI redesign above predate the 2026-08-25 palette replacement and are not repeated here). No new ad hoc colours or sizes. `/design-review` applies to the build.
+
+**Changes (top to bottom of the experience):**
+1. **Real streaming.** The screen consumes the event stream (`token`, `tool_status`, `choices`, `confirm`, `done`, `error`), not a whole-text response. A streaming-capable fetch (for example Expo's `expo/fetch`, **Unverified for SDK 57; confirm at build**, otherwise an event-source library) replaces the current whole-response `axios` call for this route. Tokens append to the assistant bubble as they arrive (they are the already-verified answer, so text never changes after it appears). Each user message carries a fresh `client_message_id`; a retry after a dropped connection reuses it.
+2. **Live status lines.** Between sending and the first token the bubble shows the three-dot pulse plus the latest `tool_status.label` ("Checking the latest price...") in Text tertiary, replacing the generic dots-only wait; labels are plain text from the server; with reduced-motion on, the dots are static. Never a fake progress bar.
+3. **Server-held history.** No messages are persisted on the device. Opening the screen loads the caller's most recent thread (`GET /chat/threads`, `GET /chat/threads/{id}`) or an empty new thread; a "Chats" control in the header opens a list of threads (title, last active) to switch or start a new one. The old header clear-history pill is replaced by this control and the delete-chat control below.
+4. **Choice lists.** A `choices` event renders a card in the list-row language: the prompt, then one tappable row per option (label, optional sublabel), minimum 44 pt touch target, and a "Type instead" field when `allow_free_text`. Tapping a row sends `resume`; the card then becomes read-only and shows the chosen option. After `expires_at` (15 minutes) the card is disabled with "This question has expired, ask again". A new unrelated message while a card is open simply sends (the server drops the old question).
+5. **Confirmation cards.** A `confirm` event renders a card that states in plain words exactly what will change (the `summary` and its `fields`, e.g. "Add 10 shares of TCS at 3,500.00"), with **Confirm** (primary) and **Cancel** (secondary) controls that call `/chat/confirm`. A destructive action (removing a holding, deleting an alert) names what will be lost and uses the Negative role for its Confirm control. Both controls disable immediately on tap (no double submit); the result appears as the next assistant message; an expired card is disabled with the same expiry wording. Typing "yes" does not confirm (C16).
+6. **Markdown rendering.** Assistant messages render through a markdown renderer: bold, short lists, headings kept small, compact tables (horizontally scrollable inside the bubble, never clipped), and tappable links (https only, opened in the in-app browser; no raw HTML, no images). This closes the known "no markdown rendering" gap in the mobile screens table above. The library choice is made at build and recorded in `spec/architecture.md` -> Stack. Score bands in answers are named in words, so colour is never the only signal.
+7. **Longer input.** The composer accepts up to 2,000 characters (up from 500; `ask-ai-chatbot.md` C2), grows to about six lines then scrolls, and shows a remaining-character counter only within the last 200 characters. Send stays disabled while a run is streaming (unchanged).
+8. **"As of" labels.** Under each assistant answer with data, a small caption in Text tertiary: "Data as of 18 Dec 2026", from `done.data_as_of` (the oldest date among the facts used). No caption for education, out-of-scope or declined replies. The answer text itself still states each figure's date, so the caption is a convenience, not the only place a date appears.
+9. **Suggestion chips that match what the agent can do.** The empty state shows 3-4 chips; a chip appears only if the agent can answer it at the current build phase (`spec/roadmap.md` Next, phases), so no chip leads to "not available yet". Phase 2: price ("What is the price of Reliance?"), overview ("Tell me about TCS"). Phase 3 adds portfolio ("Why is my portfolio weak?"), compare, news and market. Phase 4 adds education ("What does RSI mean?"). Phase 5 adds ranked lists, sector, patterns and past performance only when their data products exist. Chip copy is plain text, tapping sends it as a message. (The four current chip texts are kept only while they are still answerable.)
+10. **Delete-chat control.** A thread menu in the header has **Delete this chat**; the chat list has **Delete all chats**. Each shows a confirmation naming what will be lost ("This removes this conversation and its saved summary from your account. This can't be undone."), then calls `DELETE /chat/threads...` and shows the result; on failure it says what failed and offers Retry. Available even before the notice is accepted.
+11. **Consent screen.** Shown full-screen on first opening of Ask AI after login, and again whenever the notice version changes: the plain-language notice (draft in `ask-ai-query-log.md` Privacy Design: what is collected, why, that Groq and Anthropic receive your question, how long it is kept, how to delete), an **Acknowledge** primary button (required to use Ask AI), and, **separately and off by default**, a toggle "Help improve Ask AI with my questions" with its own one-paragraph explanation; neither is pre-selected on the user's behalf. A later "Privacy" entry in the thread menu reopens the screen to show the current state, withdraw the improvement consent and delete chats. The exact wording is not final (Open Decision `ask-ai-query-log.md` Q2).
+12. **Feedback.** After `done`, thumbs up and thumbs down controls under each assistant answer (labelled for screen readers); thumbs-down opens a small sheet with the closed reason list and an optional short text; a confirmation toast acknowledges.
+13. **Bottleneck Report handoff.** Behaviour stays as today until Open Decision C9 is decided (`ask-ai-chatbot.md`); if the owner accepts the proposal, the report appears as a clearly labelled report message and is not an agent answer.
+
+**States (each designed, per `harness/patterns/ui-ux.md`):**
+- **Empty (new thread):** headline, 3-4 chips (item 9).
+- **Loading a thread:** skeleton bubbles, not a blank screen.
+- **Streaming:** status lines and, after verification, tokens.
+- **Populated:** thread with captions and feedback controls; auto-scroll to the newest message.
+- **Paused (open question or card):** the card is the last element; the composer remains usable.
+- **Expired pending:** card disabled with the expiry wording.
+- **In-thread error:** an assistant-bubble message in plain language with a **Try again** button (resends with the same `client_message_id`); never a stack trace or raw code.
+- **Rate-limited:** "You've reached the limit for now. You can try again in about N minutes." using `retry_after_seconds`.
+- **Notice required:** the consent screen.
+- **Offline / provider unavailable:** plain message; the stored thread stays readable.
+
+**Accessibility:** new assistant messages are announced to screen readers; every control has a text label and a >=44 pt target; focus moves to a new card; respects reduced motion; the tab bar still hides with the keyboard on this screen (swipe-gesture spec above).
+
+**Success Criteria**
+- [ ] The answer appears progressively from `token` events, with `tool_status` lines during the wait, not as one block after the whole response.
+- [ ] Closing and reopening the app shows the same thread from the server; nothing is read from device storage.
+- [ ] A choice list can be answered by tapping a row or by typing; the card becomes read-only; after 15 minutes it is disabled with the expiry wording.
+- [ ] A confirmation card shows exactly what will change; Confirm and Cancel work once (double tap does not double submit); a removal names what will be lost; an expired card cannot be confirmed.
+- [ ] Markdown renders (bold, list, table, link); a link opens in the in-app browser; raw HTML and images are not rendered; a table wider than the bubble scrolls horizontally.
+- [ ] A 2,000-character message can be typed and sent; a 2,001st character is not accepted; the counter appears only near the limit.
+- [ ] The "as of" caption matches `done.data_as_of` and is absent for education and declined replies.
+- [ ] No chip is shown for a capability the current phase cannot answer.
+- [ ] Delete this chat and Delete all chats both confirm, then remove the thread(s) from the list; a failure shows a plain message with Retry.
+- [ ] First open after login shows the consent screen; Acknowledge is required; the improvement toggle is separate and off by default; withdrawing it works later; a new notice version re-shows the screen.
+- [ ] All listed states render distinctly and are reachable by a real interaction (manual smoke on a device or simulator, since the app has no screen-level automated tests).
+- [ ] Thumbs-down sends feedback and appears in the log view; a repeat tap updates rather than duplicates.
 
 ### Screen: Alerts (`alerts.tsx`) — REDESIGNED 2026-08-25 (spec'd, not yet built)
 

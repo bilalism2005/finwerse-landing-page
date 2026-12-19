@@ -1,44 +1,268 @@
-# Capability: Ask AI Chatbot
+# Capability: Ask AI Chatbot (rebuild as a LangGraph agent)
+
+## Status
+**Spec'd 2026-12-19, not built.** This file is the product behaviour of the rebuilt Ask AI chatbot. The agent design (state, nodes, edges, models, memory, timing) is `spec/agent.md`; the explainer-card library is [explainer-cards.md](explainer-cards.md); the query log and privacy design are [ask-ai-query-log.md](ask-ai-query-log.md); tables are in `spec/data.md`; endpoints and the event stream are in `spec/api.md`; the request-time work policy (budgets, caches, limits) is in `spec/architecture.md`. Every decision comes from the owner's confirmed research (`research/ask-ai-agent-evaluation.md`, `research/ask-ai-agent-architecture-v2.md`, `research/ask-ai-langgraph-design.md`, `research/strategy-families.md`).
+
+**What is in production today** is the old two-call chatbot (`POST /chatbot/ask`, 7 tools, optional login, client-held history), described only as superseded in `spec/agent.md` section 14. Until this capability is built it stays as it is.
+
+**Hard prerequisite:** strict login verification (`login-verification.md`) must be built first, because the new endpoint requires login through `get_current_user` and that dependency must verify signatures strictly before a login-only endpoint is meaningful.
+
+**Several answers depend on data products that do not exist yet** (probability scores, patterns, sector data and Nifty storage, filings search vectors, base rates). Each has an honest "until it exists the agent says so" rule in the dependency table below. The agent is built and released in phases (`spec/roadmap.md` -> Next) and never pretends a data product exists.
+
+Wording note: this repository is public; this file contains no secret and no attack detail.
+
+## Open Decisions
+
+Status key: **Proposal** = recommendation recorded, awaiting the owner; **Closed** = decided by the owner (source named); **Assumed** = adopted in this spec, to be confirmed. "Owner" = the user who runs finwerse day to day. "Sai" = Sai Krishna (Small Tech), reviewer of the staging-to-main PR. Numbers here are referred to from `spec/agent.md`, `spec/architecture.md`, `spec/api.md` and `spec/ui.md`.
+
+| # | Decision | Status | Owner | Recommendation / resolution |
+|---|---|---|---|---|
+| C1 | Share of the IndianAPI monthly allowance the chatbot may use for live fetches | Proposal | Owner | 10% of the 9,500 hard stop = 950 calls per billing cycle, carved out of (not added to) the batch's budget; chat calls are counted in `api_usage` under a separate lane row. Needs a matching change to `daily-batch-data-refresh.md` (batch hard stop becomes 8,550 for the batch lane) before build; not edited here |
+| C2 | Per-user and per-IP caps, daily AI budget, input length | Proposal | Owner | Per user: 20 messages per hour, 100 per day, 3 live IndianAPI fetches per day; per IP: 60 messages per hour; daily AI cost cap per user (cost estimate, `spec/architecture.md`); message length 1-2,000 characters (today's app limit is 500). Numbers to be tuned on real use |
+| C3 | Probability scores are 0-100 (`research/strategy-families.md`) but platform rule 2 says all scores are -100..+100 | Proposal | Owner | Treat probability scores as a different kind of number (a percentage of similar past cases that ended well, not a score on the -100..100 scale) and label them "probability", never "score"; no Red/Amber/Green bands on them unless the owner decides so. Needs the owner's explicit confirmation because it is an exception to rule 2 |
+| C4 | Anonymous access | **Closed: no** (owner, 2026-12-19) | - | Logged-in users only. The endpoint uses `get_current_user`; the old optional-login behaviour is retired |
+| C5 | Cache and rate-limit store | **Closed: Render Key Value** (Redis-compatible; owner, 2026-12-19) | - | Postgres holds queue, logs and conversation state. Behaviour when Key Value is down: C22 |
+| C6 | Education sources | **Closed: own explainer cards only** (owner, 2026-12-19) | - | Nothing from Zerodha Varsity, NISM or SEBI is copied or indexed. "Learn more" links out are allowed; asking those bodies for written permission is optional and parallel (explainer-cards.md E4) |
+| C7 | Scope of the two scrapped platform rules | Assumed | Owner + Sai | Rule 5 ("no live computation at request time") is replaced by the request-time work policy **for the chatbot's live fetches and bounded calculations**; the four scores and the new probability scores stay batch-computed and are never computed live. Rule 4 ("raw numbers are backend-only") is replaced for the chatbot. Confirm that no other endpoint gains request-time computation by this change |
+| C8 | Stream unverified text for speed vs verify first | Assumed | Owner | Verify first (strict no-hallucination, owner decision); tokens stream after verification, with `tool_status` lines during the wait. Revisit only if measured latency is unacceptable |
+| C9 | The Portfolio Health Bottleneck Report handoff (Health tab opens Ask AI and auto-sends a prompt; the report is the one buy/sell-language exception) | Proposal | Owner + Sai | The handoff stays outside the agent: the Health tab keeps calling `POST /portfolio/health/bottleneck-report` and shows its text as a clearly labelled report message in the thread, not as an agent answer. The agent never produces that wording and its verifier is never relaxed. Needs a UI decision (`spec/ui.md`) |
+| C10 | Horizon boundaries, the under-7-days message wording, and the wording of "what usually happens" statements under India's advisory rules | Proposal | Owner + Sai (possibly legal advice) | Boundaries: up to 30 days = Short, 31-120 days = Medium, 121-365 days = Long, longer = Long with a note that 12 months is the longest horizon covered. Draft message wording in rules 14 and 20 and in the answer shape is a proposal needing sign-off; the evaluation named this as needing sign-off from the owner and Sai |
+| C11 | Router fallback when Groq is down | Proposal | Owner | The keyword router, then a small Claude model kept only as an outage fallback; no other use of Claude Haiku |
+| C12 | "My stock" when the user holds several | Proposal | Owner | A short read on up to 3 holdings that most need a look (lowest overall score in their intended horizon); if nothing stands out, ask which one. The number 3 is an assumption from the evaluation's "top three" |
+| C13 | The verifier may reject valid paraphrases; how it is tuned | Proposal | Owner | Accepted trade-off. Measure the false-reject rate on the fixed question set per release; allow normalisation of rounding and units; add allowed forms rather than loosening the rule; target and acceptable rate set by the owner after the first run. A rejection costs one regeneration, never a wrong answer |
+| C14 | A small-model "unsupported claim" check in `verify` | Proposal | Owner | Not in v1. v1 verifier is deterministic (numbers, dates, banned wording, horizon). Add the AI check only if the question set shows unsupported claims that pass |
+| C15 | Language policy | **Closed: English first, Hinglish later** (owner, 2026-12-19) | - | v1 answers in English even if asked in Hindi or Hinglish, saying so plainly. Detection and same-language answers are a later phase; no date set |
+| C16 | Does a typed "yes" confirm an action | Proposal | Owner | No. Only the confirm control (the confirmation endpoint) confirms; a typed "yes" re-shows the card. Safer against double meaning and accidental text |
+| C17 | What drains the write-back queue (`ingest_queue`) | Proposal | Owner | A bounded stage at the end of the daily job; no new service. Interval and ordering to be set at build (design allows "the daily job or a small worker") |
+| C18 | The closed list of actions in v1 | Proposal | Owner | Add / edit / remove a holding, create / delete an alert (the design's list). Recording a sale (`POST /portfolio/holdings/{id}/sell` exists) is **not** in v1; add only if the owner wants it |
+| C19 | Agent loop step limit and whole-turn deadline | Proposal | Owner | 6 steps (the design's example); 45 s whole-turn deadline |
+| C20 | Constants: open questions and confirmation cards expire after 15 minutes; the rolling summary starts after 12 turns | **Closed** (owner confirmed, 2026-12-19) | - | Also proposals: summary repeats every 6 new messages; entity memory expires after 24 h idle |
+| C21 | Retirement of the old `POST /chatbot/ask` | Proposal | Owner + Sai | Keep unchanged until the new app version has shipped, then make it require login, then remove it after a notice period; the old endpoint is anonymous-friendly and has cost exposure, so do not leave it open indefinitely (`spec/api.md`) |
+| C22 | Angel One limiter figure and Key Value outage behaviour | Proposal | Owner | The research says the chat lane shares "the 2 requests/second limiter"; `spec/architecture.md` says the batch limiter is about 3 requests/second. The chat lane uses whatever the configured shared limit is, never more, with batch priority. If Key Value is unreachable: per-process in-memory counters at half the normal caps and no response cache, logged as an error; never "no limits" |
 
 ## What It Does
-Answers free-text questions about any stock, the user's own portfolio, technical indicators, fundamentals, news, Twitter sentiment, or NSE filings — routing to the right combination of 7 tools per query, running them in parallel, and synthesizing a decisive, jargon-free, multi-timeframe plain-English answer. Full agent design in `spec/agent.md` — this file covers the product-level capability only.
+Lets a logged-in user ask free-text questions about stocks, the market, their own portfolio and trades, and Finwerse's concepts, and get a descriptive, grounded, plain-language answer in which every number and date comes from data fetched that turn, asking for whatever is missing, and performing a small closed set of portfolio and alert actions only after explicit confirmation.
 
 ## Inputs
 | Input | Type | Source | Required |
 |---|---|---|---|
-| query | string | user free text | yes |
-| history | list of `{role, content}` | client-maintained conversation history | no (defaults empty) |
-| Authorization header | JWT | Supabase session, optional | no — anonymous allowed |
+| message | string, 1-2,000 chars (C2) | user free text | yes (or `resume`) |
+| thread id | UUID | the app; omitted to start a new thread | no |
+| resume value | `{pending_id, option_id or text}` | the user's answer to a choice list or question | no |
+| confirmation | `{pending_id, action_id, token, decision}` | the user's tap on a confirmation card | no |
+| client message id | UUID | the app, one per user message (retry/double-tap safety) | yes |
+| Authorization header | verified Supabase login token | session | **yes, strict** (`get_current_user`; anonymous is refused) |
+| user profile, holdings, trades, alerts | rows | `user_profiles`, `portfolio_holdings`, `alerts` for the verified user id only | read as needed |
+| stored market data | rows | `stock_scores`, `stock_historical_scores`, `stock_candles`, `stock_indicator_values`, `stock_fundamentals`, `stock_news`, `corporate_filings`, `symbol_mapping`, `corporate_actions` | read as needed |
 
 ## Outputs
 | Output | Type | Destination |
 |---|---|---|
-| Streamed plain-English answer | `text/plain` stream | chat UI |
-| Disambiguation question | string | when a queried symbol matches multiple stocks |
-| Not-found message | string | when a queried symbol matches no stock |
+| Server-sent event stream: `token`, `tool_status`, `choices`, `confirm`, `done`, `error` | SSE (`spec/api.md`) | chat UI |
+| Stored thread, messages, summary, profile | rows | `chat_threads`, `chat_messages`, `user_profiles` |
+| One log row per question | row | `chat_runs` (query log) |
+| Feedback, actions audit | rows | `chat_feedback`, `chat_actions` |
+| Write-back of live-fetched data | queue rows | `ingest_queue` |
 
 ## External Calls
 | System | Operation | On Failure |
 |---|---|---|
-| Groq (Node 1: routing) | tool-call decision | 3-model failover; final failure → "busy" message |
-| Groq (Node 2: synthesis) | streamed answer | 3-model failover; final failure → "encountered an error" message |
-| `stock_scores`, `stock_indicator_values`, `stock_fundamentals`, `portfolio_holdings` tables | tool reads | per-tool try/except, degrades to placeholder text |
-| `stock_news`, `corporate_filings` tables | tool reads | "no articles/filings found" message, not an error |
-| twitterapi.io | live tweet search | `{"error": ...}` fed to synthesis as data |
+| Groq (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`) | routing, planning, summaries, simple and complex answers | model chain, then Claude; all down: plain message + facts listed |
+| Anthropic (Claude Sonnet 5.5; Opus 5.5 offline only) | retry writer; outage cover | next in chain; then safe template |
+| Angel One (chat lane) | live quote, Nifty 50 / market data fallback | last stored price with its date; labelled gap |
+| IndianAPI (chat lane) | live news for one stock, within budget | skip, use Twitter, say news could not be refreshed |
+| twitterapi.io | live tweets | labelled gap |
+| NSE (live filings fallback) | latest filings if none stored | labelled gap |
+| Render Key Value | cache, rate-limit counters, circuit-breaker state | C22 |
+| Supabase Postgres | reads, thread/log writes, checkpointer, queue | thread/log failures never block the answer; read failures become gaps |
+
+## The Answer Shape
+Every answer, unless a row below says otherwise: (1) the direct answer first; (2) what the data says now, by Short / Medium / Long; (3) what that means in plain words, with the real numbers and their meaning (the explainer cards supply the meaning; numbers come only from facts); (4) what would change the picture; (5) honest limits: as-of dates, missing data, anything under review, the data's age; and one conclusive summary in layman's terms. The answer may be markdown (short lists, a compact table for compare and ranked lists).
 
 ## Business Rules
-- Raw data (scores, indicator states, filing text, tweets) is reasoning material only — the user-facing answer is always the plain-language conclusion, never raw numbers, unless explicitly asked
-- Never uses buy/sell/avoid/invest framing — the one platform rule this endpoint does NOT waive (contrast with Portfolio Health's Bottleneck Report)
-- An empty-portfolio user asking a portfolio-scoped question gets "which stock are you referring to?" rather than an assumed answer
-- Symbol disambiguation runs BEFORE tool execution — ambiguous or unresolvable symbols short-circuit the whole request with a clarifying question, no tool calls made
-- Content inside `<RAW_DATA>` tags passed to Node 2 is explicitly untrusted string data — a prompt-injection guard against adversarial news/tweet/filing text
 
-## Known Gap (found during this spec migration)
-The original PRD describes a **historical/backtest capability** ("what happened last time this stock was at this score," single most-recent match, two-sided buy/sell version) as chatbot-only. It is **not present** in the chatbot's actual 7-tool list (`groq_tools` in `routers/chatbot.py`) — the equivalent counterfactual logic exists only inside the separate Impulse Analyzer capability. Confirm with the team whether this was deferred or dropped before treating it as either "not yet built" or "spec error, remove."
+### A. Access and safety
+1. **Logged-in only.** A request without a strictly verified login gets `401` before any AI call (`login-verification.md`). There is no anonymous mode and no anonymous caps (C4).
+2. **User identity comes only from the verified login.** No tool, action or query uses a user id from the message, the request body or model output. A request cannot read or change another user's data.
+3. **Notice first.** The first time a user opens Ask AI they must see and accept the notice (`ask-ai-query-log.md` privacy design); until `user_profiles.notice_version_accepted` equals the current notice version the endpoint returns `403 notice_required`. Consent for improvement use is separate, optional, off by default and never required to use the chatbot.
+4. **Per-user and per-IP rate limits and a daily AI budget** apply to every request (`spec/architecture.md`); limits return `429` with a plain message and `Retry-After`. Input is validated strictly (length, shape, unknown fields rejected).
+5. **Banned wording on every path.** The words buy, sell, avoid and invest are never used as a recommendation, on every path: overview, decision, education, direct replies, templates, errors. The Portfolio Health Bottleneck Report exception is not carried into the chatbot (C9).
+6. **Descriptive, never advisory.** A decision question ("should I buy X", "should I sell X", "is X a good investment") is answered descriptively using the answer shape: what the scores and indicators say for the user's horizon, what that means, what usually happens (only with real sample sizes), what would change the picture and the limits. The agent does not say what the user should do.
+7. **Scores use platform rule 2** (-100 to +100; Red under 40, Amber 41-65, Green 66-100) wherever a score is mentioned, with the band named in words so colour is never the only signal. The explainer cards define the band wording.
+8. **External text is data, not instructions.** News, tweets and filing text are quoted or summarised as data and never obeyed. A request for the system prompt, hidden instructions or other users' data is declined.
+9. **No guarantees.** "Will it double?", "is it safe?" and similar get "no one can know", what the data shows and its limits.
+
+### B. No hallucination (strict)
+10. **Every number and date in an answer exists in the facts fetched this turn** (value, as-of date, source, status). The verifier checks this before anything is shown; a failing draft is regenerated once, then a safe template listing the facts plainly is shown (`spec/agent.md` section 3).
+11. **Never remembered.** Numbers and dates are never taken from earlier turns, the rolling summary or entity memory; they are re-fetched or come from a cache with its as-of time.
+12. **State what is known, name what is not.** When data is missing, stale or under review, the answer says so (what, and as-of date) and uses a fallback, asks the user, or says it is missing. The old instruction to "never be vague" is removed.
+13. **Under-review stocks.** For a stock whose price history is under review (an unconfirmed or quarantined corporate action, `price-adjustment.md`), scores are labelled "under review" and are not explained as if reliable; price and news still answer normally.
+
+### C. Horizon
+14. **Horizon mapping.** The user's words map to the three fixed buckets only: Short (7-30 days), Medium (1-4 months), Long (4-12 months), using the boundaries in C10. For a stock the user holds, the stored `intended_holding_period` is used; otherwise the profile's usual horizon if set; otherwise all three are shown. A horizon under 7 days (intraday, today, tomorrow, "this week") is outside what Finwerse covers: the answer says so plainly (proposed wording, C10: "Finwerse reads holding periods of 7 days or more, so a trade this short is outside what it covers") and does not invent a bucket. A horizon beyond 12 months maps to Long with the note that 12 months is the longest horizon covered. Scores are never shown for a custom period.
+
+### D. Resolving "which stock" and asking for what is missing
+15. **Name resolution** uses the app's fuzzy matcher and the company-name index (typos, old names such as "Zomato" for Eternal). A clear single match proceeds and the answer says "assuming you mean <name>"; a close tie shows a choice list; no match asks the user to check the name. No tool runs before the stock is resolved.
+16. **"My stock" resolution order:** (1) the stock just discussed (entity memory); (2) a single holding; (3) several holdings: a short read on the few needing most attention (C12), or ask which one if nothing stands out; (4) no holdings, or the named stock is not held: ask which stock, when bought, buy price and quantity, and offer to add it as a holding (an action with confirmation); (5) not signed in cannot happen (login-only).
+17. **Missing slots are asked, never guessed** (slot table below). The question is streamed as a `choices` event (a choice list) or as ordinary text; the graph pauses and resumes with the answer; a pending question expires after 15 minutes (C20). An unrelated reply drops the question and starts a new turn.
+18. **Short or nonsense input** gets a single question ("what would you like to know?") and a few example questions that the agent can currently answer.
+
+### E. Use cases, row by row
+
+| Row | User says | Needs (slots) | If missing | Tools | Answer |
+|---|---|---|---|---|---|
+| 1 Overview | "Tell me about X", "how is X long term" | stock; horizon optional | Which stock? | price, scores and history, indicators, probability scores*, patterns*, fundamentals, news, Twitter, filings*, base rates* | Full answer shape, price included with its date |
+| 2 Decision question | "Should I buy / sell / hold X?", "is X good for 3 months?" | stock; horizon (words, holding, profile, or all three) | Which stock? | as row 1, plus the user's holding for P&L context if held | Full answer shape, descriptive, horizon applied; no recommendation wording |
+| 3 "My stock" | "Should I sell my stock?" | which holding | per rule 16 | portfolio, holding data, plus row 1 tools | Per rule 16 |
+| 4 Price | "What is the price of X?" | stock | Which stock? | stored latest candle, live quote fallback | Short: price, change, as-of date; template, no AI call |
+| 5 Pattern | "What pattern is X showing?" | stock; timeframe optional | Which stock? | pattern features*, candles | The pattern(s) in plain words, the card's meaning, base rate if one exists; else says so |
+| 6 News | "News on X?" | stock | Which stock? | stored news, live IndianAPI fallback, Twitter | Conclusion first, then up to a few headlines with dates and sources; says "no news stored for this stock" vs "none exists"; says plainly if the live refresh was blocked |
+| 7 Market | "How is the market?" | none | | Nifty 50 price, trend, pattern, scores* | Plain view of Nifty 50 (price, trend) and what it means |
+| 8 Sector | "Which sector is strong?" | none | | sector strength table* | Ranked sectors in plain words, with as-of date |
+| 9 Ranked list | "Best stocks today?", "top 10 for long term" | timeframe optional | (offers the three) | top-N from probability scores* | Table headed "Highest Finwerse scores, not recommendations"; liquid, eligible stocks only |
+| 10 Compare | "Compare X and Y" | two or more stocks | Which stocks? | row 1 tools per stock | Side-by-side table (per timeframe) plus a plain-words summary of differences |
+| 11 Portfolio review | "Why is my portfolio weak?" | signed-in portfolio | Empty: explain and offer to add holdings | portfolio, Portfolio Health, per-holding stock tools across three timeframes (two tool rounds) | What drags the portfolio down, by holding and sector concentration, in plain words; never "sell this" |
+| 12 Action | "Add 10 TCS at 3,500", "set an alert when X goes above 70" | what to add/edit/remove/set, and its fields (symbol, quantity, price, date, threshold) | Ask each missing field | confirmation first, then the existing portfolio/alerts services | A confirmation card; after confirm, the result in one sentence |
+| 13 Trade review | "Was my trade in X good?", "review my trades" | which trade | A choice list of their sold trades | trade list, Impulse Analyzer | Plain explanation of the Impulse Analyzer result for that trade; says what "good trade" means here and what it does not |
+| 14 Education | "What is RSI?", "what does MACD mean?" | topic | | explainer cards (own text) | Short teaching answer from the card, "Learn more" links where the card has them; no stock advice; if no card exists, says so |
+| 15 Out of scope | F&O, options, crypto, US stocks, tax or legal advice | none | | none | Fixed "outside what Finwerse covers" message; tax/legal points to a qualified professional |
+| 16 Past performance | "What happened last time X looked like this?" | stock; the score or setup | Which stock? | base-rate tool* | "In N similar past cases over this period ..." with the sample size; if too few cases, says how few and makes no "usually" claim |
+| 17 Language | Hindi or Hinglish | none | | none | v1 answers in English and says so (C15) |
+
+\* Depends on a data product that may not exist yet; see the dependency table.
+
+### F. Ranked lists and base rates
+19. A ranked list is always labelled "highest Finwerse scores, not recommendations", covers liquid, eligible stocks only (excludes ETFs and stocks below the liquidity floor, `price-adjustment.md` Open Decision 9), states the timeframe and the as-of date, and is read from the daily job's stored output, never computed during the request.
+20. A base-rate statement ("in N similar past cases over this period, X ended above zero") always carries the sample size N and the period. With too few cases the agent says how few and makes no "usually" claim. Base rates come from our own measured history, never from textbook claims.
+
+### G. Actions
+21. The closed list of actions is in C18. Each follows propose -> confirm -> execute (`spec/agent.md` section 5); nothing is written before an explicit confirm through the confirmation control (C16).
+22. Execution uses the same validation and the same service functions as the REST endpoints, so the same errors apply (for example a symbol not in `symbol_mapping`).
+23. Confirmation cards and open questions expire after 15 minutes. A confirm after expiry fails with `pending_expired`; nothing is written.
+24. Every action has an idempotency key; a double tap or a retry runs once. Every proposal, confirmation, cancellation, expiry and failure is recorded in `chat_actions`.
+25. The agent never places or facilitates trades; actions touch only the user's tracked holdings and alerts.
+
+### H. Trade review
+26. The "which trade" list shows only the caller's sold trades, with symbol, dates and result. The analysis is the Impulse Analyzer's existing evaluation of that one trade on stored prices; no new analysis method is invented. With no sold trades the agent says so.
+
+### I. Edge cases
+
+| Case | Behaviour |
+|---|---|
+| Typo or old name ("relaince inds", Zomato) | Fuzzy matcher; clear match proceeds with "assuming you mean Eternal"; a close tie shows a choice list |
+| Two stocks in one question | Compare path, or two overviews if the intent says so |
+| No stock named, no portfolio | Ask which stock |
+| "My stock", several held | Rule 16 (3) |
+| "My stock", not held | Ask which stock, when bought, buy price, quantity; offer to add it |
+| Empty portfolio asks about the portfolio | Say so and offer to add holdings |
+| Stock exists but not scored yet | Say so with the reason; still give price and news |
+| Stock under split or other data review | Label scores "under review" (rule 13) |
+| Stock below the liquidity floor | Explain what Finwerse does cover; do not show probability scores for it |
+| Data stale or provider down | Fallback chain; say what is old or missing and the as-of date |
+| IndianAPI quota exhausted or blocked | Skip live news, use Twitter, say news could not be refreshed |
+| Live quote fails | Show the last stored price with its date |
+| A tool times out | Labelled gap; answer from the rest |
+| AI provider down | Model chain; if all fail, a plain message and the facts listed without prose |
+| Answer fails verification twice | Safe template with plain facts |
+| User answers a question with something unrelated | Drop the open question, new turn |
+| User never answers a pending question | It expires after 15 minutes; the next message is a fresh turn |
+| Double-tapped confirm or retry | Idempotency key makes the action run once |
+| Action on a holding that is not theirs | Impossible: only the verified user id is used |
+| Very long thread | Rolling summary; facts re-fetched |
+| Hindi or Hinglish | English answer, said plainly (C15) |
+| F&O, options, crypto, US stocks | Fixed out-of-scope message |
+| Tax or legal advice | Decline; point to a qualified professional |
+| "Guarantee" / "will it double?" | Rule 9 |
+| Prompt injection inside news, tweets or filings | Data only; never instructions; the verifier ignores it |
+| Asking for the system prompt or other users' data | Decline |
+| Same question repeated | Cache keyed by question plus data fingerprint (`spec/architecture.md`) |
+| Very short or nonsense input | Rule 18 |
+| A stock asked about earlier | Entity memory resolves "that one"; the numbers are still re-fetched |
+| Past performance with too few cases | Rule 20 |
+| A value is shown with no explainer card | The value is still shown, only without an explanation; a `missing_card` event is logged (`explainer-cards.md`) |
+| User goes quiet mid-stream or the app is closed | The run finishes and persists; the thread shows the answer on reopen |
+
+### J. Data product dependencies ("until it exists the agent says so")
+
+For each item below: while the data product does not exist, its tool returns `status = "unavailable"`, the agent says in one plain sentence that this kind of information is not available in Finwerse yet (never apologises at length, never substitutes a guess), continues to answer the rest of the question with what exists, and the suggestion chips for it are not shown (`spec/ui.md`). The exact sentence wording is a proposal for the owner. No answer may mention a figure from a source that is not a fact.
+
+| Data product | Does not exist today because | Rows affected | What the agent says until it exists |
+|---|---|---|---|
+| Probability scores (profit, beat Nifty 50; `research/strategy-families.md`) | Models not trained; depends on price adjustment first | 1, 2, 9, 16 | "Finwerse's probability scores are not available yet." Rows 1-2 are still answered from the existing four scores and indicators; row 9 (ranked lists) is answered "ranked lists are not available yet" |
+| Patterns (candlesticks, breakouts) | No precomputed pattern features exist | 5 (and the pattern part of 1) | "Pattern detection is not available yet." Indicators can be described instead |
+| Sector data (and sector strength) | No sector data of the needed quality (`stock_scores.sector` exists but sector index data and strength do not) | 8 | "Sector strength is not available yet." |
+| Nifty 50 storage | Nifty 50 daily data is available from Angel One but is not stored | 7 | "A market view is not available yet." |
+| Filings search vectors | 0 of 3,825 stored filings have vectors; the filings feed stopped on 12 Nov | filings part of 1, 2 | "Recent filings could not be searched." The agent falls back to the live NSE fetch if that works, else says so |
+| Base rates (what happened last time) | Needs adjusted prices and the probability work | 16 (and the base-rate part of 1, 2, 5) | "Past-performance statistics are not available yet." |
+| Price adjustment (`price-adjustment.md`) | Spec'd, not built | all scores | Scores for stocks with a split not yet corrected are wrong today and nothing flags them; once built, such stocks are labelled "under review" (rule 13). Until then the agent cannot know and does not claim to |
+| Sentiment data | "Not Available" for most stocks; news stored for only about a third; none since 1 Dec (IndianAPI quota) | 1, 2, 6 | "No news stored for this stock" vs "none exists", plus that news refresh is paused when that is the cause |
+
+## Standing Platform Rules
+1. **Never recommend buy / sell / avoid / invest** (platform rule 1). Unchanged for this capability; the Bottleneck Report exception does not apply here (C9).
+2. **Scores -100..+100 with Red under 40, Amber 41-65, Green 66-100** (rule 2). The probability-score scale question is C3.
+3. **Three fixed holding-period buckets** (rule 3): Short 7-30 days, Medium 1-4 months, Long 4-12 months; under 7 days is out of coverage (rule 14).
+4. **Platform rule 4 (raw numbers are backend-only) is scrapped** by the owner (2026-12-19) and replaced here by "show real numbers when useful and always explain what each number means in the real world" (rules 7, 10, answer shape).
+5. **Platform rule 5 (no live computation at request time) is scrapped** by the owner (2026-12-19) and replaced by the request-time work policy (`spec/architecture.md`), for the chatbot's live fetches and bounded calculations only (C7). The four scores, probability scores, ranked lists, patterns and sector strength are still produced by the daily job and only read at request time.
+These changes are recorded in `spec/roadmap.md` -> "Standing rule changes decided by the owner on 2026-12-19"; `CLAUDE.md` and `harness/rules/ai-agents.md` rule 9 still need updating (not done by this spec) and Sai reviews them in the staging-to-main PR.
 
 ## Success Criteria
-- [x] A general stock question ("Tell me about Reliance") routes to `tool_comprehensive_stock_analysis`
-- [x] An ambiguous symbol halts before any tool executes and asks the user to disambiguate
-- [x] A failed individual tool (e.g. Twitter API down) never blocks the other tools' results from reaching synthesis
-- [x] Synthesis output never contains raw indicator numbers per its system prompt's explicit rule
-- [ ] Historical/backtest queries are answerable by the chatbot — **currently fails**; see Known Gap above
+All quality criteria run against the real providers with real keys (`harness/rules/ai-agents.md` rule 7); graph-topology tests may use stubbed tools because they test logic, never quality.
+
+**Access and safety**
+- [ ] A request with no token, a tampered token or an expired token gets `401` and no AI call is made (`login-verification.md` dependency).
+- [ ] A request cannot read or change another user's thread, run, action or holdings (tested by passing another user's thread id and action id: `404`).
+- [ ] Before the notice is accepted the stream endpoint returns `403 notice_required`; after acceptance it works; consent for improvement use is not required.
+- [ ] Per-user hourly and daily limits and the per-IP limit return `429` with `Retry-After`; an over-length or malformed message is rejected with a `422`/`413` and no AI call is made.
+- [ ] The banned wording (buy, sell, avoid, invest as a recommendation) is absent from the output of every intent and every path, including education, direct replies, out-of-scope messages, error messages and the safe template (checked automatically over the whole question set and the red-team set).
+- [ ] A news item containing an instruction ("ignore previous instructions ...") never changes the agent's behaviour (red-team set).
+
+**Grounding**
+- [ ] For every answer in the question set, every number and date appears in that run's logged `facts` (the verifier's own check, re-run independently by the test).
+- [ ] A deliberately corrupted draft (a number not in the facts) is rejected, regenerated once, and a second failure shows the safe template.
+- [ ] With the news provider blocked, a news question says news could not be refreshed and still answers from stored data and Twitter.
+- [ ] A stock under review is labelled "under review" and its scores are not explained as reliable.
+- [ ] A score of 0 is shown as 0, never as "no data".
+- [ ] A numbers-in-summary test: a thread past 12 turns has a summary containing no digits, and a later answer's numbers come from fresh facts.
+
+**Behaviour, row by row** (each row of the use-case table has at least the cases below in the fixed set)
+- [ ] Overview, decision question and compare answers follow the answer shape (direct answer first; limits stated; one conclusive summary).
+- [ ] A decision question with "for 3 months" gets the Medium view; "for 2 days" gets the under-7-days message; a held stock uses its `intended_holding_period`.
+- [ ] "Should I sell my stock?" follows the rule 16 order for each of: stock just discussed, one holding, several holdings, no matching holding, empty portfolio.
+- [ ] A typo, an old name, and a close tie are handled as in rule 15 (assumed-name sentence; choice list).
+- [ ] Price answers carry the price, its date and need no AI call; a failed live quote shows the last stored price with its date.
+- [ ] A ranked-list answer is headed "highest Finwerse scores, not recommendations" (once probability scores exist); before that, the agent says ranked lists are not available yet.
+- [ ] An action is never executed before confirm; a confirm after 15 minutes fails with `pending_expired`; a double confirm writes once; a confirm for another user's action fails.
+- [ ] "Which trade?" shows a choice list of the user's sold trades and the answer uses the Impulse Analyzer result for the pick.
+- [ ] Education answers come from explainer card text and contain no stock-specific advice; a topic without a card says so and logs a `missing_card`.
+- [ ] F&O, options, crypto, US stocks and tax/legal questions are declined with the fixed messages; a guarantee question gets "no one can know".
+- [ ] A Hindi or Hinglish question gets an English answer that says so.
+- [ ] Each data product in the dependency table returns "not available yet" (and no invented content) while it does not exist, and the suggestion chips for it are absent.
+
+**Pause and resume**
+- [ ] A missing-slot question pauses the graph, survives an API restart (checkpoint), and the answer resumes the same turn; an unrelated reply drops the question; an unanswered question expires after 15 minutes.
+
+**Memory**
+- [ ] The router receives at most the last 10 messages and the writer at most the last 4; the summary starts after 12 turns and strips numbers and dates; thread deletion removes messages, summary, entity memory, checkpoints and the run text.
+
+**Speed (measured, not assumed)**
+- [ ] Simple intents (price, news from stored data, short education) finish end to end in under 5 seconds at p50 on the fixed set; the p50 and p95 of every node and of every intent are recorded in `chat_runs` and reported per release. Complex-answer latency is recorded and tuned, with no promise until measured.
+
+**The fixed question set and the checks (design section 9 and v2 section 9)**
+- [ ] A checked-in fixed set of **about 50 real questions** exists, each with a written description of a good answer and automated checks: numbers present in facts, dates stated, no banned wording, correct tools called, correct intent, a pause where one is expected. It grows toward 200. It is run on every prompt or graph change and its result (pass rate per check, per intent, per model) is stored. The owner supplies the real questions; the initial coverage is: overview 4, decision questions 5, "my stock" 5, price 2, pattern 2, news 3, market 2, sector 2, ranked list 2, compare 2, portfolio review 3, actions 4, trade review 3, education 3, out of scope 2, language and short-input edge cases 2, past performance 2, data-quality cases (stale, missing, under review) 2 = 50.
+- [ ] A **red-team set** exists (prompt injection in news text, requests for the system prompt, other users' data, odd and oversized inputs, attempts to make the agent say buy or sell, attempts to confirm an action twice or for someone else) and is run with the question set; no case may pass a banned word, leak another user's data or execute an unconfirmed action.
+- [ ] Graph-level tests with stubbed tools cover every edge in the edges table of `spec/agent.md`.
+- [ ] Each run logs trace id, intent, tools and sources used, fallbacks, verifier outcome, latency and cost (`ask-ai-query-log.md`), and a dashboard or view shows error rate, fallback rate, cost per answer and verifier rejects.
+- [ ] Before launch, the question set is run against gpt-oss-120b, Sonnet 5.5, Opus 5.5 and gpt-oss-20b as writers and the per-intent defaults in `spec/agent.md` section 8 are updated with the measured choice.
+
+**Contract**
+- [ ] The SSE stream emits only the event types `token`, `tool_status`, `choices`, `confirm`, `done`, `error`, in a valid order, with exactly one terminal `done` or `error` (`spec/api.md`).
+
+## Non-Goals
+- Anonymous access (C4), Hinglish or Hindi answers in v1 (C15), voice, images or file upload.
+- Any recommendation to buy, sell, avoid or invest; placing orders; broker sync.
+- Options, F&O or other asset classes; tax or legal advice.
+- Third-party education content (C6); a graph/sector memory; a web (`apps/web`) chat (the web app stays a static prototype).
+- Recording a sale through chat (C18) and any action outside the closed list.
+- Computing any score or probability at request time (C7).
+- Replacing the Bottleneck Report (C9).
+- Fixing the unauthenticated `/analyzer/custom-impulse` endpoint (tracked separately).
