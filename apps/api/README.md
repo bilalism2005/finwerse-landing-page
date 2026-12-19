@@ -78,6 +78,42 @@ venv/Scripts/python.exe verify_agent.py
 
 Offline probe of the Ask AI agent core (graph paths, tools, fallbacks, loop limit, verifier, cards, resolver, model layer, thread ownership, whole-turn cap, and the fixed question set). Exit code 1 on any failure; it prints `ALL CHECKS PASSED` at the end. It uses fake models and a fake repository (`agent_testing/`), no database and no network, and never touches a real `GROQ_API_KEY` in your environment. Its false-rejection figure is a synthetic check on template-written drafts, not a measurement of real model output.
 
+## Ask AI Stage 2a (persistence, gate, endpoints)
+
+The new `/chat/*` endpoints (`routers/chat.py`) are **off by default**: with `CHAT_V2_ENABLED` unset or false every `/chat/*` route answers `404`. The old `POST /chatbot/ask` is untouched. All routes need the strict login (`get_current_user`).
+
+Environment variable **names** (values go in `.env` / Render env vars only, never in source; none is needed to start the API):
+
+| Variable | Purpose |
+|---|---|
+| `CHAT_V2_ENABLED` | `true` switches the `/chat/*` endpoints on (default false) |
+| `CHECKPOINT_DATABASE_URL` | Postgres connection for the LangGraph checkpointer (psycopg 3). Must be a **direct or session-mode** connection, not the Supabase transaction pooler (port 6543). Falls back to `DATABASE_URL` only if that is not a transaction pooler. Unset: `POST /chat/stream` answers `503 not_configured` |
+| `REDIS_URL` or `KEY_VALUE_URL` | Render Key Value for rate-limit counters and per-thread locks. Unset: a single-instance in-process limiter is used (logged as such); unreachable: in-process counters at half the caps |
+| `CHAT_QUERY_LOG_ENABLED` | `true` writes `chat_runs` (default false; keep false until the notice and consent screen ship) |
+| `CHAT_PSEUDO_SECRET` | server secret for `user_pseudo_id` (HMAC). Unset: the query log stays disabled; there is no default (`ANALYTICS_PSEUDONYM_KEY`, the spec's name, is also read) |
+| `CHAT_NOTICE_VERSION` | current notice version (default `draft-1`); a new value re-requires acceptance |
+| `CHAT_DAILY_AI_BUDGET_USD`, `CHAT_COST_PER_1K_IN_USD`, `CHAT_COST_PER_1K_OUT_USD` | daily AI cost cap per user and the price estimate behind it (placeholders to tune) |
+| `CHAT_TEXT_RETENTION_MONTHS`, `CHAT_ACTION_RETENTION_MONTHS`, `CHAT_CHECKPOINT_RETENTION_DAYS`, `CHAT_QUEUE_PRUNE_DAYS` | retention numbers (defaults 12, 24, 7, 30; owner and legal pending) |
+| `CHAT_TRUSTED_PROXY_HOPS` | how many proxy hops to trust in `X-Forwarded-For` for the per-IP limit (default 1) |
+
+Manual steps (run by the owner, after the Ask AI tables from `spec/data.md` exist):
+
+```bash
+# working directory: apps/api
+venv/Scripts/python.exe -m agent.checkpoint setup    # creates LangGraph's checkpoint tables (needs CHECKPOINT_DATABASE_URL)
+```
+
+Maintenance functions, **not scheduled yet** (the daily job will call them later): `ChatService().run_retention()` (12-month text, 24-month action text, 7-day checkpoints, processed-queue pruning; safe to re-run) and `ChatService().cleanup_checkpoints()`.
+
+Offline probe (no database, no network, fake Redis, recorded SQL compiled against the PostgreSQL dialect):
+
+```bash
+# working directory: apps/api
+venv/Scripts/python.exe verify_chat_api.py
+```
+
+Exit code 1 on any failure; prints `ALL CHECKS PASSED`. It cannot prove that Postgres accepts the SQL or how the real checkpointer and Redis behave; that needs a live smoke test.
+
 ## Notes
 - The app's `startup_event` starts the background scheduler. In production use the cron trigger; locally the batch only runs once at 10:15 UTC unless you call `seed_and_run.py`.
 - `scratch/` and the `test_*.py` / `verify_*.py` scripts are developer probes — safe to ignore for normal operation.

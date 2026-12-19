@@ -309,3 +309,192 @@ class UserDevice(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
+
+
+# ---------------------------------------------------------------------------------------------
+# Ask AI rebuild tables (spec/data.md -> "Ask AI rebuild"). The tables already exist in the database,
+# created by the manual DDL there (with the partial indexes, row-level security and revokes that
+# create_all() can never produce). They are declared on their OWN declarative base, so
+# Base.metadata.create_all() in main.py never sees them and can neither create nor alter them.
+# Indexes are deliberately not declared here: the manual DDL owns them.
+# ---------------------------------------------------------------------------------------------
+from sqlalchemy import ForeignKey, Numeric, text as _sql_text  # noqa: E402
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB  # noqa: E402
+from sqlalchemy.orm import declarative_base  # noqa: E402
+
+ChatBase = declarative_base()
+_TS = DateTime(timezone=True)
+# Nullable JSONB columns persist Python None as SQL NULL (not the JSON value null): the analytics views test
+# "interrupt IS NOT NULL" and similar, so a JSON null would silently count every run.
+_JSONB_NULLABLE = JSONB(none_as_null=True)
+_EMPTY_ARR = _sql_text("'{}'")
+_EMPTY_OBJ = _sql_text("'{}'::jsonb")
+_EMPTY_LIST = _sql_text("'[]'::jsonb")
+
+
+class ChatThread(ChatBase):
+    __tablename__ = "chat_threads"
+    id = Column(UUID(as_uuid=False), primary_key=True, server_default=_sql_text("gen_random_uuid()"))
+    user_id = Column(Text, nullable=False)
+    title = Column(Text, nullable=True)
+    summary = Column(Text, nullable=True)
+    summary_through_message_id = Column(UUID(as_uuid=False), nullable=True)
+    entity_memory = Column(JSONB, nullable=False, server_default=_EMPTY_OBJ)
+    message_count = Column(Integer, nullable=False, server_default="0")
+    created_at = Column(_TS, nullable=False, server_default=func.now())
+    last_active_at = Column(_TS, nullable=False, server_default=func.now())
+
+
+class ChatMessage(ChatBase):
+    __tablename__ = "chat_messages"
+    id = Column(UUID(as_uuid=False), primary_key=True, server_default=_sql_text("gen_random_uuid()"))
+    thread_id = Column(UUID(as_uuid=False), ForeignKey("chat_threads.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(Text, nullable=False)
+    role = Column(Text, nullable=False)
+    kind = Column(Text, nullable=False, server_default="text")
+    content = Column(Text, nullable=False)
+    payload = Column(_JSONB_NULLABLE, nullable=True)
+    run_id = Column(UUID(as_uuid=False), nullable=True)
+    client_message_id = Column(UUID(as_uuid=False), nullable=True)
+    created_at = Column(_TS, nullable=False, server_default=func.now())
+    __table_args__ = (
+        CheckConstraint("role IN ('user','assistant')", name="chat_messages_role_chk"),
+        CheckConstraint("kind IN ('text','choices','confirm')", name="chat_messages_kind_chk"),
+    )
+
+
+class ChatRun(ChatBase):
+    __tablename__ = "chat_runs"
+    id = Column(UUID(as_uuid=False), primary_key=True, server_default=_sql_text("gen_random_uuid()"))
+    user_id = Column(Text, nullable=True)
+    user_pseudo_id = Column(Text, nullable=False)
+    thread_id = Column(UUID(as_uuid=False), nullable=True)
+    turn_index = Column(Integer, nullable=True)
+    user_message_id = Column(UUID(as_uuid=False), nullable=True)
+    assistant_message_id = Column(UUID(as_uuid=False), nullable=True)
+    query_text = Column(Text, nullable=True)
+    answer_text = Column(Text, nullable=True)
+    primary_intent = Column(Text, nullable=True)
+    intents = Column(ARRAY(Text), nullable=False, server_default=_EMPTY_ARR)
+    stock_symbols = Column(ARRAY(Text), nullable=False, server_default=_EMPTY_ARR)
+    entities = Column(JSONB, nullable=False, server_default=_EMPTY_OBJ)
+    slots_missing = Column(ARRAY(Text), nullable=False, server_default=_EMPTY_ARR)
+    tools_used = Column(JSONB, nullable=False, server_default=_EMPTY_LIST)
+    fallback_types = Column(ARRAY(Text), nullable=False, server_default=_EMPTY_ARR)
+    fallbacks_used = Column(JSONB, nullable=False, server_default=_EMPTY_LIST)
+    gaps = Column(JSONB, nullable=False, server_default=_EMPTY_LIST)
+    missing_cards = Column(JSONB, nullable=False, server_default=_EMPTY_LIST)
+    verifier = Column(_JSONB_NULLABLE, nullable=True)
+    verifier_issue_codes = Column(ARRAY(Text), nullable=False, server_default=_EMPTY_ARR)
+    regenerations = Column(SmallInteger, nullable=False, server_default="0")
+    safe_template_used = Column(Boolean, nullable=False, server_default="false")
+    cache_hit = Column(Boolean, nullable=False, server_default="false")
+    models = Column(JSONB, nullable=False, server_default=_EMPTY_LIST)
+    external_calls = Column(JSONB, nullable=False, server_default=_EMPTY_LIST)
+    tokens_in = Column(Integer, nullable=True)
+    tokens_out = Column(Integer, nullable=True)
+    cost_usd = Column(Numeric(12, 6), nullable=True)
+    latency_ms = Column(Integer, nullable=True)
+    latency_by_node = Column(_JSONB_NULLABLE, nullable=True)
+    error_codes = Column(ARRAY(Text), nullable=False, server_default=_EMPTY_ARR)
+    interrupt = Column(_JSONB_NULLABLE, nullable=True)
+    pause_resolution = Column(Text, nullable=True)
+    outcome = Column(Text, nullable=False)
+    improvement_consent = Column(Boolean, nullable=False, server_default="false")
+    prompt_version = Column(Text, nullable=True)
+    graph_version = Column(Text, nullable=True)
+    cards_version = Column(Text, nullable=True)
+    created_at = Column(_TS, nullable=False, server_default=func.now())
+    content_deleted_at = Column(_TS, nullable=True)
+    __table_args__ = (
+        CheckConstraint("outcome IN ('answered','partial','asked','declined','refused','error','cancelled','expired')", name="chat_runs_outcome_chk"),
+        CheckConstraint("pause_resolution IS NULL OR pause_resolution IN ('answered','expired','dropped','cancelled')", name="chat_runs_pause_chk"),
+        CheckConstraint("jsonb_typeof(gaps) = 'array'", name="chat_runs_gaps_chk"),
+        CheckConstraint("jsonb_typeof(missing_cards) = 'array'", name="chat_runs_missing_cards_chk"),
+    )
+
+
+class ChatFeedback(ChatBase):
+    __tablename__ = "chat_feedback"
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    run_id = Column(UUID(as_uuid=False), nullable=False)
+    message_id = Column(UUID(as_uuid=False), nullable=False)
+    user_id = Column(Text, nullable=True)
+    rating = Column(Text, nullable=False)
+    reason_code = Column(Text, nullable=True)
+    reason_text = Column(Text, nullable=True)
+    created_at = Column(_TS, nullable=False, server_default=func.now())
+    updated_at = Column(_TS, nullable=False, server_default=func.now())
+    __table_args__ = (
+        CheckConstraint("rating IN ('up','down')", name="chat_feedback_rating_chk"),
+        UniqueConstraint("message_id", "user_id", name="chat_feedback_uq"),
+    )
+
+
+class ChatAction(ChatBase):
+    __tablename__ = "chat_actions"
+    id = Column(UUID(as_uuid=False), primary_key=True, server_default=_sql_text("gen_random_uuid()"))
+    user_id = Column(Text, nullable=False)
+    thread_id = Column(UUID(as_uuid=False), nullable=True)
+    run_id = Column(UUID(as_uuid=False), nullable=True)
+    action_type = Column(Text, nullable=False)
+    params = Column(_JSONB_NULLABLE, nullable=True)
+    summary = Column(Text, nullable=True)
+    status = Column(Text, nullable=False, server_default="proposed")
+    idempotency_key = Column(Text, nullable=False)
+    confirmation_token_hash = Column(Text, nullable=False)
+    confirmed_via = Column(Text, nullable=True)
+    proposed_at = Column(_TS, nullable=False, server_default=func.now())
+    expires_at = Column(_TS, nullable=False)
+    decided_at = Column(_TS, nullable=True)
+    executed_at = Column(_TS, nullable=True)
+    result = Column(_JSONB_NULLABLE, nullable=True)
+    error_code = Column(Text, nullable=True)
+    __table_args__ = (
+        CheckConstraint("action_type IN ('add_holding','edit_holding','remove_holding','record_sale','create_alert','edit_alert','delete_alert')", name="chat_actions_type_chk"),
+        CheckConstraint("confirmed_via IS NULL OR confirmed_via IN ('tapped','typed')", name="chat_actions_via_chk"),
+        CheckConstraint("status IN ('proposed','confirmed','executed','cancelled','expired','failed')", name="chat_actions_status_chk"),
+        UniqueConstraint("user_id", "idempotency_key", name="chat_actions_idem_uq"),
+    )
+
+
+class UserProfile(ChatBase):
+    __tablename__ = "user_profiles"
+    user_id = Column(Text, primary_key=True)
+    usual_horizon = Column(Text, nullable=True)
+    risk_comfort = Column(Text, nullable=True)
+    watchlist = Column(ARRAY(Text), nullable=False, server_default=_EMPTY_ARR)
+    language = Column(Text, nullable=False, server_default="en")
+    setting_sources = Column(JSONB, nullable=False, server_default=_EMPTY_OBJ)
+    notice_version_accepted = Column(Text, nullable=True)
+    notice_accepted_at = Column(_TS, nullable=True)
+    improvement_consent = Column(Boolean, nullable=False, server_default="false")
+    improvement_consent_version = Column(Text, nullable=True)
+    improvement_consent_at = Column(_TS, nullable=True)
+    created_at = Column(_TS, nullable=False, server_default=func.now())
+    updated_at = Column(_TS, nullable=False, server_default=func.now())
+    __table_args__ = (
+        CheckConstraint("usual_horizon IS NULL OR usual_horizon IN ('short','medium','long')", name="user_profiles_horizon_chk"),
+        CheckConstraint("risk_comfort IS NULL OR risk_comfort IN ('low','moderate','high')", name="user_profiles_risk_chk"),
+    )
+
+
+class IngestQueue(ChatBase):
+    __tablename__ = "ingest_queue"
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    kind = Column(Text, nullable=False)
+    stock_symbol = Column(Text, nullable=True)
+    idempotency_key = Column(Text, nullable=False)
+    payload = Column(JSONB, nullable=False)
+    source = Column(Text, nullable=True)
+    status = Column(Text, nullable=False, server_default="pending")
+    attempts = Column(Integer, nullable=False, server_default="0")
+    last_error = Column(Text, nullable=True)
+    enqueued_by_run = Column(UUID(as_uuid=False), nullable=True)
+    created_at = Column(_TS, nullable=False, server_default=func.now())
+    processed_at = Column(_TS, nullable=True)
+    __table_args__ = (
+        CheckConstraint("kind IN ('news_article','filing','other')", name="ingest_queue_kind_chk"),
+        CheckConstraint("status IN ('pending','processing','done','failed','skipped')", name="ingest_queue_status_chk"),
+        UniqueConstraint("kind", "idempotency_key", name="ingest_queue_uq"),
+    )

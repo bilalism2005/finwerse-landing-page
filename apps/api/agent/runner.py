@@ -20,6 +20,7 @@ from langgraph.types import Command
 from . import events
 from .graph import AgentDeps, build_graph
 from .schema import ChatEvent
+from .store import assistant_message_id
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,7 @@ class TurnRequest:
     thread_id: Optional[str] = None
     client_message_id: Optional[str] = None
     resume: Optional[Dict[str, Any]] = None      # {pending_id, option_id | text}
+    run_id: Optional[str] = None                 # set by the endpoint for a NEW turn so the X-Run-Id header matches
 
 
 class Agent:
@@ -52,6 +54,15 @@ class Agent:
             if item is None:
                 return
             yield item
+
+    async def peek(self, thread_id: str) -> Dict[str, Any]:
+        """Read-only view of a thread's checkpoint: {owner, run_id, pending, values}. `pending` is set only
+        while the graph is paused on a question. Used by the endpoint before the stream starts (404 / 410)."""
+        snap = await self.graph.aget_state({"configurable": {"thread_id": thread_id}})
+        values = (snap.values if snap else None) or {}
+        paused = bool(snap and snap.next and any(t.interrupts for t in snap.tasks))
+        return {"owner": values.get("user_id") or None, "run_id": values.get("run_id") if paused else None,
+                "pending": values.get("pending") if paused else None, "values": values}
 
     async def wait_idle(self) -> None:
         """Wait for background runs (persist) to finish; used by tests and by graceful shutdown."""
@@ -87,7 +98,7 @@ class Agent:
         paused = bool(snap and snap.next and any(t.interrupts for t in snap.tasks))
         pending = (snap.values or {}).get("pending") if paused else None
         now = self.deps.clock()
-        run_id = str(uuid.uuid4())
+        run_id = req.run_id or str(uuid.uuid4())
         graph_input: Any
 
         if pending is not None:
@@ -154,4 +165,5 @@ class Agent:
     @staticmethod
     def _done(st: Dict[str, Any], thread_id: str, run_id: str, outcome: Optional[str] = None) -> Dict[str, Any]:
         dates = sorted(str(f["as_of"])[:10] for f in st.get("facts", []) if f.get("as_of"))
-        return events.done(run_id, thread_id, str(uuid.uuid4()), outcome or st.get("outcome") or "answered", dates[0] if dates else None)
+        outcome = outcome or st.get("outcome") or "answered"
+        return events.done(run_id, thread_id, assistant_message_id(run_id, "choices" if outcome == "asked" else "answer"), outcome, dates[0] if dates else None)
