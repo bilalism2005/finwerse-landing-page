@@ -188,3 +188,121 @@ Privacy (needs the owner and Sai Krishna): queries tied to a user id are persona
 3. Approve the query-log design and the privacy approach (consent screen, separate consent for improvement use, retention proposal); needs Sai Krishna and possibly legal advice.
 4. Education sources: use our own cards now, ask Zerodha, NISM and SEBI for permission in parallel, or only link out.
 5. Idle expiry for open questions and confirmation cards (proposal: 15 minutes) and rolling-summary trigger (12 turns).
+
+## 13. Where memory is stored (exact)
+
+Everything long-lived is in the existing Supabase Postgres database, in new tables. Redis (Render Key Value) holds only short-lived, non-personal-history data.
+
+| What | Where | Form | Lifetime |
+|---|---|---|---|
+| Every message | `chat_messages` (Postgres) | One row per message: id, thread id, user id, role (user or assistant), text, time, run id | 12 months (proposal), or until the user deletes the chat |
+| Thread record and rolling summary | `chat_threads` (Postgres) | One row per thread: id, user id, created, last active, summary text, pointer to the last message the summary covers, entity memory as JSON (last stocks, trade and holding discussed) | Same as messages |
+| Paused graph state (so a question can be resumed) | LangGraph checkpoint tables (Postgres, created by the checkpointer) | A snapshot of the state after each node, including the open question, filled and missing slots, and the pending confirmation | Only the latest snapshot per thread matters; delete 7 days after the thread goes idle |
+| User profile | `user_profiles` (Postgres) | One row per user: usual horizon, risk comfort, watchlist (list of symbols), language, source of each setting, updated time | Until changed or deleted by the user |
+| Per-question log | `chat_runs` (Postgres) | One row per question (section 8) | 12 months for text; longer for counts only |
+| Feedback and actions | `chat_feedback`, `chat_actions` | One row each | Same as the log |
+| Cache, rate-limit counters, provider health | Render Key Value (Redis) | Key and value with expiry | Seconds to hours, never personal history |
+| Write-back queue for live-fetched data | `ingest_queue` (Postgres) | One row per item to save (idempotent by source URL or key) | Until processed |
+
+What the AI sees on each turn (not the whole history):
+- System instructions, plus the user's profile (a few lines).
+- The rolling summary (short, contains topics, stocks, stated preferences, open questions; it has NO numbers or dates).
+- The last 10 messages verbatim for the router (small model), the last 4 for the writer.
+- The facts fetched this turn, with their as-of dates, and the matching explainer cards.
+Older messages stay in the database (the app can show them) but are not sent to the AI.
+
+Rolling summary: after the thread passes 12 turns, a small AI call compresses the messages older than the window into the summary and moves the pointer; it repeats every 6 new messages. Numbers and dates are stripped from the summary so an old figure can never be reused as a fact.
+
+Delete my chat: removes messages, summary, checkpoints, and the text in `chat_runs` for that thread.
+
+## 14. Timing: the graph with parallel and sequential parts, and expected time
+
+All times are design estimates to be measured in build (target: p50 and p95 tracked per node in `chat_runs`). They assume the existing database, Groq models and current provider speeds.
+
+```
+USER MESSAGE
+  |
+  v
+[1 gate]            code. in: token, message, limits.            out: ok or refuse.              ~10 ms
+  |
+  v
+[2 load_context]    3 Postgres reads in PARALLEL: thread+summary, profile, last 10 messages.      ~60-150 ms
+  |
+  +------------------+---------------------+-----------------------+   (run at the SAME time)
+  v                  v                     v
+[3a intent_router]  [3b fuzzy pre-match]  [3c open-question check]
+ AI, small model     code, name index      code: is this an answer to a pending question?
+ out: intents JSON   out: candidate stocks out: yes/no
+ ~300-800 ms         ~30 ms                ~5 ms
+  +------------------+---------------------+-----------------------+
+  |  (wait for the slowest: about 0.3-0.8 s)
+  v
+[4 resolve_entities] code. in: candidates, holdings, memory. out: stocks/trade/holding or a choice list.   ~50-150 ms
+  |
+  v
+[5 slot_check]      code. out: what is missing.                                                     ~5 ms
+  |-- missing --> [6 ask_user] PAUSE (checkpoint saved, question streamed) ... waits for the user ... resumes at 4 or 5
+  v
+[7 plan]            template for common intents ~5 ms; AI for open questions ~400-900 ms
+  |
+  v
+[8 run_tools]       all chosen tools in PARALLEL (each has its own timeout)
+   price | scores | indicators | patterns | fundamentals | probability | portfolio | news | twitter | filings | ...
+   database reads ~80-300 ms each;  live quote ~300-900 ms;  live news or Twitter ~1-3 s (capped at 4 s)
+   the slowest tool decides: usually ~0.3-0.8 s, with live fallbacks ~1.5-4 s
+  |
+  v
+[9 fallbacks]       only for gaps: stored -> live -> second source -> "missing" (adds 0 to 4 s)
+  |
+  v
+[10 annotate]       code. labels each fact (fresh/stale/missing/under review), attaches explainer cards      ~20 ms
+  |
+  v
+[11 loop_check]     code. portfolio or trade reviews need a second round of tools (+0.5 to 2 s); most intents skip it
+  |
+  v
+[12 compose]        AI, strong model. in: facts + cards + summary + last 4 messages. out: draft (~250-350 words)   ~2-4 s
+  |
+  v
+[13 verify]         code. every number/date must be in the facts; banned wording; horizon.   ~20-60 ms   (failure: recompose, +2-4 s)
+  |
+  v
+[14 stream_out]     the checked answer streams to the app (status messages were shown earlier)   ~0.5-1.5 s
+  |
+  v
+[15 persist]        AFTER sending, off the critical path: messages, summary update, log row, queue   ~50-200 ms
+```
+
+Important trade-off: strict no-hallucination means the answer is verified BEFORE it is shown, so the first words appear after the draft is complete (not after the first word is generated). While waiting, the app shows live status lines ("Checking the latest price...", "Reading recent news...") sent by the tool_status events.
+
+Expected total, from sending to the full answer on screen:
+
+| Question | Expected |
+|---|---|
+| "Price of X" | about 1.5-3 s |
+| "Tell me about X" / "should I buy X" (stored data) | about 5-8 s |
+| Same, with a live news or Twitter fallback | about 7-11 s |
+| Portfolio review (two tool rounds) | about 8-13 s |
+| "Which trade?" question | about 2-3 s to the choice list, then about 5-8 s after the pick |
+| Education question | about 3-6 s |
+| A cache hit on the same question and data | about 1-2 s |
+
+## 15. Explainer cards: the inventory (every signal, number, label and term a user can see)
+
+Each card has: name, what it is in one plain line, how to read it (value ranges), what it usually implies, what would change it, a common mistake, our measured base rate with sample size (when we have one), and the fields it explains. Coverage rule: a build-time test fails if any field that a tool can return has no card, so nothing reaches a user unexplained.
+
+A. Scores: Overall, Technical, Safety, Sentiment (each Short, Medium, Long); the new probability of profit and probability of beating Nifty 50; score colour bands; "data status" and "as of"; what "Not Available" means.
+B. Technical indicators: RSI (value bands, its 9-period average, crossover, slope), CCI (30 and 60 settings, bands, crossover), MACD (line, signal, histogram, above or below zero, crossover), crossover freshness in days, each on Daily, Weekly and Monthly charts; later: moving-average trend, ADX, Bollinger bands, ATR, volatility, relative strength vs Nifty, 52-week-high distance.
+C. Volume: RVOL (relative volume), OBV and accumulation (when added), delivery percentage (when added).
+D. The 11 Safety parts: FII activity, PE ratio, RVOL, 52-week high gap, operating profit margin, EPS 3-year growth, revenue growth, ROCE, ROE, debt to equity, market cap; each with its banding and weight in plain words.
+E. Fundamentals: PE, EPS, sales, operating margin, ROCE, ROE, debt to equity, market cap, FII holding, reporting period; later: dividend yield, promoter holding, mutual fund holding, analyst view if used.
+F. News and sentiment: sentiment polarity bands, 3, 15 and 30 day windows, headline, source, Twitter chatter, how many articles, "no news stored" vs "no news exists".
+G. Filings and events: each filing type (results, board meeting, dividend, regulatory disclosure, insider or takeover filings), results date and what a results day means for risk, corporate actions (split, bonus, dividend, demerger, rights, buyback), surveillance lists (ASM, GSM), F&O ban, circuit limits.
+H. Patterns: each candlestick pattern (Marubozu, Engulfing, Hammer, Shooting Star, Doji, Morning Star, Evening Star and others added later), breakouts, gaps, volume surges, support and resistance, trend states.
+I. Market and sector: Nifty 50 trend, drawdown, volatility, breadth, India VIX when added, sector strength measures, FII and DII flows when added.
+J. Portfolio: average price, quantity, profit or loss, intended holding period, position weight, diversification (HHI), sector concentration, green and red split scores, each item of the Bottleneck Report.
+K. Trade review: impulse score, the what-if comparison, what "good trade" means here and what it does not.
+L. Alerts: each alert type, score type, threshold and direction, what "triggered" means.
+M. Data-quality labels: as-of date, stale, missing, under review (for example a split not yet confirmed), limited history, thin trading, ETF exclusion.
+N. Base rates: "in N similar past cases over this period", sample size, what the number does and does not promise.
+O. Basics: Short, Medium and Long timeframes and why they are fixed, market cap classes, bull and bear, candle anatomy, what a score band colour means, and the standing statement that scores describe past patterns and are not a recommendation.
