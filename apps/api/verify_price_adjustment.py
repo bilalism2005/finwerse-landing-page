@@ -740,12 +740,12 @@ ordinary = ("RELIANCE INFY TCS HDFCBANK ICICIBANK SBIN TATASTEEL TATAMOTORS ITC 
 check(f"{len(ordinary)} ordinary company symbols are NOT etf", all(cl(s) == "equity" for s in ordinary) and len(ordinary) >= 30)
 check("company name containing ETF / Exchange Traded Fund classifies as etf", cl("XYZ", "Foo Nifty ETF") == "etf" and cl("XYZ", "Bar Exchange Traded Fund") == "etf")
 check("company name 'Bharat Forge Limited' is equity", cl("BHARATFORG", "BHARAT FORGE LIMITED") == "equity")
-syms = [(s, None) for s in ordinary] + [(f"E{i}ETF", None) for i in range(60)]
+syms = [(s, None) for s in ordinary] + [(f"E{i}ETF", None) for i in range(150)]
 prop = classify_instruments.propose(syms, {})
 check("override to equity wins over the heuristic", classify_instruments.propose([("NIFTYBETA", None)], {"NIFTYBETA": "equity"})["NIFTYBETA"] == "equity")
 check("override to etf wins over the heuristic", classify_instruments.propose([("HDFCBANK", None)], {"HDFCBANK": "etf"})["HDFCBANK"] == "etf")
-check("proposed ETF count inside 50-150 passes the gate", classify_instruments.check_band(prop) == 60)
-for n in (49, 151):
+check("proposed ETF count inside 100-300 passes the gate", classify_instruments.check_band(prop) == 150)
+for n in (99, 301):
     try:
         classify_instruments.check_band({f"S{i}": "etf" for i in range(n)})
         check(f"{n} proposed ETFs is outside the band and aborts", False)

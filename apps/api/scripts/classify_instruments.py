@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 OVERRIDES_PATH = os.path.abspath(
     os.path.join(os.path.dirname(__file__), '..', 'config', 'instrument_overrides.json')
 )
-ETF_COUNT_BAND = (50, 150)      # starting constant (spec rule 37)
+ETF_COUNT_BAND = (100, 300)     # plausibility band (spec rule 37); 198 measured 2026-12-19 (105 by name pattern + overrides for symbols with no company_name)
 VALID_TYPES = ("equity", "etf", "other")
 
 _ETF_SYMBOL_RE = re.compile(r"(ETF|BEES|IETF)$|.BETA$|LOWVOL|MOMENT")
