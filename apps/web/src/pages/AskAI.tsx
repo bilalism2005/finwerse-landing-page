@@ -8,7 +8,7 @@ const prompts = [
   "Analyse this week's trades",
   "Summarise market conditions",
   "Why did my score change?",
-  "Best stock to hold now?",
+  "Which of my stocks look strongest?",
 ];
 
 const AskAI = () => {
