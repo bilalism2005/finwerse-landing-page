@@ -337,3 +337,20 @@ Open point to measure, not assume: speed. The 2-4 s writer estimate in section 1
 Selection rule before launch: run the fixed question set against Sonnet 5.5, Opus 5.5 and the current Groq model as writers; choose by faithfulness (verifier pass rate), answer quality, latency and cost.
 
 Data handling: user questions and portfolio facts are sent to the model providers (Anthropic, Groq). The privacy notice must name them, and the provider terms on retention need to be checked. The Anthropic key goes into the local `.env` and the Render environment variables, never into chat or source.
+
+### 16.1 Revised after owner feedback: use the existing Groq models where they work
+
+Owner direction (2026-12-19): reuse the Groq models for as many roles as possible, keep simple tasks under 5 seconds, build and test, then tune per use case.
+
+| Role | Model | Note |
+|---|---|---|
+| Intent router, entity extraction | Groq `openai/gpt-oss-20b` | Confirm structured (JSON schema) output on Groq for this model during build; otherwise use its function-calling path as the current code does |
+| Planner (open questions), rolling summary | Groq `openai/gpt-oss-20b` | |
+| Simple answers (price, news list, single fact, short education) | Groq `openai/gpt-oss-20b`, or a template with no AI call (price) | Target under 5 s end to end |
+| Complex answers (overview, decision question, compare, portfolio review, trade review) | Groq `openai/gpt-oss-120b` first; if the verifier rejects, retry on Claude Sonnet 5.5; if it fails again, the safe template | Per-intent default changes to Sonnet 5.5 only if the question-set test shows a clear quality gap |
+| Offline judge and card drafting help | Claude Opus 5.5 | Not on the request path |
+| Provider outage | Groq models and Claude cover each other | |
+
+Fast path for simple intents: no AI planning step (templates choose tools), tools in parallel, one small model, verifier, stream. Live fallbacks for simple intents get a short cap (about 2 s); if they miss it, answer from stored data, say it is refreshing, and save the fresh result through the queue for next time.
+
+Targets to measure in build (per node and end to end, p50 and p95): price 1.5-3 s; news from stored data 3-5 s; simple education 3-5 s; complex answers as measured, then tuned. The question set decides the final model per intent on faithfulness (verifier pass rate), answer quality, latency and cost.
