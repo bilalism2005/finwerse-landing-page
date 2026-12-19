@@ -289,7 +289,7 @@ Expected total, from sending to the full answer on screen:
 
 ## 15. Explainer cards: the inventory (every signal, number, label and term a user can see)
 
-Each card has: name, what it is in one plain line, how to read it (value ranges), what it usually implies, what would change it, a common mistake, our measured base rate with sample size (when we have one), and the fields it explains. Coverage rule: a build-time test fails if any field that a tool can return has no card, so nothing reaches a user unexplained.
+Each card has: name, what it is in one plain line, how to read it (value ranges), what it usually implies, what would change it, a common mistake, our measured base rate with sample size (when we have one), and the fields it explains. Coverage rule (owner decision, 2026-12-19): a value with no card is still shown to the user, only without an explanation. The run logs a `missing_card` event (field, tool, count, an example question) in `chat_runs`, and a daily "cards to write" list is surfaced to the team. A non-blocking build-time check also lists any tool field that has no card, so gaps are visible before release.
 
 A. Scores: Overall, Technical, Safety, Sentiment (each Short, Medium, Long); the new probability of profit and probability of beating Nifty 50; score colour bands; "data status" and "as of"; what "Not Available" means.
 B. Technical indicators: RSI (value bands, its 9-period average, crossover, slope), CCI (30 and 60 settings, bands, crossover), MACD (line, signal, histogram, above or below zero, crossover), crossover freshness in days, each on Daily, Weekly and Monthly charts; later: moving-average trend, ADX, Bollinger bands, ATR, volatility, relative strength vs Nifty, 52-week-high distance.
@@ -306,3 +306,34 @@ L. Alerts: each alert type, score type, threshold and direction, what "triggered
 M. Data-quality labels: as-of date, stale, missing, under review (for example a split not yet confirmed), limited history, thin trading, ETF exclusion.
 N. Base rates: "in N similar past cases over this period", sample size, what the number does and does not promise.
 O. Basics: Short, Medium and Long timeframes and why they are fixed, market cap classes, bull and bear, candle anatomy, what a score band colour means, and the standing statement that scores describe past patterns and are not a recommendation.
+
+## 16. Confirmed settings and model choices (2026-12-19)
+
+Confirmed by the owner: open questions and confirmation cards expire after 15 minutes; the rolling summary starts after 12 turns; the query log and privacy approach; own explainer cards only; logged-in users only; LangGraph; Render Key Value for cache and rate limits.
+
+Model roles (prices are Anthropic's published first-party rates per million tokens, input / output; cost per answer is my estimate from assumed token counts, to be replaced by measured usage in `chat_runs`):
+
+| Role | Model | Settings | Why | Est. cost per call |
+|---|---|---|---|---|
+| Intent router and entity extraction (one call) | Claude Haiku 5.5 (`claude-haiku-5-5`, $0.10 / $0.50) | structured output (JSON schema), effort low, thinking off | fast and cheap, strict JSON | about $0.0002 |
+| Planner for open-ended questions | Claude Haiku 5.5 | effort medium | only used when no template fits | about $0.001 |
+| Answer writer (compose) | Claude Sonnet 5.5 (`claude-sonnet-5-5`, $2 / $10) | adaptive thinking, effort medium (test low and high on the question set) | best balance of grounded writing, speed and cost | about $0.015-0.02 |
+| Writer, hard cases (verifier failed twice, large portfolio review) | Claude Opus 5.5 (`claude-opus-5-5`, $4 / $20) | effort high | higher accuracy only when needed | about $0.04 |
+| Rolling summariser | Claude Haiku 5.5 | effort low | numbers and dates stripped | about $0.0003 |
+| Education answers | Claude Sonnet 5.5 | effort low | small context, plain-language teaching | about $0.01 |
+| Offline judge for the question set | Claude Opus 5.5 | effort high | grading quality | offline only |
+| Fallbacks | Anthropic server-side refusal fallback (`fallbacks: "default"`), then Groq `openai/gpt-oss-120b` then `openai/gpt-oss-20b` for provider outages | | resilience across providers | |
+
+Rough cost per 1,000 answers at about 6,000 input and 500 output tokens for the writer: Sonnet 5.5 about $17, Opus 5.5 about $34, Haiku 5.5 about $1. The router, summaries and checks add well under $1 per 1,000.
+
+Technical notes from the current API rules:
+- Sonnet 5.5 and Opus 5.5 reject forced tool choice, so the router uses structured outputs (a JSON schema), not a forced tool call.
+- Sonnet 5.5 cannot have thinking disabled (use effort to lower it); Haiku 5.5 may, at effort high or below.
+- Prompt caching: keep the system prompt and the explainer-card library first and unchanging, put facts and the user's question last; verify with `cache_read_input_tokens`.
+- Prompt versions and model names live in configuration, so a model swap is a configuration change.
+
+Open point to measure, not assume: speed. The 2-4 s writer estimate in section 14 assumed a very fast provider; Sonnet 5.5 may take longer to write the same answer. The build measures p50 and p95 per node. If the total is too slow, the options are lower effort, a smaller model for simple intents, or Groq as the writer for those intents.
+
+Selection rule before launch: run the fixed question set against Sonnet 5.5, Opus 5.5 and the current Groq model as writers; choose by faithfulness (verifier pass rate), answer quality, latency and cost.
+
+Data handling: user questions and portfolio facts are sent to the model providers (Anthropic, Groq). The privacy notice must name them, and the provider terms on retention need to be checked. The Anthropic key goes into the local `.env` and the Render environment variables, never into chat or source.
