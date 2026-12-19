@@ -65,9 +65,9 @@ services:
         sync: false
       - key: SUPABASE_URL
         value: https://zamjqukgoolsqxllnfvs.supabase.co
-      # TEMPORARY rollout flag (spec/capabilities/login-verification.md rules 24-31): remove with shadow mode.
+      # TEMPORARY rollout flag (spec/capabilities/login-verification.md rules 24-31): staging switched from shadow to enforce 2026-12-19; remove with shadow mode.
       - key: AUTH_MODE
-        value: shadow
+        value: enforce
 
   - type: cron
     name: finwerse-batch-cron
