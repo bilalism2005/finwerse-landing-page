@@ -26,7 +26,7 @@ These rules are never optional, never skipped, and must survive context compress
 
 8. **Every commit must be pushed immediately, to `staging`, never `main`.** See `harness/rules/git.md` — this is the most load-bearing rule in this repo given the standing branch policy.
 
-9. **Never introduce a live/synchronous scoring computation at request time.** Per `spec/roadmap.md`'s Key Constraints — all scoring happens in the daily batch (`services/batch_processor.py`, `services/scoring.py`), never inline in a router. If a feature seems to need a live score, that's a sign the batch job's output is missing a field, not a reason to compute it live.
+9. **Never compute a score inline in a router.** All scores (technical, safety, sentiment, overall, probability scores, ranked lists) are computed by the daily batch (`services/batch_processor.py`, `services/scoring.py`). If a feature seems to need a live score, the batch job's output is missing a field. **Changed by the owner 2026-12-19:** the Ask AI agent may fetch live data (price, news) and run small bounded calculations at request time, but only inside the budgets, caches, rate limits, circuit breakers and write-back queue defined in `spec/architecture.md` (request-time work policy); request code never writes directly into batch-owned tables.
 
 10. **Never hardcode a secret or a secret fallback in source.** See the live finding already documented in `harness/rules/secret-hygiene.md` — do not repeat that pattern elsewhere.
 

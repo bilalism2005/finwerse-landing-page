@@ -38,7 +38,7 @@ Not yet established for `apps/api` — see `harness/rules/ai-agents.md`'s Test C
 
 ## What NOT to Do
 
-- Don't compute a score live at request time — see `harness/rules/ai-agents.md` rule 9.
+- Don't compute a score inline in a router; live fetches and bounded calculations are allowed only for the Ask AI agent under the request-time work policy — see `harness/rules/ai-agents.md` rule 9.
 - Don't add a second LLM provider abstraction layer for the chatbot — the existing model-failover-list pattern (`NODE_1_MODEL`/`NODE_2_CANDIDATES`) is the established way to handle provider resilience; extend it, don't replace it with something else.
 - Don't hardcode a secret fallback (see `harness/rules/secret-hygiene.md`).
 - Don't introduce Alembic or any migration tool without raising it explicitly first — `apps/api`'s current `Base.metadata.create_all()` approach is a real constraint (see `harness/patterns/tech-stack.md`), not an oversight to silently fix.

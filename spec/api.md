@@ -86,7 +86,7 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 **Error cases:** `400` invalid timeframe. Empty portfolio returns all-zero response, not an error.
 
 ### `POST /portfolio/health/bottleneck-report` (auth required)
-**Purpose:** LLM-generated narrative report naming the worst-performing holdings — the one place the platform's no-buy/sell-advice rule is explicitly waived ("one-time exception").
+**Purpose:** LLM-generated narrative report naming the worst-performing holdings. **Decided 2026-12-19: the former "one-time exception" to the no-buy/sell rule is removed; buy, sell, avoid and invest wording is not allowed anywhere. The shipped report still uses hold/sell language until it is rewritten in descriptive wording (what is weak and why, what to watch; no instruction to buy, sell, exit or add) — spec'd, not built; acceptance: a wording check finds none of the banned words in the output (`spec/capabilities/portfolio-health.md`).**
 **Request:** `{timeframe}`
 **Response:** `{"report": str}`
 **External call:** Groq (`openai/gpt-oss-120b`, falls back to `openai/gpt-oss-20b` on failure).

@@ -1,7 +1,7 @@
 # Capability: Portfolio Health
 
 ## What It Does
-Answers "which stock should I hold vs. sell" and "am I diversified" for a user's existing manually-entered portfolio — weighted score aggregation plus a sector-concentration diversification metric, with an optional LLM-generated narrative report naming the worst-performing holdings.
+Shows which holdings are strongest and weakest and answers "am I diversified" for a user's existing manually-entered portfolio — weighted score aggregation plus a sector-concentration diversification metric, with an optional LLM-generated narrative report naming the worst-performing holdings.
 
 ## Inputs
 | Input | Type | Source | Required |
@@ -31,14 +31,18 @@ Answers "which stock should I hold vs. sell" and "am I diversified" for a user's
   Diversification Score = 100 × (1 - (HHI - 0.10) / (1.0 - 0.10)), clipped to 0-100
   ```
 - A stock with no Sentiment data ("Not Available") is excluded from the Sentiment portion of the weighted average only — its absence does not penalize or drag down the other weights
-- **Bottleneck Report is the one deliberate, single exception to the platform-wide never-say-buy/sell rule** — it is explicitly permitted to use hold/sell framing
+- **The Bottleneck Report is NOT an exception to the never-say-buy/sell rule any more (owner decision 2026-12-19: buy, sell, avoid and invest wording is not allowed anywhere in Finwerse).** The former single exception is removed. The report must be descriptive: what is weak and why, what to watch, and no instruction to buy, sell, exit, add, hold or avoid. **The shipped system prompt still permits hold/sell framing and must be rewritten in a later code change (spec'd 2026-12-19, not built; Known Gap below).**
 - Holdings are sorted worst-to-best by overall score in the response (Serial Position Effect — worst issues seen first)
 
 ## Success Criteria
 - [x] `GET /portfolio/health?timeframe=...` returns correct weighted scores excluding Sentiment-absent stocks from that one average only
 - [x] Diversification score matches the documented HHI formula (verified against `compute_portfolio_health` in `routers/health.py`)
 - [x] Empty portfolio returns an all-zero response, not a 4xx/5xx
-- [x] Bottleneck Report is the only endpoint in the product whose system prompt explicitly permits hold/sell language
+- [x] (as shipped, superseded 2026-12-19) Bottleneck Report is the only endpoint in the product whose system prompt explicitly permits hold/sell language
+- [ ] **Acceptance criterion for the rewrite (spec'd 2026-12-19, not built):** the Bottleneck Report's system prompt no longer permits buy/sell/avoid/invest framing, and the same deterministic banned-wording check used on chatbot answers (`spec/agent.md` node 13) finds none of the banned words in the report's output across a test set of portfolios (including all-weak, all-strong, one-holding and empty portfolios), with a real Groq call.
+
+## Known Gap, found 2026-12-19 — Bottleneck Report wording (spec'd, not built)
+Owner decision 2026-12-19: no buy/sell/avoid/invest wording anywhere in Finwerse; the Bottleneck Report's former exception is removed. **Build task (`apps/api`, `routers/health.py`):** rewrite the report's prompt to descriptive wording (what is weak and why, what to watch; no instruction to buy, sell, exit, add, hold or avoid) and add the wording check to its output path. Until done, the shipped report still uses hold/sell language and the gap stands. Because no banned wording will remain, the report may be handed off into the Ask AI chat (`spec/ui.md`, `ask-ai-chatbot.md` C9): the agent treats it as ordinary context and its own answer still passes its own wording check.
 
 ## Known Gaps / Future Work (mobile Health redesign, 2026-08-25)
 

@@ -103,7 +103,7 @@ Each card has these fields (the file serialisation is chosen at build):
 | **O. Basics** | Short, Medium and Long timeframes and why they are fixed; market cap classes; bull and bear; candle anatomy; what a score band colour means; the standing statement that scores describe past patterns and are not a recommendation | Today |
 
 ## Standing Platform Rules
-1. No buy / sell / avoid / invest wording in card text (rule 1; the Bottleneck Report exception does not apply to cards).
+1. No buy / sell / avoid / invest wording in card text (rule 1; there is no exception anywhere since 2026-12-19, C9). Cards for the Bottleneck Report items (group J) describe what each item means, not what to do.
 2. Score bands use -100..100 and Red under 40, Amber 41-65, Green 66-100 (rule 2); probability scale: `ask-ai-chatbot.md` C3.
 3. Timeframes are the three fixed buckets only (rule 3).
 4. Rules 4 and 5 are replaced by the request-time work policy (`spec/roadmap.md`); cards exist precisely so numbers shown are always explained.

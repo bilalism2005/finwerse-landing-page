@@ -37,11 +37,13 @@ harness/patterns/agentic-ai.md      ← pattern catalogue, with finwerse's actua
 
 ## Standing Platform Rules (from `spec/roadmap.md` — repeated here because they're easy to violate by accident)
 
-1. Never use buy/sell/avoid/invest as a direct recommendation anywhere — except Portfolio Health's Bottleneck Report, a deliberate single exception.
-2. All scores -100 to +100, same color bands everywhere (Red <40, Amber 41-65, Green 66-100).
+> Rules 1, 2, 4 and 5 were changed by the owner on 2026-12-19 (see `spec/roadmap.md` → "Standing rule changes decided by the owner on 2026-12-19"). Sai Krishna reviews these changes in the staging→main PR.
+
+1. Never use buy/sell/avoid/invest wording as a recommendation **anywhere, with no exception.** The former single exception (Portfolio Health's Bottleneck Report) was removed on 2026-12-19; that report is being rewritten in descriptive wording until then it remains a tracked gap.
+2. All scores -100 to +100, same color bands everywhere (Red <40, Amber 41-65, Green 66-100) — **except** the two new probability scores (profit, beat Nifty 50), which are 0–100 with their own colour bands and replace the technical score only once their models are trained and validated. Until then every score stays as it is today.
 3. Three fixed holding-period buckets everywhere: Short (7-30 days), Medium (1-4 months), Long (4-12 months).
-4. Raw data (scores, indicator states, filing text, tweets, articles) is backend reasoning material only — user-facing output is the plain-language conclusion, not the numbers, unless explicitly asked.
-5. **No live computation at request time, anywhere.** All heavy computation happens on the daily batch (Render cron, 3:45 PM IST / 10:15 UTC weekdays). If a feature seems to need a live score, the batch job's output is missing a field — that's the fix, not an inline computation.
+4. Real numbers may be shown to users, **always together with a plain-language explanation of what they mean** (replaces the old "raw data is backend-only" rule).
+5. **Request-time work policy** (replaces "no live computation at request time"). Scores, indicators, probability scores and ranked lists are still computed by the daily batch (Render cron, 3:45 PM IST / 10:15 UTC weekdays). The Ask AI agent may fetch live data (price, news) and do small bounded calculations at request time, but only inside the budgets, caches, rate limits, circuit breakers and write-back queue defined in `spec/architecture.md`; request code never writes directly into batch-owned tables.
 
 ## Known Gaps (tracked deliberately — don't silently "fix" these without surfacing the decision first)
 
