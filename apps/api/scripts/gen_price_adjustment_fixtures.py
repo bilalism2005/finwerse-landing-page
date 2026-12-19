@@ -36,6 +36,11 @@ CASES = {
     "INDIAGLYCO": [date(2026, 9, 2)],
     "HPAL": [date(2024, 2, 5)],
     "SIGMA": [date(2022, 10, 7)],
+    "RADIOCITY": [date(2020, 3, 12)],
+    "CUB": [date(2017, 7, 13)],
+    "RUCHIRA": [date(2022, 10, 10)],
+    "ANUP": [date(2024, 4, 23)],
+    "MHRIL": [date(2017, 7, 10), date(2021, 9, 8)],
 }
 SPLIT_LIKE = re.compile(r"split|splt|sub-?\s*division|face value|consolidation|bonus", re.I)
 

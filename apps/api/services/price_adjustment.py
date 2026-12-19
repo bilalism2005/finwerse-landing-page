@@ -23,7 +23,11 @@ import pandas as pd
 # ---------------------------------------------------------------- constants (one place)
 # Open Decision 6: starting values, named code constants (not env vars).
 SEAM_WINDOW_DAYS = 30            # calendar days each side of the ex-date
-SEAM_TOLERANCE = 0.08            # relative, around the expected factor
+SEAM_TOLERANCE = 0.08            # relative; ONLY for a seam within SEAM_TOL_NEAR_DAYS of the ex-date
+SEAM_TOL_NEAR_DAYS = 1           # calendar days |seam_date - ex_date| that count as "near"
+SEAM_TOLERANCE_FAR = 0.03        # relative; any seam farther from the ex-date must be nearly exact
+SEAM_AFTER_EX_MAX_DAYS = 2       # a seam more than this many days AFTER the ex-date is rejected
+MIN_ADJUST_IMPACT_LN = 0.15      # |ln(expected_factor)| below this (factor above ~0.861) is never applied: mild_factor
 SEAM_MAX_GAP_DAYS = 5            # continuity gate: calendar days between the seam pair t-1 and t
 VOLUME_FLAG_BAND = (0.5, 2.0)    # volume ratio outside these multiples of 1/factor is FLAGGED, never blocks
 VOLUME_INCONSISTENT_WARN_SHARE = 0.5   # WARNING when flagged groups exceed this share of applied groups
@@ -49,6 +53,8 @@ APPLIED, NO_SEAM, QUARANTINED, IGNORED = "applied", "no_seam", "quarantined", "i
 NO_MATCHING_SEAM = "no_matching_seam"
 AMBIGUOUS_SEAM = "ambiguous_seam"
 GAP_IN_CANDLES = "gap_in_candles"
+SEAM_AFTER_EX_DATE = "seam_after_ex_date"
+MILD_FACTOR = "mild_factor"
 NOT_PERSISTENT = "not_persistent"
 AWAITING_PERSISTENCE = "awaiting_persistence"
 UNSUPPORTED_TYPE = "unsupported_type"
@@ -310,20 +316,33 @@ def _as_day(d: date) -> np.datetime64:
     return np.datetime64(d, "D")
 
 
-def _seam_candidates(dates, close, ex_date: date, factor: float) -> List[Tuple[int, float]]:
-    """Positions t (candle on the post-seam basis) whose close ratio to the previous stored candle
-    is within SEAM_TOLERANCE of `factor`, for candles dated within SEAM_WINDOW_DAYS of ex_date."""
+def _seam_candidates(dates, close, ex_date: date, factor: float):
+    """(valid, late): positions t (candle on the post-seam basis) whose close ratio to the previous
+    stored candle matches `factor`, for candles dated within SEAM_WINDOW_DAYS of ex_date.
+
+    valid: seam at most SEAM_AFTER_EX_MAX_DAYS after the ex-date, within SEAM_TOLERANCE when
+    |seam - ex| <= SEAM_TOL_NEAR_DAYS, else within the tighter SEAM_TOLERANCE_FAR.
+    late: seam more than SEAM_AFTER_EX_MAX_DAYS after the ex-date, looked for at SEAM_TOLERANCE only
+    so the lookalike can be rejected (quarantined seam_after_ex_date) instead of passing silently."""
     if len(close) < 2:
-        return []
+        return [], []
     lo = _as_day(ex_date - timedelta(days=SEAM_WINDOW_DAYS))
     hi = _as_day(ex_date + timedelta(days=SEAM_WINDOW_DAYS))
     prev, cur = close[:-1], close[1:]
     with np.errstate(divide="ignore", invalid="ignore"):
         ratio = cur / prev
-    in_window = (dates[1:] >= lo) & (dates[1:] <= hi)
-    valid = np.isfinite(ratio) & (prev > 0) & (cur > 0)
-    match = in_window & valid & (np.abs(ratio / factor - 1.0) <= SEAM_TOLERANCE)
-    return [(int(i) + 1, float(ratio[i])) for i in np.flatnonzero(match)]
+    seam = dates[1:]
+    in_window = (seam >= lo) & (seam <= hi)
+    valid_px = np.isfinite(ratio) & (prev > 0) & (cur > 0)
+    err = np.abs(ratio / factor - 1.0)
+    offset = (seam - _as_day(ex_date)) / np.timedelta64(1, "D")      # + = after the ex-date
+    near = np.abs(offset) <= SEAM_TOL_NEAR_DAYS
+    late = offset > SEAM_AFTER_EX_MAX_DAYS
+    ok = in_window & valid_px
+    valid_m = ok & ~late & np.where(near, err <= SEAM_TOLERANCE, err <= SEAM_TOLERANCE_FAR)
+    late_m = ok & late & (err <= SEAM_TOLERANCE)
+    return ([(int(i) + 1, float(ratio[i])) for i in np.flatnonzero(valid_m)],
+            [(int(i) + 1, float(ratio[i])) for i in np.flatnonzero(late_m)])
 
 
 def _volume_evidence(volume, t: int, factor: float) -> Tuple[Optional[float], bool, bool]:
@@ -398,8 +417,17 @@ def evaluate_stock(candles: pd.DataFrame, rows: Sequence[ActionRow]) -> StockEva
         if poisoned:
             groups.append(GroupResult(ex_date, tuple(idxs), factor, RowResult(QUARANTINED, UNPARSEABLE_SUBJECT)))
             continue
-        cands = _seam_candidates(dates, close, ex_date, factor)
-        if not cands:
+        if abs(math.log(factor)) < MIN_ADJUST_IMPACT_LN:
+            # Too close to 1: the seam cannot be told from an ordinary bad day, so never apply (no seam search).
+            groups.append(GroupResult(ex_date, tuple(idxs), factor, RowResult(QUARANTINED, MILD_FACTOR)))
+            continue
+        cands, late = _seam_candidates(dates, close, ex_date, factor)
+        if not cands and late:
+            # A provider only adjusts history retroactively: a lookalike AFTER the action is something else.
+            seam_date = candles.index[late[0][0]].date() if len(late) == 1 else None
+            ratio = late[0][1] if len(late) == 1 else None
+            groups.append(GroupResult(ex_date, tuple(idxs), factor, RowResult(QUARANTINED, SEAM_AFTER_EX_DATE, seam_date, ratio)))
+        elif not cands:
             groups.append(GroupResult(ex_date, tuple(idxs), factor, RowResult(NO_SEAM, NO_MATCHING_SEAM)))
         elif len(cands) > 1:
             groups.append(GroupResult(ex_date, tuple(idxs), factor, RowResult(QUARANTINED, AMBIGUOUS_SEAM)))

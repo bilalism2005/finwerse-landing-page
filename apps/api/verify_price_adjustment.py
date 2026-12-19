@@ -11,11 +11,12 @@ where that differs from the status the revised spec's acceptance list names (rep
 question); the matching `WIDE-TOLERANCE` check shows the gate logic itself on the real pair.
 """
 import json
+import math
 import logging
 import os
 import sys
 import tempfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
 os.environ.setdefault("DATABASE_URL", "postgresql://probe:probe@localhost:5432/probe")
@@ -92,6 +93,22 @@ def status_of(ev, i=0):
 
 def has_move(df, covered=()):
     return len(pa.find_unexplained_moves(df, list(covered), scan_last=None)) > 0
+
+
+# --- seam after the ex-date, and near/far price tolerance (calendar-day series so offsets are exact)
+def jump_series(ratio, n=70, seam=35):
+    days = pd.date_range("2024-01-01", periods=n, freq="D")
+    close = np.where(np.arange(n) < seam, 100.0, 100.0 * ratio)
+    return pd.DataFrame({"open": close, "high": close * 1.001, "low": close * 0.999, "close": close, "volume": 100_000.0},
+                        index=pd.DatetimeIndex(days, name="date")), days[seam].date()
+
+
+def eval_offset(ratio, offset, subject="Bonus 1:1"):
+    d_, seam_d = jump_series(ratio)
+    r_ = pa.evaluate_stock(d_, [row(seam_d - timedelta(days=offset), subject)]).rows[0]   # offset = seam - ex
+    return r_
+
+
 
 
 def nse_date(s):
@@ -216,16 +233,50 @@ check("a short hole (gap <= SEAM_MAX_GAP_DAYS calendar days) does not trip the c
 
 
 # ambiguous: two day pairs of ~x0.5 inside the window
-amb = synth(60, 20, 0.5)
-amb.loc[amb.index[40:], ["open", "high", "low", "close"]] *= 0.5
-amb.loc[amb.index[40:], "volume"] *= 2
+amb = synth(60, 22, 0.5)
+amb.loc[amb.index[28:], ["open", "high", "low", "close"]] *= 0.5
+amb.loc[amb.index[28:], "volume"] *= 2
 r = pa.evaluate_stock(amb, [row(day(amb, 30), "Bonus 1:1")]).rows[0]
 check("two matching day pairs in the window -> quarantined ambiguous_seam", (r.status, r.reason) == ("quarantined", "ambiguous_seam"))
 
 noisy = synth(80, 40, 10 / 11, sigma=0.04, seed=3)
 rn = pa.evaluate_stock(noisy, [row(day(noisy, 40), "Bonus 1:10")]).rows[0]
-check("Bonus 1:10 (factor 0.909) on an ordinarily noisy series -> quarantined ambiguous_seam (expected v1 behaviour)",
-      (rn.status, rn.reason) == ("quarantined", "ambiguous_seam"))
+check("Bonus 1:10 (factor 0.909) on an ordinarily noisy series -> quarantined mild_factor (no seam search, no seam fields)",
+      (rn.status, rn.reason) == ("quarantined", "mild_factor") and rn.seam_date is None and rn.observed_price_ratio is None
+      and rn.applied_factor is None)
+
+
+def fv(old, new):
+    return f"Face Value Split (Sub-Division) - From Rs {old}/- Per Share To Rs {new}/- Per Share"
+
+
+d86, s86 = jump_series(0.86)
+d87, s87 = jump_series(0.87)
+check("boundary: factor 0.86 (|ln| = 0.151) is allowed and applied on a clean seam", pa.evaluate_stock(d86, [row(s86, fv(100, 86))]).rows[0].status == "applied")
+r87 = pa.evaluate_stock(d87, [row(s87, fv(100, 87))]).rows[0]
+check("boundary: factor 0.87 (|ln| = 0.139) -> quarantined mild_factor even on a clean seam", (r87.status, r87.reason) == ("quarantined", "mild_factor"))
+d116, s116 = jump_series(1.16)
+d117, s117 = jump_series(1.17)
+check("a consolidation is judged by |ln factor| too: 1.16 -> mild_factor, 1.17 -> applied",
+      pa.evaluate_stock(d116, [row(s116, fv(100, 116))]).rows[0].reason == "mild_factor"
+      and pa.evaluate_stock(d117, [row(s117, fv(100, 117))]).rows[0].status == "applied")
+check("the mild_factor gate runs before the seam search: even with no seam at all the status is quarantined, not no_seam",
+      pa.evaluate_stock(jump_series(1.0)[0], [row(date(2024, 2, 5), "Bonus 1:10")]).rows[0].reason == "mild_factor")
+
+check("seam +2 days after the ex-date (SEAM_AFTER_EX_MAX_DAYS) is still allowed", eval_offset(0.5, 2).status == "applied")
+r3 = eval_offset(0.5, 3)
+check("seam +3 days after the ex-date -> quarantined seam_after_ex_date, seam_date recorded", (r3.status, r3.reason) == ("quarantined", "seam_after_ex_date") and r3.seam_date is not None)
+check("seam -30 days (provider adjusted early) is allowed", eval_offset(0.5, -30).status == "applied")
+check("near tolerance: seam on the ex-date and 1 day either side accept a 7% error (8%)",
+      all(eval_offset(0.5 * 1.07, o).status == "applied" for o in (0, 1, -1)))
+check("far tolerance: the same 7% error at -2 days or +2 days is NO match (3%)", all(eval_offset(0.5 * 1.07, o).status == "no_seam" for o in (-2, 2, -10)))
+check("far tolerance accepts 2.5% and rejects 3.5% at -10 days", eval_offset(0.5 * 1.025, -10).status == "applied" and eval_offset(0.5 * 1.035, -10).status == "no_seam")
+check("near tolerance rejects 9% at the ex-date", eval_offset(0.5 * 1.09, 0).status == "no_seam")
+d2, seam2 = jump_series(0.5)
+d2.loc[d2.index[45:], ["open", "high", "low", "close"]] *= 0.5          # a second x0.5 move 10 days AFTER the first
+r_ = pa.evaluate_stock(d2, [row(seam2, "Bonus 1:1")]).rows[0]
+check("a late lookalike (+10 days) does not hide or spoil a valid seam on the ex-date: the group is applied at the valid seam",
+      r_.status == "applied" and r_.seam_date == seam2)
 
 # compound group on one ex-date
 comp = synth(60, 30, 0.1 * 10 / 23)
@@ -247,8 +298,8 @@ evt = pa.evaluate_stock(tw, [row(day(tw, 20), "Face Value Split - From Rs 10/- T
 check("two separate groups both apply and their factors multiply on the oldest candles",
       [g.result.status for g in evt.groups] == ["applied", "applied"]
       and close_to(pa.adjust_ohlcv(tw, evt.applied_groups()).close.iloc[0], tw.close.iloc[0] * 0.05))
-half = synth(60, 30, 0.5)
-sh = pa.evaluate_stock(half, [row(day(half, 25), "Bonus 1:1"), row(day(half, 35), "Bonus 1:1")])
+half, hseam = jump_series(0.5)
+sh = pa.evaluate_stock(half, [row(hseam - timedelta(days=2), "Bonus 1:1"), row(hseam + timedelta(days=3), "Bonus 1:1")])
 check("two groups resolving to the same seam candle are both quarantined (no double adjustment)",
       [g.result.reason for g in sh.groups] == ["ambiguous_seam", "ambiguous_seam"] and not sh.applied_groups())
 dupe = pa.evaluate_stock(raw, [row(ex, "Bonus 1:1"), row(ex, " bonus 1:1 ")])
@@ -410,12 +461,14 @@ check("VINNY: the unmatched -93.7% on 2023-02-27 is detected too (no covering ro
 check("VINNY: both event dates are flagged for training exclusion",
       {date(2023, 2, 9), date(2023, 2, 27)} <= set(pa.quarantine_event_dates(rows, ev.rows, det)))
 # VINNY with the tolerance widened, to show the continuity gate on the real pair
-saved_tol = pa.SEAM_TOLERANCE
-pa.SEAM_TOLERANCE = 0.5
+saved_tol = (pa.SEAM_TOLERANCE, pa.SEAM_TOLERANCE_FAR, pa.SEAM_AFTER_EX_MAX_DAYS)
+pa.SEAM_TOLERANCE, pa.SEAM_TOLERANCE_FAR, pa.SEAM_AFTER_EX_MAX_DAYS = 0.5, 0.5, 5   # the pair is +3 days after the ex-date
 evw = pa.evaluate_stock(df, rows)
-pa.SEAM_TOLERANCE = saved_tol
-check("VINNY WIDE-TOLERANCE (0.5, test only): the same pair would be quarantined gap_in_candles at seam 2023-02-27",
-      (evw.groups[0].result.status, evw.groups[0].result.reason, evw.groups[0].result.seam_date) == ("quarantined", "gap_in_candles", date(2023, 2, 27)))
+pa.SEAM_TOLERANCE, pa.SEAM_TOLERANCE_FAR, pa.SEAM_AFTER_EX_MAX_DAYS = saved_tol
+evl = pa.evaluate_stock(df, rows)
+check("VINNY WIDE-TOLERANCE (0.5/0.5 and SEAM_AFTER_EX_MAX_DAYS=5, test only): the same pair would be quarantined gap_in_candles at seam 2023-02-27",
+      (evw.groups[0].result.status, evw.groups[0].result.reason, evw.groups[0].result.seam_date) == ("quarantined", "gap_in_candles", date(2023, 2, 27))
+      and evl.groups[0].result.status == "no_seam")
 
 df, rows, ev, adj = case("INDIAGLYCO")
 check("INDIAGLYCO: Demerger -> quarantined unsupported_type", len(rows) == 1 and (ev.rows[0].status, ev.rows[0].reason) == ("quarantined", "unsupported_type"))
@@ -428,6 +481,42 @@ for sym, when in (("HPAL", date(2024, 2, 5)), ("SIGMA", date(2022, 10, 7))):
     check(f"{sym}: no NSE split row near the date -> detector quarantines the move (unexplained_move)",
           len([r for r in rows if r.adjusting]) == 0 and len(det) == 1 and det[0].ex_date == when and det[0].reason == "unexplained_move")
     check(f"{sym}: scoring unchanged (adjusted IS stored) and event date flagged", adj is df and when in pa.quarantine_event_dates(rows, ev.rows, det))
+
+# the seam-after-ex-date and near/far tolerance gates on real stored candles
+def seam_offset_and_error(sym):
+    df_, rows_, ev_, _ = case(sym)
+    g = [g_ for g_ in ev_.groups if g_.result.seam_date][0]
+    return g, (g.result.seam_date - g.ex_date).days, g.result.observed_price_ratio / g.expected_factor - 1
+
+
+gR, offR, errR = seam_offset_and_error("RADIOCITY")
+check("RADIOCITY (bonus 1:4 = 0.8, ex 2020-03-12): the March-2020 crash pair 2020-03-19 (+7 days, 7.1% off) is quarantined seam_after_ex_date, never applied",
+      gR.result.status == "quarantined" and gR.result.reason == "seam_after_ex_date" and offR == 7 and abs(errR - 0.0706) < 0.002
+      and gR.result.applied_factor is None and not case("RADIOCITY")[2].applied_groups())
+dfR, rowsR, evR, adjR = case("RADIOCITY")
+check("RADIOCITY: adjusted series is the stored series, event date 2020-03-19 flagged",
+      adjR is dfR and date(2020, 3, 19) in pa.quarantine_event_dates(rowsR, evR.rows))
+for sym, exp_off, exp_err, label in (("TDPOWERSYS", -6, 0.0244, "-6 days, 2.4%"), ("CORDELIA", -7, 0.0083, "-7 days, 0.8%"),
+                                     ("ANUP", -22, 0.0005, "-22 days, 0.0%"), ("TECHM", 0, 0.048, "same day, 4.8%"),
+                                     ("KRITIKA", 0, 0.0154, "same day, 1.5%"), ("ARTEMISMED", 0, -0.0492, "same day, -4.9%")):
+    g_, off_, err_ = seam_offset_and_error(sym)
+    check(f"{sym} stays applied ({label}): offset {off_}d, error {err_:+.4f}", g_.result.status == "applied" and off_ == exp_off and abs(err_ - exp_err) < 0.002)
+mh = [g_ for g_ in case("MHRIL")[2].groups if g_.ex_date == date(2021, 9, 8)][0]
+check("MHRIL (bonus 1:2, ex 2021-09-08) stays applied: same day, 5.1% off, inside the near tolerance (8%)",
+      mh.result.status == "applied" and mh.result.seam_date == date(2021, 9, 8) and abs(mh.result.observed_price_ratio / mh.expected_factor - 1 - 0.0506) < 0.002)
+
+for sym in ("CUB", "RUCHIRA"):
+    g_ = case(sym)[2].groups
+    g_ = [x for x in g_ if x.ex_date in (date(2017, 7, 13), date(2022, 10, 10))][0]
+    check(f"{sym} (factor {g_.expected_factor:.3f}) ends quarantined mild_factor with no seam fields, never applied",
+          (g_.result.status, g_.result.reason) == ("quarantined", "mild_factor") and g_.result.seam_date is None
+          and g_.result.applied_factor is None and abs(abs(math.log(g_.expected_factor)) - 0.0953) < 0.001)
+check("previously applied real cases all have |ln factor| >= 0.15 (MHRIL 0.667, ANUP 0.5, KRITIKA 0.333, TDPOWERSYS 0.5, ...)",
+      all(abs(math.log(g_.expected_factor)) >= pa.MIN_ADJUST_IMPACT_LN
+          for sym in ("TECHM", "TDPOWERSYS", "CORDELIA", "ARTEMISMED", "KRITIKA", "ANUP", "MHRIL")
+          for g_ in case(sym)[2].groups if g_.result.status == "applied"))
+check("RADIOCITY stays quarantined seam_after_ex_date (factor 0.8 passes the mild gate)",
+      case("RADIOCITY")[2].groups[0].result.reason == "seam_after_ex_date")
 
 # truncated real series: persistence gate re-evaluation on real data
 df, rows, ev, adj = case("TECHM")
