@@ -142,7 +142,7 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 **Request:** `{query: str, history: [{role, content}]}`
 **Response:** `text/plain` streamed response (the mobile app currently waits for the whole text).
 **External call:** Groq, two-node pattern (routing → tool execution → synthesis).
-**Transition (Open Decision `ask-ai-chatbot.md` C21):** keep it unchanged until the app version that uses `/chat/*` has shipped; then require login on it; then remove it after a notice period. Its text-stream behaviour is not carried into the new contract: the new endpoint sends typed server-sent events, holds history on the server, and takes no `history` field.
+**Retirement (C21, closed 2026-12-19): no transition period.** The endpoint is removed in the same release in which the new chatbot replaces it and the app changes. An app build without the new chat then calls a route that no longer exists and receives `404`/`410` (the build returns `410 Gone` with `{"detail": "Ask AI has been updated. Please update the app."}` from a stub route if the owner wants a clean message; Assumed); the app shows its own plain message (`spec/ui.md`: "Ask AI is being updated. Please update the app to keep using it.") instead of a raw error, which only works for app versions that already contain that handling, so older builds will simply show their existing "Sorry, I encountered an error" message until updated. Until that release, the endpoint is unchanged. Its text-stream behaviour is not carried into the new contract: the new endpoint sends typed server-sent events, holds history on the server, and takes no `history` field.
 
 ## Ask AI chatbot (rebuild) — spec'd 2026-12-19, not built
 
@@ -201,7 +201,7 @@ There is no `history` field: history is held on the server.
 | read endpoints (`/chat/threads*`, `/chat/profile`, `/chat/consent`) | 60 per minute per user |
 
 ### `POST /chat/confirm` (auth required, server-sent events)
-**Purpose:** Answer a `confirm` card: execute or cancel the proposed action. Only this endpoint confirms an action (typed text never does; C16).
+**Purpose:** Answer a `confirm` card by a tap: execute or cancel the proposed action. A typed "yes" is the other way to confirm (C16, closed): it is sent as an ordinary `/chat/stream` message and the agent treats it as a confirmation only under the safeguards in `ask-ai-chatbot.md` rule 21a (within 15 minutes, one pending action, exactly "yes" or "confirm"); this endpoint records `confirmed_via = tapped`, the typed path records `typed`.
 **Request:** `{thread_id: UUID, pending_id: UUID, action_id: UUID, confirmation_token: string, decision: "confirm" | "cancel"}`.
 **Response `200`:** the same event stream as `/chat/stream` (`tool_status`, a short result sentence as `token`, `done`; or `error`). The action runs at most once (idempotency key); a repeat returns the stored result without re-executing.
 **Error cases:** `404` not the caller's; `410 pending_expired` (older than 15 minutes, already used, or token invalid); `422` bad shape; `429`.

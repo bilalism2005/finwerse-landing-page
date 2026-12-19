@@ -219,7 +219,7 @@ Seven new tables for the rebuilt Ask AI chatbot (`spec/agent.md`, `spec/capabili
 | `chat_messages` | message | `id`, `thread_id` (FK, cascade delete), `user_id`, `role` (`user`\|`assistant`), `kind` (`text`\|`choices`\|`confirm`), `content`, `payload` JSONB (choice options, confirmation card), `run_id`, `client_message_id` (unique per user, double-tap safety), `created_at` | the agent |
 | `chat_runs` | question (the query log) | `id` (= trace id), `user_id` (nullable after retention/deletion), `user_pseudo_id`, `thread_id`, scrubbed `query_text`/`answer_text`, `primary_intent`, `intents`, `stock_symbols`, `tools_used`, `fallback_types`/`fallbacks_used`, `gaps`, `missing_cards`, `verifier`/`verifier_issue_codes`, `models`, `cost_usd`, `latency_ms`/`latency_by_node`, `error_codes`, `interrupt`/`pause_resolution`, `outcome`, `improvement_consent`, `prompt_version`/`graph_version`/`cards_version`, `created_at`, `content_deleted_at` | the agent |
 | `chat_feedback` | rating of an assistant message | `run_id`, `message_id`, `user_id`, `rating` (`up`\|`down`), `reason_code`, scrubbed `reason_text`; unique per (message, user) | `POST /chat/feedback` |
-| `chat_actions` | proposed write action (audit) | `id`, `user_id`, `thread_id`, `run_id`, `action_type`, `params`, `summary`, `status`, `idempotency_key` (unique per user), `confirmation_token_hash`, `proposed_at`, `expires_at`, `decided_at`, `executed_at`, `result`, `error_code` | the agent / confirmation endpoint |
+| `chat_actions` | proposed write action (audit) | `id`, `user_id`, `thread_id`, `run_id`, `action_type`, `params`, `summary`, `status`, `idempotency_key` (unique per user), `confirmation_token_hash`, `confirmed_via` (`tapped`\|`typed`), `proposed_at`, `expires_at`, `decided_at`, `executed_at`, `result`, `error_code` | the agent / confirmation endpoint |
 | `user_profiles` | user | `user_id` PK, `usual_horizon`, `risk_comfort`, `watchlist` (symbols), `language`, `setting_sources` JSONB, `notice_version_accepted`, `notice_accepted_at`, `improvement_consent`, `improvement_consent_version`, `improvement_consent_at` | the agent (from what the user states or confirms) and the consent/profile endpoints |
 | `ingest_queue` | item to write back | `kind` (`news_article`\|`filing`\|`other`), `stock_symbol`, `idempotency_key` (source URL or key; unique with `kind`), `payload` JSONB, `status`, `attempts`, `last_error`, `created_at`, `processed_at` | the agent appends; the daily job (or a small worker, `ask-ai-chatbot.md` C17) processes |
 
@@ -470,6 +470,7 @@ CREATE TABLE IF NOT EXISTS chat_actions (
     status                   text        NOT NULL DEFAULT 'proposed',
     idempotency_key          text        NOT NULL,
     confirmation_token_hash  text        NOT NULL,
+    confirmed_via            text        NULL,
     proposed_at              timestamptz NOT NULL DEFAULT now(),
     expires_at               timestamptz NOT NULL,
     decided_at               timestamptz NULL,
@@ -477,7 +478,8 @@ CREATE TABLE IF NOT EXISTS chat_actions (
     result                   jsonb       NULL,
     error_code               text        NULL,
     CONSTRAINT chat_actions_type_chk CHECK (action_type IN
-        ('add_holding','edit_holding','remove_holding','create_alert','delete_alert')),
+        ('add_holding','edit_holding','remove_holding','record_sale','create_alert','edit_alert','delete_alert')),
+    CONSTRAINT chat_actions_via_chk CHECK (confirmed_via IS NULL OR confirmed_via IN ('tapped','typed')),
     CONSTRAINT chat_actions_status_chk CHECK (status IN
         ('proposed','confirmed','executed','cancelled','expired','failed')),
     CONSTRAINT chat_actions_idem_uq UNIQUE (user_id, idempotency_key)
