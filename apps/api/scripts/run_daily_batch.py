@@ -16,6 +16,19 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 def run():
+    from services import rescore_mode
+    if rescore_mode.mode_active():
+        # Manual re-score mode (price-adjustment rules 45-50): any day, pending stocks only.
+        db = SessionLocal()
+        try:
+            code = rescore_mode.run_rescore_pending(db, BatchProcessor(db))
+        except Exception as e:
+            logger.error(f"BATCH_MODE=rescore_pending failed: {e}")
+            code = 1
+        finally:
+            db.close()
+        sys.exit(code)
+
     # 1. Check if today is a trading day
     today = date.today()
     if not is_market_open(today):

@@ -34,11 +34,11 @@ from sqlalchemy.dialects import postgresql
 import models
 import services.batch_processor as bpmod
 from services import adjustment_stage as st
-from services import batch_jobs, tail_mode
+from services import batch_jobs, rescore_mode, tail_mode
 from services import price_adjustment as pa
 from services.batch_processor import BatchProcessor, JOB_COMBINED, Plan, StockSnapshot, StockTimer, is_fresh
 from services.batch_runs import JOB_NEWS, JOB_PRICES
-from services.scoring import compute_historical_technical_scores, recombine_safety_scores
+from services.scoring import compute_historical_technical_scores, compute_overall_score, recombine_safety_scores
 
 failures = []
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -67,7 +67,7 @@ class Capture(logging.Handler):
 
 
 cap = Capture()
-for name in ("services.adjustment_stage", "services.batch_processor", "services.batch_jobs", "services.corporate_actions_sync"):
+for name in ("services.adjustment_stage", "services.batch_processor", "services.batch_jobs", "services.corporate_actions_sync", "services.rescore_mode"):
     lg = logging.getLogger(name)
     lg.setLevel(logging.DEBUG)
     lg.addHandler(cap)
@@ -279,6 +279,7 @@ class FakeDB:
         self.max_candle = SimpleNamespace(date=candle_rows[-1][0])
         self.bulk, self.updates, self.executed = [], [], []
         self.commits = self.rollbacks = 0
+        self._score_snapshot = None
 
     def query(self, *ents):
         return FakeQuery(self, ents)
@@ -319,7 +320,13 @@ class FakeDB:
                 else:
                     for col, pname in set_pairs:
                         setattr(self.score_row, col, params[pname])
-            self.store._op("stock_scores_upsert", apply)
+            # Applied immediately (a transaction sees its own writes, which Job B's stage relies on in
+            # re-score mode); the pre-transaction values are restored on rollback.
+            if self._score_snapshot is None:
+                self._score_snapshot = (self.score_row is not None,
+                                        None if self.score_row is None else {c.name: getattr(self.score_row, c.name) for c in models.StockScore.__table__.columns})
+            apply()
+            self.store._op("stock_scores_upsert", lambda: None)
 
     def add(self, obj):
         if isinstance(obj, models.StockScore):
@@ -341,10 +348,19 @@ class FakeDB:
 
     def commit(self):
         self.commits += 1
+        self._score_snapshot = None
         self.store.flush()
 
     def rollback(self):
         self.rollbacks += 1
+        if self._score_snapshot is not None:
+            existed, vals = self._score_snapshot
+            if not existed:
+                self.score_row = None
+            else:
+                for k, v in vals.items():
+                    setattr(self.score_row, k, v)
+            self._score_snapshot = None
         self.store.discard()
 
     def close(self):
@@ -884,6 +900,397 @@ for flag in (True, False):
     except SystemExit as e:
         code = e.code
     check(f"scripts/run_daily_batch: scoring ran, then sync_failed={flag} -> exit {'1' if flag else 'normally (0)'}", ran == [1] and code == (1 if flag else None))
+
+# ================================================================ 7b. manual re-score mode (BATCH_MODE=rescore_pending)
+print("== BATCH_MODE=rescore_pending ==")
+
+
+def pend(rid, symbol, status="applied", rescored_at=None):
+    return nse_record(rid=rid, symbol=symbol, status=status, rescored_at=rescored_at,
+                      seam_date=SEAM_DATE if status == "applied" else None, applied_factor=F if status == "applied" else None)
+
+
+def rescore_world(extra_records=(), fail=()):
+    recs = [pend(1, "S1"), pend(2, "S2"), pend(3, "S3", rescored_at=NOW), pend(4, "S4", status="no_seam"),
+            pend(5, "S5", rescored_at=NOW)] + list(extra_records)
+    store_ = FakeStore(recs)
+    ctx_ = st.AdjustmentContext(store_, store_.load_actions(None))
+    mappings = [SimpleNamespace(stock_symbol=f"S{i}", angel_token=str(i), news_tier=1, last_news_check=None) for i in range(1, 8)]
+    bp_ = BatchProcessor(MainDB(mappings, {}, {}), session_factory=Sess)
+    bp_.indianapi_client = Boom()
+    seen_ = []
+
+    def impl(mapping, action, timer):
+        assert bp_.rescore_mode and bp_.adjustment is ctx_
+        seen_.append(mapping.stock_symbol)
+        if mapping.stock_symbol in fail:
+            raise RuntimeError("injected")
+        return "SUCCESS"
+    bp_._process_stock_impl = impl
+    bp_.build_run_plan = lambda ms: (_ for _ in ()).throw(AssertionError("IndianAPI plan built in re-score mode"))
+    return bp_, ctx_, seen_
+
+
+nse_calls = []
+import services.corporate_actions_sync as sync_mod
+orig_nse = sync_mod.fetch_nse_actions
+sync_mod.fetch_nse_actions = lambda *a, **k: nse_calls.append(1) or []
+os.environ["BATCH_MODE"] = "rescore_pending"
+check("mode_active reads BATCH_MODE (case/space tolerant); unset or another value -> off",
+      rescore_mode.mode_active() and rescore_mode.mode_active({"BATCH_MODE": " Rescore_Pending "})
+      and not rescore_mode.mode_active({}) and not rescore_mode.mode_active({"BATCH_MODE": "x"}))
+bp_, ctx_, seen_ = rescore_world()
+check("selection: only stocks with an APPLIED row and rescored_at NULL (S3 rescored, S4 no_seam, S5 rescored are excluded)",
+      rescore_mode.pending_symbols(ctx_) == ["S1", "S2"])
+m = len(cap.records)
+store_for_load = ctx_.store
+orig_load_cls = st.AdjustmentContext.load
+st.AdjustmentContext.load = classmethod(lambda cls, db, store=None, scan_last=pa.DETECTOR_RECENT_CANDLES: ctx_)
+lock = SimpleNamespace(acquire=lambda: True, release=lambda: None)
+code = rescore_mode.run_rescore_pending(SimpleNamespace(commit=lambda: None), bp_, guard=lambda db: None, lock=lock)
+check("run (on any day, no market check): exactly the pending stocks are processed, nothing else", sorted(seen_) == ["S1", "S2"] and code == 0)
+check("no provider work: IndianAPI client forbidden and plan never built, NSE sync never called, rescore_mode flag set on the processor",
+      nse_calls == [] and bp_.rescore_mode is True)
+check("the line 'BATCH_MODE=rescore_pending processed=2 failed=0' and one ADJUSTMENT_SUMMARY are logged, WARNING at start",
+      len(cap.since(m, "INFO", "BATCH_MODE=rescore_pending processed=2 failed=0")) == 1
+      and len(cap.since(m, "INFO", "ADJUSTMENT_SUMMARY")) == 1 and len(cap.since(m, "WARNING", "BATCH_MODE=rescore_pending is ACTIVE")) == 1)
+# a failing stock: the rest is processed, exit non-zero
+bp_f, ctx_f, seen_f = rescore_world(fail=("S2",))
+st.AdjustmentContext.load = classmethod(lambda cls, db, store=None, scan_last=pa.DETECTOR_RECENT_CANDLES: ctx_f)
+m = len(cap.records)
+code_f = rescore_mode.run_rescore_pending(SimpleNamespace(commit=lambda: None), bp_f, guard=lambda db: None, lock=lock)
+check("a failing stock: the other stock is still processed, line reports processed=1 failed=1, exit code 1",
+      sorted(seen_f) == ["S1", "S2"] and code_f == 1 and len(cap.since(m, "INFO", "processed=1 failed=1")) == 1)
+# nothing pending: second run processes zero and never starts the processor
+recs_done = [pend(1, "S1", rescored_at=NOW)]
+sd = FakeStore(recs_done)
+ctx_d = st.AdjustmentContext(sd, sd.load_actions(None))
+st.AdjustmentContext.load = classmethod(lambda cls, db, store=None, scan_last=pa.DETECTOR_RECENT_CANDLES: ctx_d)
+bp_d = BatchProcessor(MainDB([], {}, {}), session_factory=Sess)
+bp_d.run = lambda **k: (_ for _ in ()).throw(AssertionError("processor ran with nothing pending"))
+m = len(cap.records)
+check("nothing pending (a second run): exit 0, processed=0 failed=0, the processor never runs",
+      rescore_mode.run_rescore_pending(SimpleNamespace(commit=lambda: None), bp_d) == 0
+      and len(cap.since(m, "INFO", "processed=0 failed=0")) == 1)
+st.AdjustmentContext.load = orig_load_cls
+
+# in-progress detection (no DDL): a fresh `running` batch_runs row refuses, a stale one does not
+class BRDb:
+    """batch_runs rows for the first query, (max technical_computed_at, max computed_at) for the second."""
+
+    def __init__(self, rows, latest=(None, None)):
+        self.rows, self.latest, self.commits = rows, latest, 0
+
+    def query(self, *a):
+        outer = self
+
+        class Q:
+            def filter(_, *x):
+                return _
+
+            def all(_):
+                return outer.rows
+
+            def first(_):
+                return outer.latest
+        return Q()
+
+    def commit(self):
+        self.commits += 1
+
+
+def refused(rows, latest=(None, None)):
+    try:
+        rescore_mode.check_no_run_in_progress(BRDb(rows, latest), now=NOW)
+        return False
+    except rescore_mode.RunInProgress:
+        return True
+
+
+check("run in progress: a `running` job with a fresh heartbeat refuses; a stale heartbeat (killed job) or no row does not",
+      refused([("prices_technical", date.today(), NOW - timedelta(minutes=2))])
+      and not refused([("prices_technical", date.today(), NOW - timedelta(minutes=40))]) and not refused([]))
+check("S6: stock_scores written within RECENT_WRITE_WINDOW (10 min) refuses (a single-job cron run writes no batch_runs row); older does not",
+      rescore_mode.RECENT_WRITE_WINDOW == timedelta(minutes=10)
+      and refused([], (NOW - timedelta(minutes=3), NOW - timedelta(hours=9))) and refused([], (NOW - timedelta(hours=9), NOW - timedelta(minutes=9, seconds=59)))
+      and refused([], ((NOW - timedelta(minutes=1)).replace(tzinfo=None), None))
+      and not refused([], (NOW - timedelta(minutes=10, seconds=1), NOW - timedelta(days=1))) and not refused([], (None, None)))
+check("check_no_run_in_progress ends its read transaction (commit) and never writes", BRDb([]).commits == 0 and (lambda d: (rescore_mode.check_no_run_in_progress(d, now=NOW), d.commits)[1])(BRDb([])) == 1)
+st.AdjustmentContext.load = classmethod(lambda cls, db, store=None, scan_last=pa.DETECTOR_RECENT_CANDLES: ctx_)
+bp_g, ctx_g, seen_g = rescore_world()
+st.AdjustmentContext.load = classmethod(lambda cls, db, store=None, scan_last=pa.DETECTOR_RECENT_CANDLES: ctx_g)
+m = len(cap.records)
+code_g = rescore_mode.run_rescore_pending(SimpleNamespace(commit=lambda: None), bp_g,
+                                          guard=lambda db: rescore_mode.check_no_run_in_progress(BRDb([("news_safety", date.today(), NOW)]), now=NOW), lock=lock)
+check("another run in progress: exit 1, ERROR logged, nothing processed", code_g == 1 and seen_g == [] and len(cap.since(m, "ERROR", "another run is in progress")) == 1)
+code_l = rescore_mode.run_rescore_pending(SimpleNamespace(commit=lambda: None), bp_g, guard=lambda db: None,
+                                          lock=SimpleNamespace(acquire=lambda: False, release=lambda: None))
+check("another re-score run holding the advisory lock: exit 1, nothing processed", code_l == 1 and seen_g == [])
+st.AdjustmentContext.load = orig_load_cls
+
+# entry scripts
+import database
+import config.holidays
+from scripts import run_batch_news_safety, run_batch_prices_technical, run_daily_batch
+called = []
+orig_rpp = rescore_mode.run_rescore_pending
+rescore_mode.run_rescore_pending = lambda db, processor, **k: called.append("rescore") or 0
+config.holidays.is_market_open = lambda d: False
+database.SessionLocal = lambda: SimpleNamespace(close=lambda: None, rollback=lambda: None)
+bpmod.BatchProcessor = lambda db: SimpleNamespace(adjustment=None)
+run_daily_batch.SessionLocal, run_daily_batch.BatchProcessor, run_daily_batch.is_market_open = database.SessionLocal, bpmod.BatchProcessor, lambda d: False
+for label, fn in (("run_batch_prices_technical", run_batch_prices_technical.run), ("run_daily_batch", run_daily_batch.run)):
+    called.clear()
+    code = "no-exit"
+    try:
+        fn()
+    except SystemExit as e:
+        code = e.code
+    check(f"{label}: BATCH_MODE=rescore_pending on a market-CLOSED day runs the re-score mode and exits with its code", called == ["rescore"] and code == 0)
+database.SessionLocal = lambda: (_ for _ in ()).throw(AssertionError("Job B opened the database in re-score mode"))
+try:
+    run_batch_news_safety.run()
+    codeB = "no-exit"
+except SystemExit as e:
+    codeB = e.code
+check("Job B's script exits at once (code 0, no database access) in this mode", codeB == 0)
+del os.environ["BATCH_MODE"]
+database.SessionLocal = lambda: SimpleNamespace(close=lambda: None, rollback=lambda: None)
+for label, fn in (("run_batch_prices_technical", run_batch_prices_technical.run), ("run_daily_batch", run_daily_batch.run)):
+    called.clear()
+    code = "no-exit"
+    try:
+        fn()
+    except SystemExit as e:
+        code = e.code
+    check(f"{label}: variable UNSET on a closed day keeps the old behaviour (exit 0 'market closed', re-score mode not entered)", called == [] and code == 0)
+rescore_mode.run_rescore_pending = orig_rpp
+sync_mod.fetch_nse_actions = orig_nse
+
+# the real per-stock path in re-score mode (Job A stage + Job B stage, one transaction, no provider calls)
+COMP = {"ROCE": 40.0, "OPM": 20.0, "ROE": 10.0, "Debt to Equity": 60.0}
+
+
+def real_rescore(fail_on=None, break_overall=False):
+    store_ = FakeStore([pend(1, "ABC")], raw_hist_rows=RAW)
+    ctx_ = st.AdjustmentContext(store_, store_.load_actions(None))
+    db_ = FakeDB(store_, candle_rows=RAW, score_row=score_row(technical_computed_at=NOW - timedelta(days=1), technical_status="SUCCESS"),
+                 fund_row=models.StockFundamental(stock_symbol="ABC", pe_ratio=20.0, price_at_fetch=quote_pre,
+                                                  safety_components=json_dumps(COMP), updated_at=fetch_before))
+    bp_ = make_bp(db_, ctx_)
+    bp_.rescore_mode = True
+    bp_.angel_client.jwt_token = None
+    bp_._angel_login = lambda *a, **k: (_ for _ in ()).throw(AssertionError("Angel One login in re-score mode"))
+    store_.fail_on = fail_on
+    orig_overall = bpmod.compute_overall_score
+    if break_overall:
+        bpmod.compute_overall_score = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("overall exploded"))
+    err_ = None
+    try:
+        status_ = bp_._process_stock_impl(snap(), None, StockTimer())
+    except Exception as e:
+        err_ = e
+        db_.rollback()          # what _run_stock_task does
+    finally:
+        bpmod.compute_overall_score = orig_overall
+    return store_, ctx_, db_, status_ if err_ is None else None, err_
+
+
+m = len(cap.records)
+storeR, ctxR, dbR, stR, errR = real_rescore()
+tech_new = {k: getattr(dbR.score_row, f"technical_score_{k}") for k in ("short", "medium", "long")}
+safety_post = run_B(POST, fund(quote_pre * F, fetch_before), None)
+check("re-score of one stock: SUCCESS, no Angel One login/fetch, no IndianAPI, restated + archived, rescored_at set",
+      errR is None and stR == "SUCCESS" and len(storeR.restatements) > 0 and storeR.records[1].rescored_at is not None
+      and ctxR.pending_applied() == [] and ctxR.stats.stocks_rescored == 1)
+check("technical scores = the adjusted series' latest; Safety recombined from stored components on the adjusted series (== always-post-basis world)",
+      all(abs(tech_new[k] - post_scores[-1][k]) < 1e-9 for k in tech_new)
+      and all(abs(getattr(dbR.score_row, f"safety_score_{k}") - safety_post[i]) < 1e-6 for i, k in enumerate(("short", "medium", "long"))))
+check("Overall is recombined consistently with the NEW technical scores (sentiment Not Available -> technical + safety only)",
+      all(abs(getattr(dbR.score_row, f"overall_score_{k}")
+              - compute_overall_score(tech_new[k], getattr(dbR.score_row, f"safety_score_{k}"), None, k)) < 1e-9
+          for k in ("short", "medium", "long"))
+      and dbR.score_row.sentiment_score_short == "Not Available")
+check("computed_at is set (Open Decision 19) and technical_computed_at refreshed, data_status SUCCESS",
+      is_fresh(dbR.score_row.computed_at, datetime.now(timezone.utc), timedelta(minutes=1))
+      and is_fresh(dbR.score_row.technical_computed_at, datetime.now(timezone.utc), timedelta(minutes=1)) and dbR.score_row.data_status == "SUCCESS")
+check("all of the stock's writes were ONE committed transaction (evaluation, archive, update, technical upsert, rescored_at)",
+      len(storeR.batches) == 1 and {"archive_hist", "update_hist", "stock_scores_upsert", "mark_rescored"} <= set(storeR.batches[0]))
+check("no news ingestion and no fundamentals/api_usage write: nothing but score/history rows touched",
+      not dbR.updates and not any(isinstance(o, (models.StockNews, models.StockFundamental)) for o in dbR.bulk))
+# second run: nothing pending
+st.AdjustmentContext.load = classmethod(lambda cls, db, store=None, scan_last=pa.DETECTOR_RECENT_CANDLES: st.AdjustmentContext(storeR, storeR.load_actions(None)))
+bp_two = BatchProcessor(MainDB([], {}, {}), session_factory=Sess)
+bp_two.run = lambda **k: (_ for _ in ()).throw(AssertionError("second run processed a stock"))
+check("second run after the re-score: zero pending, zero processed, exit 0", rescore_mode.run_rescore_pending(SimpleNamespace(commit=lambda: None), bp_two) == 0)
+st.AdjustmentContext.load = orig_load_cls
+# atomicity across both stages
+for label, kw in (("a failure in the restatement", dict(fail_on="update_hist")), ("a failure in the Safety/Overall stage AFTER the restatement", dict(break_overall=True))):
+    storeX_, ctxX_, dbX_, stX_, errX_ = real_rescore(**kw)
+    check(f"{label}: stock rolled back completely (no batch committed, no archive, scores untouched) and stays pending",
+          errX_ is not None and storeX_.batches == [] and storeX_.restatements == [] and dbX_.score_row.technical_score_short == 1.0
+          and dbX_.score_row.safety_score_short == 11.0 and storeX_.records[1].rescored_at is None
+          and not any(h.technical_score_short != storeX_.hist[k].technical_score_short for k, h in storeX_.hist.items()))
+check("default behaviour unchanged: BatchProcessor.rescore_mode defaults False and a normal stage run never touches the re-score branches",
+      BatchProcessor(None).rescore_mode is False)
+
+# ---- atomic_session, AdvisoryLock and the S2/S3 behaviours, directly
+print("== atomic_session / AdvisoryLock / S2 / S3 ==")
+
+
+class Sess2:
+    def __init__(self):
+        self.log = []
+
+    def commit(self):
+        self.log.append("commit")
+
+    def rollback(self):
+        self.log.append("rollback")
+
+    def flush(self):
+        self.log.append("flush")
+
+
+sx = Sess2()
+orig_c, orig_r = sx.commit, sx.rollback
+with st.atomic_session(sx):
+    sx.commit()
+    try:
+        sx.rollback()
+        rb_err = None
+    except st.AtomicRollback as e:
+        rb_err = e
+check("atomic_session: commit inside the block is only a flush, a rollback raises AtomicRollback (a RuntimeError)",
+      sx.log == ["flush"] and isinstance(rb_err, st.AtomicRollback) and isinstance(rb_err, RuntimeError))
+check("atomic_session: the original commit/rollback are restored on success", sx.commit == orig_c and sx.rollback == orig_r)
+sy = Sess2()
+oc, orr = sy.commit, sy.rollback
+try:
+    with st.atomic_session(sy):
+        raise ValueError("boom")
+except ValueError:
+    pass
+sy.commit()
+sy.rollback()
+check("atomic_session: patches are restored when the block fails, and the real rollback works afterwards", sy.log == ["commit", "rollback"] and sy.commit == oc)
+sz = SimpleNamespace(commit=lambda: None, rollback=lambda: None)          # a session without flush()
+with st.atomic_session(sz):
+    sz.commit()
+check("atomic_session works for a session with no flush()", True)
+
+# a refused rollback aborts the stock; a swallow site propagates AtomicRollback
+storeS = FakeStore([pend(1, "ABC")], raw_hist_rows=RAW)
+ctxS = st.AdjustmentContext(storeS, storeS.load_actions(None))
+dbS = FakeDB(storeS, candle_rows=RAW, score_row=score_row(technical_computed_at=NOW - timedelta(days=1), technical_status="SUCCESS"),
+             fund_row=models.StockFundamental(stock_symbol="ABC", pe_ratio=20.0, price_at_fetch=quote_pre, safety_components=json_dumps(COMP),
+                                              updated_at=fetch_before))
+bpS = make_bp(dbS, ctxS)
+bpS.rescore_mode = True
+bpS.angel_client.jwt_token = None
+# a stage-B sentiment-read failure goes through its `except: self.db.rollback()` swallow site
+orig_query = dbS.query
+
+
+def failing_query(*ents):
+    if ents and ents[0] is models.StockNews:
+        raise RuntimeError("stock_news unreadable")
+    return orig_query(*ents)
+
+
+dbS.query = failing_query
+err_s = None
+try:
+    bpS._process_stock_impl(snap(), None, StockTimer())
+except Exception as e:
+    err_s = e
+check("a swallow site (Job B's sentiment-read rollback) propagates AtomicRollback: the stock is aborted, not silently half-committed",
+      isinstance(err_s, st.AtomicRollback))
+dbS.rollback()
+check("...and after the worker's real rollback nothing was committed and the stock is still pending",
+      storeS.batches == [] and storeS.records[1].rescored_at is None and dbS.score_row.technical_score_short == 1.0)
+
+# S2: a stock that is still pending after both stages raises BEFORE commit
+storeP = FakeStore([pend(1, "ABC")], raw_hist_rows=RAW)
+ctxP = st.AdjustmentContext(storeP, storeP.load_actions(None))
+dbP = FakeDB(storeP, candle_rows=RAW, score_row=score_row(), fund_row=None)
+bpP = make_bp(dbP, ctxP)
+bpP.rescore_mode = True
+bpP._stage_prices_technical = lambda mapping, timer: "SUCCESS"          # stage A did not re-score (e.g. no candles)
+bpP._stage_news_safety = lambda mapping, action, timer: "SUCCESS"
+commits_before = dbP.commits
+err_p = None
+try:
+    bpP._rescore_stock(snap(), StockTimer())
+except RuntimeError as e:
+    err_p = e
+check("S2: a still-pending stock raises BEFORE the commit (no commit issued, worker will roll back)",
+      err_p is not None and "still pending" in str(err_p) and dbP.commits == commits_before and storeP.batches == [])
+
+# S3: re-score mode keeps the worse of the previous and the new data_status
+for prev_status, expect in (("RATE_LIMITED", "RATE_LIMITED"), ("FAILED", "FAILED"), ("SUCCESS", "SUCCESS"), (None, "SUCCESS")):
+    storeQ = FakeStore([pend(1, "ABC")], raw_hist_rows=RAW)
+    ctxQ = st.AdjustmentContext(storeQ, storeQ.load_actions(None))
+    dbQ = FakeDB(storeQ, candle_rows=RAW, score_row=score_row(data_status=prev_status, technical_computed_at=NOW - timedelta(days=1), technical_status="SUCCESS"),
+                 fund_row=models.StockFundamental(stock_symbol="ABC", pe_ratio=20.0, price_at_fetch=quote_pre, safety_components=json_dumps(COMP), updated_at=fetch_before))
+    bpQ = make_bp(dbQ, ctxQ)
+    bpQ.rescore_mode = True
+    stQ = bpQ._process_stock_impl(snap(), None, StockTimer())
+    check(f"S3: previous data_status={prev_status} -> {expect} after the re-score (never silently cured to SUCCESS)",
+          dbQ.score_row.data_status == expect and stQ == expect)
+# normal (non re-score) runs still overwrite with the merged status
+dbN2 = FakeDB(FakeStore(), candle_rows=POST, score_row=score_row(data_status="FAILED", technical_computed_at=NOW, technical_status="SUCCESS"), fund_row=fund(quote_pre * F, fetch_before))
+make_bp(dbN2, None)._stage_news_safety(snap(), None, StockTimer())
+check("S3: outside re-score mode the existing merge is unchanged (FAILED is overwritten by the fresh merged SUCCESS)", dbN2.score_row.data_status == "SUCCESS")
+
+# AdvisoryLock with a fake connection
+class FakeConn:
+    def __init__(self, got=True, fail_execute=False):
+        self.got, self.fail_execute, self.executed, self.rolled_back, self.closed, self.commits = got, fail_execute, [], False, False, 0
+
+    def execute(self, stmt, params=None):
+        if self.fail_execute:
+            raise RuntimeError("pooler says no")
+        self.executed.append((str(stmt), params))
+        return SimpleNamespace(scalar=lambda: self.got)
+
+    def commit(self):
+        self.commits += 1
+
+    def rollback(self):
+        self.rolled_back = True
+
+    def close(self):
+        self.closed = True
+
+
+class FakeEngine:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def connect(self):
+        return self.conn
+
+
+fc_ok = FakeConn()
+lk = rescore_mode.AdvisoryLock(FakeEngine(fc_ok))
+got = lk.acquire()
+check("AdvisoryLock: takes pg_try_advisory_xact_lock on one dedicated connection and keeps the transaction OPEN (no commit/rollback/close while held)",
+      got is True and "pg_try_advisory_xact_lock" in fc_ok.executed[0][0] and fc_ok.executed[0][1] == {"k": rescore_mode.ADVISORY_LOCK_KEY}
+      and fc_ok.commits == 0 and not fc_ok.rolled_back and not fc_ok.closed)
+lk.release()
+check("AdvisoryLock.release ends the transaction (rollback releases the lock) and closes the connection; releasing twice is harmless",
+      fc_ok.rolled_back and fc_ok.closed and (lk.release() or True))
+fc_busy = FakeConn(got=False)
+lk2 = rescore_mode.AdvisoryLock(FakeEngine(fc_busy))
+check("AdvisoryLock: held by another process -> acquire returns False and the connection is released", lk2.acquire() is False and fc_busy.closed)
+fc_err = FakeConn(fail_execute=True)
+m = len(cap.records)
+lk3 = rescore_mode.AdvisoryLock(FakeEngine(fc_err))
+check("AdvisoryLock: an error taking the lock (pooler) logs a WARNING and does NOT refuse the run (batch_runs/stock_scores guards still apply)",
+      lk3.acquire() is True and len(cap.since(m, "WARNING", "advisory lock unavailable")) == 1 and fc_err.closed)
+check("the lock no longer uses a session-level advisory lock", "pg_try_advisory_lock(" not in inspect.getsource(rescore_mode)
+      and "pg_advisory_unlock" not in inspect.getsource(rescore_mode))
 
 # ================================================================ 8. static guarantees
 print("== static guarantees ==")

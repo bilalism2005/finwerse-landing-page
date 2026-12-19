@@ -25,6 +25,19 @@ def run():
     from services.batch_jobs import run_prices_technical_job
     from services.batch_processor import BatchProcessor
     from services.batch_runs import BatchRunStore, ist_today
+    from services import rescore_mode
+
+    if rescore_mode.mode_active():
+        # Manual re-score mode (price-adjustment rules 45-50): any day, pending stocks only, no batch_runs row.
+        db = SessionLocal()
+        try:
+            code = rescore_mode.run_rescore_pending(db, BatchProcessor(db))
+        except Exception as e:
+            logger.error(f"BATCH_MODE=rescore_pending failed: {e}")
+            code = 1
+        finally:
+            db.close()
+        sys.exit(code)
 
     today = ist_today(datetime.now(timezone.utc))
     if not is_market_open(today):

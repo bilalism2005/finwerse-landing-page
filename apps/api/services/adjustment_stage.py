@@ -14,6 +14,7 @@ same methods, so it is tested with an in-memory fake. Nothing here runs in the r
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -261,6 +262,33 @@ def restate_stock(db, store, symbol: str, hist_scores: Sequence[dict], indicator
     return out
 
 
+# ---------------------------------------------------------------- one-transaction helper (re-score mode)
+class AtomicRollback(RuntimeError):
+    """A stage tried to roll back inside an atomic per-stock transaction."""
+
+
+@contextlib.contextmanager
+def atomic_session(session):
+    """Make every session.commit() inside the block a flush and turn any session.rollback() into an
+    error, so several stages can run as ONE transaction; the caller commits once at the end (and the
+    existing per-stock handler rolls back on any exception). Instance-level patches, restored on exit."""
+    flush = getattr(session, "flush", None)
+    real_commit, real_rollback = session.commit, session.rollback
+
+    def deferred_commit():
+        if flush is not None:
+            flush()
+
+    def refuse_rollback():
+        raise AtomicRollback("rollback requested inside an atomic re-score; aborting the stock")
+
+    session.commit, session.rollback = deferred_commit, refuse_rollback
+    try:
+        yield session
+    finally:
+        session.commit, session.rollback = real_commit, real_rollback
+
+
 # ---------------------------------------------------------------- run context
 @dataclass
 class StockOutcome:
@@ -314,6 +342,11 @@ class AdjustmentContext:
     def pending_symbols(self) -> set:
         return {s for s, recs in self.by_symbol.items() if any(r.rescored_at is None for r in recs)}
 
+    def pending_applied(self) -> List[ActionRecord]:
+        """Rows with status 'applied' and rescored_at IS NULL: what the manual re-score mode selects."""
+        return [r for recs in self.by_symbol.values() for r in recs
+                if r.source == "nse" and r.status == pa.APPLIED and r.rescored_at is None]
+
     def has_nse_rows(self, symbol: str) -> bool:
         return any(r.source == "nse" for r in self.records_for(symbol))
 
@@ -338,9 +371,11 @@ class AdjustmentContext:
     # ---- per-stock evaluation (rules 10, 20, 27, 34)
     def evaluate_stock_actions(self, db, symbol: str, candles: pd.DataFrame, now: datetime) -> StockOutcome:
         """Re-evaluate the stock's NSE rows against `candles` (IST-date frame, full history),
-        persist rows whose outcome changed, then run the detector over the adjusted series. Commits
-        its own writes (separate from the re-score transaction, so an evaluation survives a failed
-        re-score and the stock stays pending)."""
+        persist rows whose outcome changed, then run the detector over the adjusted series. Calls
+        db.commit() for its own writes: in a normal run that is a separate transaction from the
+        re-score (so an evaluation survives a failed re-score and the stock stays pending); in
+        re-score mode (BATCH_MODE=rescore_pending) it runs inside `atomic_session`, where that commit
+        is only a flush and the evaluation is committed or rolled back together with the re-score."""
         records = self.records_for(symbol)
         nse = []
         for rec in records:

@@ -28,6 +28,11 @@ def run():
     from services.batch_jobs import run_news_safety_job
     from services.batch_processor import BatchProcessor
     from services.batch_runs import BatchRunStore, ist_today
+    from services import rescore_mode
+
+    if rescore_mode.mode_active():
+        logger.warning("BATCH_MODE=rescore_pending is set: Job B (news_safety) does nothing in this mode; exiting at once.")
+        sys.exit(0)
 
     today = ist_today(datetime.now(timezone.utc))
     if not is_market_open(today):

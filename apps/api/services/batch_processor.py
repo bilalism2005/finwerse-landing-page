@@ -795,6 +795,9 @@ class BatchProcessor:
         # the entry points (services.adjustment_stage.prepare_run). None = off: every stock behaves
         # exactly as before (no copy, no cost).
         self.adjustment = None
+        # Manual re-score mode (price-adjustment rules 45-50, BATCH_MODE=rescore_pending): set by
+        # services.rescore_mode only. Same per-stock path as a normal run, no provider calls.
+        self.rescore_mode = False
 
     @property
     def db(self):
@@ -1186,6 +1189,8 @@ class BatchProcessor:
         A just committed -- exactly what two separate jobs do. `run_prices` /
         `run_news` are the per-job skip decisions made in run() (rule 29)."""
         logger.info(f"Processing {mapping.stock_symbol}...")
+        if self.rescore_mode:
+            return self._rescore_stock(mapping, timer)
         job = self._job
         run_a = job in (JOB_COMBINED, JOB_PRICES) and getattr(mapping, "run_prices", True)
         run_b = job in (JOB_COMBINED, JOB_NEWS) and getattr(mapping, "run_news", True)
@@ -1194,6 +1199,25 @@ class BatchProcessor:
             status = self._stage_prices_technical(mapping, timer)
         if run_b:
             status = self._stage_news_safety(mapping, action, timer)
+        return status
+
+    def _rescore_stock(self, mapping, timer: "StockTimer"):
+        """Re-score mode (rules 45-50): Job A's stage (full-history technical re-score on the
+        adjusted series, indicators, atomic restatement, rescored_at) THEN Job B's stage with an
+        empty StockAction (no news, no IndianAPI request: Safety from the stored components and
+        freshly computed price-driven parts, Sentiment from cached stock_news, Overall via
+        compute_overall_score, computed_at set), all in ONE transaction. Any exception rolls the
+        whole stock back and it stays pending."""
+        session = self.db
+        symbol = mapping.stock_symbol
+        with adjustment_stage.atomic_session(session):
+            self._stage_prices_technical(mapping, timer)
+            status = self._stage_news_safety(mapping, StockAction(), timer)
+        # Checked BEFORE the commit: a stock that is still pending (e.g. no candles) raises here, the
+        # worker rolls the whole transaction back and nothing (zeros included) is committed.
+        if symbol in {r.stock_symbol for r in self.adjustment.pending_applied()}:
+            raise RuntimeError(f"{symbol} is still pending after the re-score (no candles?)")
+        session.commit()
         return status
 
     def _evaluate_adjustment(self, symbol: str):
@@ -1222,9 +1246,9 @@ class BatchProcessor:
 
         # 1. Fetch/Update Daily Candle Data in Database Cache
         timer.enter("angel_fetch")
-        if not self.angel_client.jwt_token:
+        if not self.angel_client.jwt_token and not self.rescore_mode:
             self._angel_login(stale_token=None)  # serialized + double-checked
-            
+
         now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
         
         # Check if we already have daily candles in Supabase for this stock
@@ -1251,6 +1275,8 @@ class BatchProcessor:
 
         try:
             if not max_candle:
+                if self.rescore_mode and not self.angel_client.jwt_token:
+                    self._angel_login(stale_token=None)   # re-score mode: only a stock with NO candles needs Angel One
                 logger.info(f"Performing exhaustive historical backfill for {mapping.stock_symbol}...")
                 current_to_date = now
                 total_candles_fetched = 0
@@ -1326,7 +1352,9 @@ class BatchProcessor:
                 # We always want to fetch at least to update today's candle (if it's a trading day) or yesterday's
                 # But if missing_trading_days == 0 and last_date_obj is not less than today, we can skip.
                 # Actually, if missing is 0 and last_date is today or in the future, skip.
-                if missing_trading_days == 0 and last_date_obj >= today_obj:
+                if self.rescore_mode:
+                    recent_data = []   # re-score mode never fetches candles for a stock that has some
+                elif missing_trading_days == 0 and last_date_obj >= today_obj:
                     logger.info(f"No new trading days for {mapping.stock_symbol} since {last_date_obj}. Skipping incremental fetch.")
                     recent_data = []
                 else:
@@ -1673,6 +1701,7 @@ class BatchProcessor:
             "long": (prev.technical_score_long if prev is not None and prev.technical_score_long is not None else 0.0),
         }
         tech_computed_at = prev.technical_computed_at if prev is not None else None
+        prev_data_status = prev.data_status if prev is not None else None
         tech_status = prev.technical_status if prev is not None else None
         prev_safety = None
         if prev is not None and prev.safety_score_short is not None:
@@ -1919,6 +1948,10 @@ class BatchProcessor:
         # outcome) -- rule 27. Technical columns are Job A's: not written here.
         data_status = merge_data_status(
             tech_status, tech_computed_at, data_status, datetime.now(timezone.utc))
+        if self.rescore_mode and prev_data_status in _STATUS_RANK:
+            # Re-score mode made no provider calls, so it cannot have cured a previous
+            # RATE_LIMITED/FAILED: keep the worse of the stored and the new status.
+            data_status = _worse_status(data_status, prev_data_status)
         score_record.data_status = data_status
         # Job B finished this stock's full refresh (rule 28): explicit, the model has no onupdate.
         score_record.computed_at = datetime.now(timezone.utc)
@@ -2010,7 +2043,8 @@ class BatchProcessor:
         return plan
 
     def run(self, skip_computed_today: bool = True, job: str = JOB_COMBINED,
-            time_budget: timedelta = None, budget_started_at: datetime = None, heartbeat=None):
+            time_budget: timedelta = None, budget_started_at: datetime = None, heartbeat=None,
+            only_symbols=None):
         """Run the stock loop for one job and return a result dict.
 
         job=JOB_COMBINED: A's stage then B's stage per stock (rollback path, rule 35).
@@ -2028,6 +2062,10 @@ class BatchProcessor:
         self.stock_statuses = []
         mappings = self.db.query(models.SymbolMapping).all()
         logger.info(f"Found {len(mappings)} total stocks in symbol_mapping.")
+        if only_symbols is not None:   # re-score mode: exactly these stocks, no skip rule, no plan
+            only = set(only_symbols)
+            mappings = [m for m in mappings if m.stock_symbol in only]
+            skip_computed_today = False
 
         # Batch-load every stock's last computed_at / technical_computed_at once
         # instead of issuing one query per mapping inside the loop below.
@@ -2081,7 +2119,8 @@ class BatchProcessor:
 
         # Part 1's allowance/priority plan (IndianAPI) is only for stocks whose News+Safety
         # stage runs; Job A never plans or spends IndianAPI. Computed once, on the main session.
-        plan = self.build_run_plan([snap for _, snap in pending if snap.run_news]) if want_news else Plan()
+        plan = (self.build_run_plan([snap for _, snap in pending if snap.run_news])
+                if want_news and not self.rescore_mode else Plan())
 
         workers = batch_workers()
         logger.info(f"Batch workers: {workers}")
