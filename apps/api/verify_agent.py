@@ -471,7 +471,8 @@ check("database reads run in worker threads, not on the event loop", all(name !=
 
 evs, agent, deps, clock = agent_run("u_none", "tell me about splitco")
 rec = last_record(deps)
-check("a stock under split review: scores and indicators are under_review, price is not", all(f["status"] == "under_review" for f in rec["facts"] if f["tool"] in ("scores", "indicators") and isinstance(f["value"], (int, float))) and all(f["status"] != "under_review" for f in rec["facts"] if f["tool"] == "price") and "under review" in text_of(evs).lower())
+check("a stock under split review: scores and indicators are under_review, and so are price-history facts (previous close, change); today's close is not", all(f["status"] == "under_review" for f in rec["facts"] if f["tool"] in ("scores", "indicators") and isinstance(f["value"], (int, float))) and all(f["status"] == "under_review" for f in rec["facts"] if f["tool"] == "price" and f["field"] in ("prev_close", "change_pct")) and all(f["status"] != "under_review" for f in rec["facts"] if f["tool"] == "price" and f["field"] == "close") and "under review" in text_of(evs).lower())
+check("an ordinary stock's price-history facts are not under review", all(f["status"] != "under_review" for f in last_record(agent_run("u_none", "price of TCS")[2])["facts"] if f["tool"] == "price"))
 evs, agent, deps, clock = agent_run("u_none", "tell me about newco")
 check("a stock not scored yet says so (gap) and still gives its price", any(g["code"] == "not_scored_yet" for g in last_record(deps)["gaps"]) and any(f["tool"] == "price" for f in last_record(deps)["facts"]))
 evs, agent, deps, clock = agent_run("u_none", "news on TCS")
@@ -636,7 +637,10 @@ check("a real F&O question is still declined, with and without a model (keyword 
 check("'52 week high' and '200 day moving average' are not holding periods", all(parse_horizon(t) is None for t in
       ("Is TCS near its 52 week high?", "how is TCS vs its 200 day moving average", "price against the 52-week low", "the 50 day SMA of Infosys")))
 check("a real holding period next to an indicator window is still read ('52 week high ... for 3 months')", parse_horizon("TCS is near its 52 week high, I hold for 3 months").buckets == ["medium"])
-check("the month boundary is unchanged (C10 is an open owner decision): '1 month' stays Short, '2 months' Medium", parse_horizon("for 1 month").buckets == ["short"] and parse_horizon("for 2 months").buckets == ["medium"])
+check("owner decision 2026-12-20: 1 month / a month / one month / 30 days are Medium; 29 days Short; 4 months Medium; 5 months Long",
+      all(parse_horizon(t).buckets == ["medium"] for t in ("for 1 month", "I hold for a month", "one month view", "for 30 days", "for 4 months"))
+      and parse_horizon("for 29 days").buckets == ["short"] and parse_horizon("for 2 weeks").buckets == ["short"]
+      and parse_horizon("for 5 months").buckets == ["long"] and parse_horizon("for 12 months").buckets == ["long"])
 
 print("--- cards: a fact under review gets no band reading")
 lib_ur = CardLibrary.load(matchable=("reviewed", "draft"))

@@ -53,7 +53,7 @@ Kinds: **code** = deterministic Python, **AI** = a model call, **interrupt** = p
 | 7 | `plan` | code (+ AI for open questions) | Intents, entities, horizon -> tool steps. Fixed templates for common intents; the AI planner only for open questions no template fits; step limit applies | Template only |
 | 8 | `run_tools` | code | Tool steps -> results. Parallel async calls, per-tool timeouts, per-provider circuit breakers, budget checks (`spec/architecture.md`) | A tool error becomes a labelled gap, never an exception |
 | 9 | `fallbacks` | code | Gaps -> per data type chain: stored data, then live fetch, then second source, then "missing". Live results are appended to `ingest_queue` (write-back queue), never written to the real tables by request code | Record in `gaps`; the answer says what is missing |
-| 10 | `annotate` | code | Tool results -> `facts[]` with `status` and `as_of`; flags stocks under split/data review as `under_review`; attaches explainer cards; logs `missing_card` for any shown value with no card | A fact with no status is treated as `missing` |
+| 10 | `annotate` | code | Tool results -> `facts[]` with `status` and `as_of`; flags stocks under split/data review as `under_review` (scores, indicators and price-history-derived facts; the live quote and news keep their normal status, `ask-ai-chatbot.md` rule 13); attaches explainer cards; logs `missing_card` for any shown value with no card | A fact with no status is treated as `missing` |
 | 11 | `loop_check` | code (AI only for AI-planned open questions) | Facts, plan, step count -> "more data needed?" (for example weakest holding found, now analyse it). Back to `plan` while steps remain | Stop and answer with what exists, recording `step_limit_reached` |
 | 12 | `compose` | AI (writer model, section 8) | Facts + cards + summary + last 4 messages -> the draft in the answer shape. May use only facts and card text; numbers only from facts | Retry once (next model in the chain), then the safe template |
 | 13 | `verify` | code only, no AI call (C14 closed: no AI claim check) | Draft + facts -> pass/fail with issue codes. Every number and date in the draft must exist in `facts[]` after normalisation; banned wording absent; horizon respected. Hard failures first **auto-repaired in code**; soft style issues never block. Target p95 at most 100 ms | If repair fails: one regeneration; then the safe template listing the facts plainly |
@@ -77,7 +77,9 @@ Kinds: **code** = deterministic Python, **AI** = a model call, **interrupt** = p
 |---|---|---|
 | `gate` | not logged in, notice not accepted, over a limit, or bad input | refuse (end) |
 | `gate` | same `client_message_id` already answered | replay the stored answer (end); never run twice |
-| `intent_router` | intent is `out_of_scope` (F&O, other assets, tax/legal, guarantees) | decline message (end), still through the banned-wording check |
+| `gate` / `intent_router` | the message contains an unambiguous out-of-scope phrase (keyword list, section 5) | decline message (end), before any model call |
+| `intent_router` | intent is `out_of_scope` as decided by the router model (other assets, tax/legal, anything else not covered) | decline message (end), still through the banned-wording check |
+| any node after a tool round | elapsed turn time reaches `FAST_ANSWER_SECONDS` (about 25 s; to be built and tuned, C23) | skip further `plan`/`run_tools` rounds, go to `compose` with the facts gathered and the gap `fast_answer_degrade` |
 | `intent_router` | intent is `education` | education branch (section 5) |
 | `intent_router` | intent is `action` | action branch (section 5) |
 | `intent_router` | the message answers an open pending question | resume at `resolve_entities` or `slot_check` (section 6) |
@@ -101,7 +103,7 @@ Kinds: **code** = deterministic Python, **AI** = a model call, **interrupt** = p
 
 **Education branch** (separate mode, no stock-specific advice). `retrieve_cards` (code: find the cards that match the topic) -> `compose` (small model, short plain-language teaching from card text only, with "Learn more" links to the original public sources where cards carry them) -> `verify` (same checks) -> `stream_out` -> `persist`. Sources are our own explainer cards only (owner decision); no third-party text is copied or indexed. If no card covers the topic, the agent says so, logs a `missing_card`, and offers a related card. Vector retrieval over the card library is a later increment (Open Decision E5).
 
-**Out-of-scope branch.** Fixed, hand-written messages (no model writes them, so no verifier risk): F&O, options, crypto, US stocks and other assets -> "outside what Finwerse covers (Indian equity cash market)"; tax or legal advice -> decline and point to a qualified professional; guarantee questions ("will it double?") are not out of scope but answered with "no one can know" plus what the data shows and its limits.
+**Out-of-scope branch.** Fixed, hand-written messages (no model writes them, so no verifier risk): F&O, options, crypto, US stocks and other assets -> "outside what Finwerse covers (Indian equity cash market)"; tax or legal advice -> decline and point to a qualified professional. **Detection (owner, 2026-12-20):** the keyword check matches only unambiguous phrases: "F&O", "futures and options", "option chain", "call option", "put option", "crypto" and similar (the exact list is configuration). Bare words (tax, legal, mutual funds, commodity, futures, options, derivatives) are **not** declined by keyword, because they appear in ordinary questions; the router model decides everything else, including tax/legal and other assets; guarantee questions ("will it double?") are not out of scope but answered with "no one can know" plus what the data shows and its limits.
 
 ## 6. Pause and resume
 
@@ -116,7 +118,8 @@ Kinds: **code** = deterministic Python, **AI** = a model call, **interrupt** = p
 
 - One **step** is one pass of `plan` -> `run_tools` -> `fallbacks` -> `annotate` -> `loop_check`. Most intents take one step. Portfolio review takes two (first the holdings and Portfolio Health, then the per-holding stock tools). Trade review takes one after the pick.
 - **Step limit: 6** (`AGENT_MAX_STEPS`, owner's research example; C19, closed). On reaching it the agent answers with what exists and records the gap `step_limit_reached`; it never loops further.
-- Per-tool timeouts and per-intent live-fallback caps are in `spec/architecture.md`. A whole-turn deadline (`TURN_DEADLINE_SECONDS`, 45 s, C19 closed) stops further steps and goes to `compose` with what exists.
+- Per-tool timeouts and per-intent live-fallback caps are in `spec/architecture.md`. A whole-turn deadline (`TURN_DEADLINE_SECONDS`, 45 s working value, C19) stops further steps and goes to `compose` with what exists; no model call may run past it, so a call's own timeout is bounded by the time left in the turn.
+- **Fast-answer degrade (design item, C23; to be built and tuned after the first end-to-end tests).** If a turn reaches about 25 s (`FAST_ANSWER_SECONDS`, working value), the loop starts no further tool rounds and `compose` writes the best relevant answer from the facts already gathered, labelling the gaps (`fast_answer_degrade`, listed in `chat_runs` gaps). The owner will build the chatbot, run all query types, measure the real response times and then fix 25 s, 45 s and the per-call timeouts; until then these are working values, not commitments.
 - The AI planner (node 7) is called only for open questions; for fixed intents the template chooses tools and the loop usually exits at `loop_check` in code.
 
 ## 8. Model roles and fallbacks (section 16.1 of the design)
@@ -158,10 +161,10 @@ Every tool returns the same shape `{data, status, as_of, source, cost}` so the w
 
 | Tool | Source order | Notes |
 |---|---|---|
-| Price and quote | Latest stored candle (`stock_candles`), then live Angel One quote (cached 60 s in market hours, 15 min after close) | In every stock answer, with its date |
-| Scores and history | `stock_scores`, `stock_historical_scores` | Stocks under a split review (`corporate_actions` quarantined or pending re-score) are annotated `under_review`; scores are not explained as if reliable. Platform rule 2 scale and bands |
-| Probability scores (profit, beating Nifty 50) | Database, **when built** | Explained as "out of 100 similar past cases ...". Not shown for stocks below the liquidity floor. Closed (C3): until these are trained and validated the agent uses the existing -100..+100 scores unchanged; once they exist they replace the technical score, on a 0-100 scale with their own colour bands |
-| Indicators | `stock_indicator_values` | Daily, Weekly, Monthly |
+| Price and quote | Latest stored candle (`stock_candles`), then live Angel One quote (cached 60 s in market hours, 15 min after close) | In every stock answer, with its date. For a stock under review the stored candles are price history and are not used: only the live quote, and if it fails the price is reported unavailable (rule 13) |
+| Scores and history | `stock_scores`, `stock_historical_scores` | Stocks under a split review (`corporate_actions` quarantined or pending re-score) are annotated `under_review`; scores, indicators and price history are held back and labelled, never explained as if reliable (rule 13, 2026-12-20). Platform rule 2 scale and bands |
+| Probability scores (profit, beating Nifty 50) | Database, **when built** | Explained as "out of 100 similar past cases ...". Not shown for stocks below the liquidity floor. Closed (C3): until these are trained and validated the agent uses the existing -100..+100 scores unchanged; once they exist and their models are trained and validated they replace the technical score, on a 0-100 scale with their own colour bands (proposed: red under 40, amber 40-60, green above 60) |
+| Indicators | `stock_indicator_values` | Daily, Weekly, Monthly. Held back and labelled `under_review` for a stock under review |
 | Patterns | Precomputed pattern features from the daily job (candlesticks, breakouts), **when built**; later also a bounded on-demand calculation from prices | Depends on the strategy work (`research/strategy-families.md`) |
 | Fundamentals | `stock_fundamentals` | Shows the as-of date; no history yet |
 | News | `stock_news`, then live IndianAPI for that stock (saved via the queue), then Twitter, then "none found" | Distinguishes "no news stored for this stock" from "none exists"; handles the IndianAPI `blocked` marker |
@@ -272,7 +275,8 @@ Expected total, from sending to the full answer on screen (estimates to be measu
 | `SUMMARY_AFTER_TURNS` / `SUMMARY_EVERY_MESSAGES` | 12 / 6 | owner-confirmed (C20) |
 | `ROUTER_WINDOW_MESSAGES` / `WRITER_WINDOW_MESSAGES` | 10 / 4 | owner-confirmed design |
 | `AGENT_MAX_STEPS` | 6 | design example (C19) |
-| `TURN_DEADLINE_SECONDS` | 45 | proposal (C19) |
+| `TURN_DEADLINE_SECONDS` | 45 (owner range 30-45, prefers under 60; working value) | owner, 2026-12-20 (C19); fixed after measurement |
+| `FAST_ANSWER_SECONDS` | 25 (working value) | owner, 2026-12-20 (C23); to be built and tuned |
 | `SIMPLE_INTENT_TARGET_SECONDS` | 5 | owner direction (16.1) |
 | `LIVE_FALLBACK_CAP_SECONDS` | 4 (2 on the fast path) | design |
 | `CHECKPOINT_RETENTION_DAYS_AFTER_IDLE` | 7 | owner-confirmed design |

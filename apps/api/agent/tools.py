@@ -97,9 +97,9 @@ async def tool_price(env: ToolEnv, symbol: str, **_: Any) -> ToolResult:
     """Latest stored daily candle, with the previous close taken from the corporate-action adjusted
     series where an adjustment applies (price-adjustment.md)."""
     t0 = time.perf_counter()
-    candles = await _read(env.repo.latest_candles, symbol, 6)
+    candles, under_review = await asyncio.gather(_read(env.repo.latest_candles, symbol, 6), _review_status(env, symbol))
     if not candles:
-        return _result("price", symbol, {}, "missing", None, "stock_candles", t0, 1, reason="no_candles")
+        return _result("price", symbol, {}, "missing", None, "stock_candles", t0, 2, reason="no_candles")
     rows = list(reversed(candles))                       # oldest first
     groups = await _read(env.repo.applied_groups, symbol)
     adjusted_prev = False
@@ -114,9 +114,12 @@ async def tool_price(env: ToolEnv, symbol: str, **_: Any) -> ToolResult:
     close = latest[4]
     prev_close = prev[4] if prev else None
     data = {"close": close, "prev_close": prev_close, "change_pct": calc.percent_change(close, prev_close),
-            "date": as_of, "prev_date": ist_date(prev[0]) if prev else None, "adjusted": adjusted_prev}
+            "date": as_of, "prev_date": ist_date(prev[0]) if prev else None, "adjusted": adjusted_prev,
+            # Owner decision 2026-12-20: a stock held for split review is under review for everything
+            # derived from its price history (previous close, change); today's quote stays readable.
+            "history_under_review": bool(under_review)}
     status = freshness(env, as_of, config.STALE_PRICE_DAYS)
-    return _result("price", symbol, data, status, as_of, "stock_candles", t0, 2)
+    return _result("price", symbol, data, status, as_of, "stock_candles", t0, 3)
 
 
 # ------------------------------------------------------------------------------------ scores

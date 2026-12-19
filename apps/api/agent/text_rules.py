@@ -354,11 +354,11 @@ def find_horizon_violations(text: str) -> List[str]:
 
 
 def horizon_days_to_bucket(days: float) -> Optional[str]:
-    """ask-ai-chatbot.md C10 boundaries: up to 30 Short, 31-120 Medium, 121-365 Long, longer Long.
+    """Owner decision 2026-12-20: up to 29 days Short, 30 days to 4 months (120 days) Medium, over 4 months Long.
     None means under 7 days (outside coverage)."""
     if days < 7:
         return None
-    if days <= 30:
+    if days < 30:
         return "short"
     if days <= 120:
         return "medium"

@@ -54,6 +54,7 @@ class Horizon:
 _SPAN_RE = re.compile(
     r"(?<![\d.])(\d+(?:\.\d+)?)\s*[- ]?\s*(days?|d|weeks?|wks?|months?|mos?|years?|yrs?|y)\b"
     r"(?!\s*(?:high|highs|low|lows|moving|average|avg|ma|dma|sma|ema|range|volume|candle|chart)\b)", re.IGNORECASE)
+_ONE_MONTH_RE = re.compile(r"\b(?:a|one)\s+month\b", re.IGNORECASE)
 _UNDER7_RE = re.compile(r"\b(intra-?day|today|tomorrow|tonight|this week|few hours|next hour|day trad\w*|overnight|scalp\w*|few days)\b", re.IGNORECASE)
 _WORD_BUCKETS = [
     (re.compile(r"\b(short[- ]?term|short run|swing)\b", re.IGNORECASE), "short"),
@@ -68,6 +69,8 @@ def parse_horizon(message: str, horizon_words: Sequence[str] = ()) -> Optional[H
     if _UNDER7_RE.search(text):
         return Horizon([], "user_words", under_7_days=True)
     m = _SPAN_RE.search(text)
+    if not m and _ONE_MONTH_RE.search(text):
+        return Horizon(["medium"], "user_words", explicit_span=True)    # "a month" / "one month" = 30 days
     if m:
         unit = m.group(2).lower()
         key = "day" if unit.startswith("d") else "week" if unit.startswith("w") else "month" if unit.startswith("m") else "year"

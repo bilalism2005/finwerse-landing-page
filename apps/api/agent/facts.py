@@ -105,9 +105,10 @@ def facts_for(res: ToolResult) -> List[Fact]:
     d = res.data
     out: List[Fact] = []
     if res.tool == "price":
+        hist = "under_review" if d.get("history_under_review") else None
         out += [_mk(res, "close", d["close"], "Closing price", "Rs"),
-                _mk(res, "prev_close", d.get("prev_close"), "Previous closing price", "Rs", as_of=d.get("prev_date")),
-                _mk(res, "change_pct", d.get("change_pct"), "Change from the previous close", "%")]
+                _mk(res, "prev_close", d.get("prev_close"), "Previous closing price", "Rs", as_of=d.get("prev_date"), status=hist),
+                _mk(res, "change_pct", d.get("change_pct"), "Change from the previous close", "%", status=hist)]
     elif res.tool == "scores":
         for kind in ("overall", "technical", "safety", "sentiment"):
             for h in HORIZONS:

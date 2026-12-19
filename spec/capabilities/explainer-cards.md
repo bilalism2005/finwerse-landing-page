@@ -102,9 +102,21 @@ Each card has these fields (the file serialisation is chosen at build):
 | **N. Base rates** | "In N similar past cases over this period"; sample size; what the number does and does not promise | Later |
 | **O. Basics** | Short, Medium and Long timeframes and why they are fixed; market cap classes; bull and bear; candle anatomy; what a score band colour means; the standing statement that scores describe past patterns and are not a recommendation | Today |
 
+## Card text decided by the owner (2026-12-20): `label.under_review`
+"Under review" now covers a stock's scores, indicators **and** price history (an unconfirmed or unprocessed split or other corporate action); its live quote and news are unaffected (`ask-ai-chatbot.md` rule 13). The card file `apps/api/agent/cards/label_under_review.json` is to be updated by the `code-generator` to this wording and its `version` bumped to 2 (status stays `draft` until the owner reviews it; rule 10):
+
+| Field | Wording |
+|---|---|
+| `what_it_is` | "A stock is under review when Finwerse is checking its price history, for example after a share split or other company action that has not been confirmed or fully processed." |
+| `usually_implies` | "Until the review finishes, anything calculated from its price history is held back and labelled: its scores, its indicators and its past prices. Today's live price and its news can still be read normally." |
+| `would_change_it` | "Once the check is finished and the numbers are recalculated, the label is removed and the scores, indicators and price history are shown again." |
+| `common_mistake` | "Relying on the scores, indicators or past prices of a stock that is under review." |
+
+`how_to_read`, `base_rate_ref`, `applies_to`, `aliases` (add "price history review" as an alias), `learn_more` are unchanged.
+
 ## Standing Platform Rules
 1. No buy / sell / avoid / invest wording in card text (rule 1; there is no exception anywhere since 2026-12-19, C9). Cards for the Bottleneck Report items (group J) describe what each item means, not what to do.
-2. Score bands use -100..100 and Red under 40, Amber 41-65, Green 66-100 (rule 2); probability scale: `ask-ai-chatbot.md` C3.
+2. Score bands use -100..100 and Red under 40, Amber 41-65, Green 66-100 (rule 2); the two probability scores use 0-100 with proposed bands red under 40, amber 40-60, green above 60, and replace the technical score only once their models are trained and validated (`ask-ai-chatbot.md` C3); until then every card uses the -100..100 bands.
 3. Timeframes are the three fixed buckets only (rule 3).
 4. Rules 4 and 5 are replaced by the request-time work policy (`spec/roadmap.md`); cards exist precisely so numbers shown are always explained.
 
