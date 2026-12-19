@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 from fastapi import FastAPI
@@ -8,10 +9,13 @@ load_dotenv()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+import auth
 from routers import stocks, portfolio, health, chatbot, alerts, analyzer, sentiment
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Best-effort JWKS prefetch; a failure only logs a WARNING (login-verification rule 13)
+    await asyncio.to_thread(auth.prefetch_jwks)
     # Non-blocking schema validation on startup
     try:
         import models
