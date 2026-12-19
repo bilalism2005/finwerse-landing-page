@@ -7,7 +7,7 @@ REST (FastAPI). All routers mounted in `apps/api/main.py`. CORS currently open (
 ## Authentication
 
 Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
-- `get_current_user` — **required**. Used by `portfolio.py`, `alerts.py`, `analyzer.py` (impulse), `health.py` (portfolio health), and (spec'd 2026-12-19, not built) every `/chat/*` endpoint of the rebuilt Ask AI chatbot (see "Ask AI chatbot (rebuild)" below).
+- `get_current_user` — **required**. Used by `portfolio.py`, `alerts.py`, `analyzer.py` (impulse), `health.py` (portfolio health), and (built on `staging` 2026-12-20 behind `CHAT_V2_ENABLED`, switch off; `/chat/confirm` not yet) every `/chat/*` endpoint of the rebuilt Ask AI chatbot (see "Ask AI chatbot (rebuild)" below).
 - `get_current_user_optional` — same verification, but returns `"anonymous"` instead of raising when no token is present. Used by `chatbot.py` (`/ask`, **to be superseded**, `ask-ai-chatbot.md` C21) and `sentiment.py` (`/portfolio`) so those endpoints degrade gracefully for anonymous users.
 
 **Required behaviour (spec'd 2026-12-19, not built — `spec/capabilities/login-verification.md`, which is the authority for every detail):**
@@ -144,13 +144,29 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 **External call:** Groq, two-node pattern (routing → tool execution → synthesis).
 **Retirement (C21, closed 2026-12-19): no transition period.** The endpoint is removed in the same release in which the new chatbot replaces it and the app changes. An app build without the new chat then calls a route that no longer exists and receives `404`/`410` (the build returns `410 Gone` with `{"detail": "Ask AI has been updated. Please update the app."}` from a stub route if the owner wants a clean message; Assumed); the app shows its own plain message (`spec/ui.md`: "Ask AI is being updated. Please update the app to keep using it.") instead of a raw error, which only works for app versions that already contain that handling, so older builds will simply show their existing "Sorry, I encountered an error" message until updated. Until that release, the endpoint is unchanged. Its text-stream behaviour is not carried into the new contract: the new endpoint sends typed server-sent events, holds history on the server, and takes no `history` field.
 
-## Ask AI chatbot (rebuild) — spec'd 2026-12-19, not built
+## Ask AI chatbot (rebuild) — Stage 1 and Stage 2a built on `staging` 2026-12-20 (switch off); `POST /chat/confirm` is Stage 3 (not built)
+
+**Status.** The endpoints below marked "built" exist in `apps/api` on `staging` behind the switch `CHAT_V2_ENABLED` (default off; see "Configuration" at the end of this section). The whole `/chat` family returns `404` while the switch is off, before authentication is checked. `POST /chat/confirm` (actions) belongs to Stage 3 and does not exist yet. The old `POST /chatbot/ask` is unchanged and still in use.
 
 Design: `spec/agent.md`; behaviour: `spec/capabilities/ask-ai-chatbot.md`; log/privacy: `spec/capabilities/ask-ai-query-log.md`; tables: `spec/data.md` -> Ask AI rebuild. Path names are **Assumed** (the research fixes the behaviour and event types, not the URLs); change them here first if the owner prefers others.
 
 **Authentication (all `/chat/*` endpoints): strict login required** through `get_current_user` (`spec/capabilities/login-verification.md`; that capability must be built first). A missing or invalid token gives `401` with `{"detail": "Not authenticated"}` and `WWW-Authenticate: Bearer`; there is no anonymous mode (`ask-ai-chatbot.md` C4). The user id is always the verified token's `sub`; no request field carries a user id. A thread, message, run, pending item or action that is not the caller's returns `404` (never `403`, so existence is not revealed).
 
-**Notice gate.** Every endpoint that runs the agent (`/chat/stream`, `/chat/confirm`) returns `403 {"code": "notice_required", "current_notice_version": "..."}` until the caller's `user_profiles.notice_version_accepted` equals the current notice version (`PUT /chat/consent`). Read-only list/load/delete/feedback/profile/consent endpoints work without it, so a user can always delete their data.
+**Notice gate.** Every endpoint that runs the agent (`/chat/stream`, and `/chat/confirm` once built) returns `403 {"code": "notice_required", "current_notice_version": "..."}` until the caller's `user_profiles.notice_version_accepted` equals the current notice version (`PUT /chat/consent`). Read-only list/load/delete/feedback/profile/consent endpoints work without it, so a user can always delete their data. The default notice version is `draft-1` (setting `CHAT_NOTICE_VERSION`; a proposal, the real text and version need the owner and Sai Krishna, `ask-ai-query-log.md` Q2).
+
+**Ids and bodies.** Every id (path, query or body) is normalised to a lower-case UUID; an id that is not a UUID gives `422`. A request body that contains `user_id` is rejected with `422` (the user is always the verified login).
+
+**Endpoint summary (as built, Stages 1 and 2a):**
+| Endpoint | Status |
+|---|---|
+| `POST /chat/stream` (a reply to a pending question is sent inside it as `resume`) | built |
+| `GET /chat/threads`, `GET /chat/threads/{thread_id}` | built |
+| `DELETE /chat/threads/{thread_id}`, `DELETE /chat/threads` | built |
+| `DELETE /chat/data` (an alias of `DELETE /chat/threads`, delete-all) | built |
+| `POST /chat/feedback` | built |
+| `GET /chat/profile`, `PATCH /chat/profile` | built |
+| `GET /chat/consent`, `PUT /chat/consent` | built |
+| `POST /chat/confirm` | **Stage 3 (actions), not built** |
 
 ### `POST /chat/stream` (auth required, server-sent events)
 **Purpose:** Send a message, or answer an open question, and receive the agent's progress and answer as a stream.
@@ -183,24 +199,30 @@ There is no `history` field: history is held on the server.
 | `unauthenticated` | `401` | no or invalid token |
 | `notice_required` | `403` | notice not accepted |
 | `thread_not_found` | `404` | not the caller's / does not exist |
-| `thread_busy` | `409` | the thread already has a run in progress |
-| `invalid_request` | `422` (`413` if the body exceeds a hard size cap, proposal 16 KB) | bad shape, length, unknown field |
-| `rate_limited` | `429` + `Retry-After`, body `{code, scope: "user_hour" \| "user_day" \| "ip" \| "ai_budget", retry_after_seconds}` | a limit in the table below |
+| `thread_busy` | `409` | the thread already has a run in progress (also returned by `DELETE` on that thread or on delete-all while a turn is running) |
+| `invalid_request` | `422` (`413` if the body exceeds a hard size cap, proposal 16 KB) | bad shape, length, unknown field, a body `user_id`, a bad id (not a UUID) or a bad cursor |
+| `rate_limited` | `429` + `Retry-After`, body `{code, scope: "user_minute" \| "user_hour" \| "user_day" \| "ip_hour" \| "ai_budget", retry_after_seconds}` | a limit in the table below |
 | `pending_expired` | `410` | the open question or card is older than 15 minutes, or already used |
+| `not_configured` | `503` | a required server setting is missing; the message names no setting or variable |
 | `timeout` | - | the turn deadline passed with nothing safe to show |
 | `provider_unavailable` | - | every model failed and no facts could be listed |
 | `internal` | `500` | unexpected failure; no stack trace or internals in the message |
 
-**Rate limits (starting values, Open Decision C2; counted in Render Key Value, `spec/architecture.md`):**
-| Scope | Limit |
-|---|---|
-| per user, messages (`/chat/stream` + `/chat/confirm`) | 20 per hour, 100 per day |
-| per IP, messages | 60 per hour |
-| per user daily AI budget | an estimated-cost cap (set in configuration, tuned on measured cost) |
-| per user live IndianAPI fetches | 3 per day (also a global chat-lane cap, `spec/architecture.md`) |
-| read endpoints (`/chat/threads*`, `/chat/profile`, `/chat/consent`) | 60 per minute per user |
+**Other statuses of the family, as built:** `404` for **every** `/chat` route while `CHAT_V2_ENABLED` is off (decided before authentication, so an unauthenticated caller also sees `404`); `404` for a thread, message or pending item that is not the caller's. `DELETE /chat/threads/{id}` returns `204` for an orphan id (below).
 
-### `POST /chat/confirm` (auth required, server-sent events)
+**Rate limits (starting values, Open Decision C2 for the first three; counted in Render Key Value, `spec/architecture.md`).** The values marked **proposal** were chosen by the builders as placeholders and are to be tuned on real use; the owner has not confirmed them:
+| Scope (`scope` value) | Limit | Status |
+|---|---|---|
+| per user, turns (`user_hour`, `user_day`) | 20 per hour, 100 per day | C2, owner-accepted |
+| per IP, turns (`ip_hour`) | 60 per hour | C2, owner-accepted |
+| per user write endpoints (feedback, profile, consent, delete) and `/chat/stream` attempts (`user_minute`) | 30 per minute | **proposal** |
+| read endpoints (`GET /chat/threads*`, `GET /chat/profile`, `GET /chat/consent`) (`user_minute`) | 60 per minute per user | **proposal** |
+| per user daily AI budget (`ai_budget`) | 0.50 USD per user per day, a placeholder: there is no price table yet, so `chat_runs.cost_usd` stays NULL and the budget cannot trip until costs are recorded | **proposal** |
+| per user live IndianAPI fetches | 3 per day (also a global chat-lane cap, `spec/architecture.md`); not yet used, live news is not built | C2 |
+
+A gate check that fails after the rate-limit step (for example the notice check, an unconfigured server, or a busy thread) **still counts** against the turn limits (proposal). A `429` carries a `Retry-After` header.
+
+### `POST /chat/confirm` (auth required, server-sent events) — **Stage 3 (actions), not built**
 **Purpose:** Answer a `confirm` card by a tap: execute or cancel the proposed action. A typed "yes" is the other way to confirm (C16, closed): it is sent as an ordinary `/chat/stream` message and the agent treats it as a confirmation only under the safeguards in `ask-ai-chatbot.md` rule 21a (within 15 minutes, one pending action, exactly "yes" or "confirm"); this endpoint records `confirmed_via = tapped`, the typed path records `typed`.
 **Request:** `{thread_id: UUID, pending_id: UUID, action_id: UUID, confirmation_token: string, decision: "confirm" | "cancel"}`.
 **Response `200`:** the same event stream as `/chat/stream` (`tool_status`, a short result sentence as `token`, `done`; or `error`). The action runs at most once (idempotency key); a repeat returns the stored result without re-executing.
@@ -217,14 +239,16 @@ There is no `history` field: history is held on the server.
 **Response `200`:** `{id, title, messages: [{id, role, kind, content, payload, created_at, feedback: "up"|"down"|null}], pending: {pending_id, kind, expires_at} | null, next_before | null}`. A `pending` whose time has passed is returned as `null`. `kind` is `text`, `choices` or `confirm`; for the last two `payload` carries what the app needs to re-render the card.
 **Error cases:** `404`.
 
-### `DELETE /chat/threads/{thread_id}` (auth required) and `DELETE /chat/threads`
-**Purpose:** Delete-my-chat: one thread, or all of the caller's threads (`ask-ai-query-log.md` rules 9 and Q6). Removes messages, summary, entity memory and checkpoints; nulls the content and identifiers of the matching log rows. Takes effect immediately.
-**Response:** `204`, returned only after the deletion has committed. **Error cases:** `404` (single thread not the caller's). Idempotent (a second delete of the same thread is `404`).
+### `DELETE /chat/threads/{thread_id}` (auth required), `DELETE /chat/threads` and `DELETE /chat/data` (alias of `DELETE /chat/threads`)
+**Purpose:** Delete-my-chat: one thread, or all of the caller's data (`ask-ai-query-log.md` rule 9; owner confirmed 2026-12-20). Removes the chats, their messages, the feedback content, summary, entity memory and checkpoints, and **redacts** the matching `chat_runs` rows: `query_text`, `answer_text`, `entities`, `interrupt` and `gaps` are nulled, `user_id` and `thread_id` are set NULL and `content_deleted_at` is set. A counts-only pseudonymous row remains (its legal status is an open question, `ask-ai-query-log.md` Q6). The notice and consent record in `user_profiles` is **kept** (proof of consent). Takes effect immediately.
+**Failed first turns:** a turn that failed before its thread was created leaves a `chat_runs` row with `thread_id` set and no `chat_threads` row (an orphan id). Delete-all covers these rows. `DELETE /chat/threads/{id}` for such an orphan id (a run of the caller's with no thread row) redacts it and returns `204`.
+**Response:** `204`, returned only after the deletion has committed. **Error cases:** `404` (single thread not the caller's and no run of the caller's with that id); `409 thread_busy` if a turn is running on the thread (single) or on any of the caller's threads (delete-all). Idempotency: a second delete of the same thread is `404`.
+**Not built:** a separate delete-account path (the trigger is open, `ask-ai-query-log.md` Q12).
 
 ### `POST /chat/feedback` (auth required)
 **Purpose:** Thumbs up or down on an assistant message.
 **Request:** `{message_id: UUID, rating: "up" | "down", reason_code?: string, reason_text?: string (max 500)}`. `reason_code` is a closed set (Assumed: `wrong_info`, `unclear`, `missing_data`, `too_long`, `other`); `reason_text` is scrubbed before storage.
-**Response:** `200 {ok: true}`. One rating per user per message (a repeat updates it). **Error cases:** `404` (message not the caller's or not an assistant message); `422`.
+**Response:** `200 {ok: true}`. One rating per user per message (a repeat updates it). **Error cases:** `404` (message not the caller's or not an assistant message); `422`. **When the query log is off** (`CHAT_QUERY_LOG_ENABLED` off): the rating and reason code are stored and `reason_text` is dropped (not stored).
 
 ### `GET /chat/profile`, `PATCH /chat/profile` (auth required)
 **Purpose:** Show and edit what the agent remembers about the user's preferences.
@@ -236,3 +260,19 @@ There is no `history` field: history is held on the server.
 **`GET` response:** `{current_notice_version, notice_version_accepted | null, improvement_consent: bool, improvement_consent_version | null}`.
 **`PUT` request:** `{accept_notice_version?: string, improvement_consent?: bool}`. `accept_notice_version` must equal the current version; `improvement_consent` may be set or withdrawn at any time and is independent of the notice. Each change stores the version and time; withdrawing also updates the caller's retained runs (`ask-ai-query-log.md` rule 8).
 **Response:** `200` with the same shape as `GET`. **Error cases:** `422` if the version is not the current one.
+
+### Resume and typed replies (inside `POST /chat/stream`)
+A reply to a pending question is sent as `resume` in `/chat/stream`; there is no separate resume endpoint. A typed reply to a pending question (`resume.text`) is stored only as part of the run; it is **not** stored as its own `chat_messages` row.
+
+### Configuration (names only; no values in this repository)
+| Name | Kind | Meaning |
+|---|---|---|
+| `CHAT_V2_ENABLED` | setting, default off | master switch; off means the whole `/chat` family returns `404` |
+| `CHECKPOINT_DATABASE_URL` | **secret** | the checkpointer's connection: a session connection on port 5432, never the 6543 transaction pooler; falls back to `DATABASE_URL` only if that is not a transaction pooler |
+| `REDIS_URL` or `KEY_VALUE_URL` | **secret** | Render Key Value connection (cache, rate-limit counters) |
+| `CHAT_QUERY_LOG_ENABLED` | setting, default off | the query log; stays off until the notice and consent screen ship |
+| `CHAT_PSEUDO_SECRET` (also reads `ANALYTICS_PSEUDONYM_KEY`) | **secret** | pseudonymisation key; no default, logging fails closed without it |
+| `CHAT_NOTICE_VERSION` | setting | current notice version, default `draft-1` |
+| `CHAT_DAILY_AI_BUDGET_USD`, `CHAT_COST_PER_1K_IN_USD`, `CHAT_COST_PER_1K_OUT_USD` | settings | daily AI budget (placeholder 0.50) and the cost price table (not yet filled) |
+| `CHAT_TEXT_RETENTION_MONTHS`, `CHAT_ACTION_RETENTION_MONTHS`, `CHAT_CHECKPOINT_RETENTION_DAYS`, `CHAT_QUEUE_PRUNE_DAYS` | settings | retention periods (`ask-ai-query-log.md` Q1); the cleanup jobs are not yet wired into the daily job |
+| `CHAT_TRUSTED_PROXY_HOPS` | setting | how many proxy hops are trusted when reading the client address for the per-IP limit |

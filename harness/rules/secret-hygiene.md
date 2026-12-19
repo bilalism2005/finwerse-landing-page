@@ -11,6 +11,7 @@ Anything that authenticates, authorizes, or can be used to impersonate.
 For code purposes, treat any field whose name matches `*_token`, `*_secret`,
 `*_password`, `*_key`, or `*_credential` as a secret. In finwerse specifically:
 `SUPABASE_JWT_SECRET`, `INDIANAPI_KEY`, `EODHD_API_KEY`, `ANGEL_ONE_*`, `GROQ_API_KEY`, `TWITTER_API_KEY`.
+Added 2026-12-20 for the Ask AI rebuild (names only): `CHECKPOINT_DATABASE_URL` (database connection string), `REDIS_URL` / `KEY_VALUE_URL` (Render Key Value connection string), `CHAT_PSEUDO_SECRET` (also read as `ANALYTICS_PSEUDONYM_KEY`). The related `ANTHROPIC_API_KEY` follows the `*_key` pattern above. Set each only in the local `.env` and in the Render service's environment variables (`sync: false`); never paste a value in chat and never commit one to the repository.
 
 ## Where secrets live
 
