@@ -1,3 +1,4 @@
+import logging
 import os
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -8,6 +9,9 @@ from groq import Groq
 from database import get_db
 from auth import get_current_user
 import models
+from services import banned_wording
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/portfolio/health", tags=["health"])
 
@@ -218,62 +222,162 @@ def get_portfolio_health(
     return compute_portfolio_health(db, user_id, timeframe)
 
 
+TIMEFRAMES = ("short", "medium", "long")
+TIMEFRAME_LABELS = {"short": "Short (7-30 days)", "medium": "Medium (1-4 months)", "long": "Long (4-12 months)"}
+
+EMPTY_PORTFOLIO_REPORT = (
+    "There are no holdings in this portfolio yet, so there is nothing to report on. "
+    "Once stocks appear in the portfolio, this report describes which holdings are weakest, "
+    "why, and what is worth watching across the three timeframes."
+)
+
+BOTTLENECK_SYSTEM_PROMPT = """You are the Finwerse portfolio analyst. The user opened the Bottleneck Report on their Portfolio Health screen. Your job is to DESCRIBE what is holding the portfolio's score down. You never tell the user what to do.
+
+Platform wording rules (hard rules, no exceptions):
+- Never use these words or any form of them: buy, sell, avoid, invest, hold (as a verb), exit, add, trim, reduce, liquidate, dump, accumulate, recommend, advise, should, must.
+- Never give an instruction or a suggestion about trades or the portfolio ("consider selling", "you should", "it may be time to"). Write only what the data shows and what is worth watching.
+- You may use the words "holding" and "holdings" as nouns for the stocks in the portfolio.
+- Do not call any stock a good or bad choice.
+
+Content to cover, in this order, in plain language:
+1. What is weak and why: name the 1 to 3 weakest holdings (or the only holding, if there is just one) and say which part is weakest (trend and momentum, safety, or the sentiment picture) and how large a share of the portfolio it is. If every holding is strong, say plainly that nothing stands out as weak and name the relatively softest one.
+2. What to watch: concentration in one sector, a weak holding that is also a large share of the portfolio, or a score close to a band edge.
+3. How the holdings compare across the three timeframes (Short 7-30 days, Medium 1-4 months, Long 4-12 months): say where a holding looks weaker or stronger in one timeframe than in the others.
+
+Meaning of the numbers: scores run from -100 to +100. Below 40 is the red band (weak), 40 to 65 is amber (middling), above 65 is green (strong). Whenever you quote a number, say in the same sentence what it means in plain words. Weights are the share of the portfolio's money in that stock.
+
+Format: a short paragraph, then 2 to 4 short bullet lines starting with "- ", then a short paragraph on timeframes. Under 220 words. No headings, no tables. Do not use the word "bottleneck" more than twice."""
+
+
+def _band_word(score: Optional[int]) -> str:
+    if score is None:
+        return "no score yet"
+    if score < 40:
+        return "red band, weak"
+    if score <= 65:
+        return "amber band, middling"
+    return "green band, strong"
+
+
+def _health_by_timeframe(db: Session, user_id: str) -> dict:
+    """Read-only aggregation of already-batch-computed scores for all three timeframes."""
+    return {tf: compute_portfolio_health(db, user_id, tf) for tf in TIMEFRAMES}
+
+
+def build_bottleneck_context(requested: str, by_tf: dict) -> str:
+    primary = by_tf[requested]
+    lines = [f"Requested timeframe: {TIMEFRAME_LABELS[requested]}",
+             f"Number of holdings: {len(primary.holdings)}",
+             f"Portfolio overall score ({requested}): {primary.overall_score} ({_band_word(primary.overall_score)})",
+             f"Diversification score: {primary.diversification_score} (0-100, higher means more spread across sectors)",
+             f"Largest sectors: " + ", ".join(f"{s.sector} {s.weight*100:.0f}%" for s in primary.sectors[:3]),
+             "", "Holdings, worst to best for the requested timeframe:"]
+    per_tf = {tf: {h.stock_symbol: h for h in by_tf[tf].holdings} for tf in TIMEFRAMES}
+    for h in primary.holdings:
+        parts = []
+        for tf in TIMEFRAMES:
+            x = per_tf[tf].get(h.stock_symbol)
+            o = x.overall_score if x else None
+            parts.append(f"{tf} {o if o is not None else 'n/a'} ({_band_word(o)})")
+        lines.append(
+            f"- {h.stock_symbol} | sector {h.sector or 'Unknown'} | weight {h.weight*100:.1f}% | "
+            f"overall by timeframe: {'; '.join(parts)} | requested-timeframe technical {h.technical_score}, safety {h.safety_score}"
+        )
+    return "\n".join(lines)
+
+
+def build_fallback_report(requested: str, by_tf: dict) -> str:
+    """Descriptive report from structured data only, no AI text. Never contains banned wording."""
+    primary = by_tf[requested]
+    holdings = primary.holdings
+    if not holdings:
+        return EMPTY_PORTFOLIO_REPORT
+    scored = [h for h in holdings if h.overall_score is not None]
+    parts = []
+    parts.append(
+        f"For the {TIMEFRAME_LABELS[requested]} timeframe the portfolio's overall score is "
+        f"{primary.overall_score}, which sits in the {_band_word(primary.overall_score)} range. "
+        "Scores run from -100 to +100; below 40 is red (weak), 40 to 65 is amber (middling) and above 65 is green (strong)."
+    )
+    if scored:
+        weakest = scored[: min(3, len(scored))]
+        if len(holdings) == 1:
+            h = weakest[0]
+            parts.append(f"The portfolio has a single holding, {h.stock_symbol}, so its score of {h.overall_score} ({_band_word(h.overall_score)}) is the portfolio's score.")
+        elif all(h.overall_score > 65 for h in scored):
+            h = weakest[0]
+            parts.append(f"Every holding is in the green band, so nothing stands out as weak. The softest is {h.stock_symbol} at {h.overall_score}, which is still strong.")
+        else:
+            bullets = [
+                f"- {h.stock_symbol}: score {h.overall_score} ({_band_word(h.overall_score)}), {h.weight*100:.0f}% of the portfolio, "
+                f"technical {h.technical_score if h.technical_score is not None else 'n/a'}, safety {h.safety_score if h.safety_score is not None else 'n/a'}."
+                for h in weakest
+            ]
+            parts.append("The weakest holdings are:\n" + "\n".join(bullets))
+    else:
+        parts.append("None of the holdings has a score yet, so no holding can be described as weak or strong.")
+    if primary.sectors:
+        s0 = primary.sectors[0]
+        parts.append(f"Worth watching: the largest sector is {s0.sector} at {s0.weight*100:.0f}% of the portfolio, and the diversification score is {primary.diversification_score} out of 100 (higher means money is spread across more sectors).")
+    tf_bits = []
+    for tf in TIMEFRAMES:
+        p = by_tf[tf]
+        tf_scored = [h for h in p.holdings if h.overall_score is not None]
+        weak_name = f", weakest holding {tf_scored[0].stock_symbol} at {tf_scored[0].overall_score}" if tf_scored else ""
+        tf_bits.append(f"{TIMEFRAME_LABELS[tf]}: overall {p.overall_score} ({_band_word(p.overall_score)}){weak_name}")
+    parts.append("Across timeframes: " + "; ".join(tf_bits) + ".")
+    return "\n\n".join(parts)
+
+
+def _call_groq(system_prompt: str, user_prompt: str) -> str:
+    client = get_groq_client()
+    messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
+    try:
+        completion = client.chat.completions.create(model="openai/gpt-oss-120b", messages=messages, temperature=0.3, max_tokens=1500)
+    except Exception:
+        completion = client.chat.completions.create(model="openai/gpt-oss-20b", messages=messages, temperature=0.3, max_tokens=1500)
+    choice = completion.choices[0]
+    if getattr(choice, "finish_reason", None) == "length":
+        logger.warning("bottleneck report reply was cut off at the token limit; using the data summary")
+        return ""  # a cut-off reply is never shown; finalize_report falls back to the data summary
+    return choice.message.content or ""
+
+
+def finalize_report(raw: str, requested: str, by_tf: dict) -> str:
+    """Wording guard: check, repair in code, else the AI-free fallback. Logs a reason code only."""
+    symbols = [h.stock_symbol for h in by_tf[requested].holdings]
+    try:
+        text, code = banned_wording.guard_text(raw, symbols, label="bottleneck_report")
+    except Exception:
+        logger.exception("banned_wording guard raised; using the data summary")
+        text = None
+    if text is not None:
+        return text
+    fallback = build_fallback_report(requested, by_tf)
+    if banned_wording.has_banned(fallback, symbols):  # defensive: should be unreachable
+        logger.error("bottleneck fallback itself failed the wording check")
+        return EMPTY_PORTFOLIO_REPORT if not by_tf[requested].holdings else (
+            "The report could not be produced in an approved wording right now. The Portfolio Health scores above show the current picture."
+        )
+    return fallback
+
+
 @router.post("/bottleneck-report", response_model=BottleneckResponse)
 def get_bottleneck_report(
     request: BottleneckRequest,
     db: Session = Depends(get_db),
     user_id: str = Depends(get_current_user)
 ):
-    # Fetch health data to feed to LLM
-    health = compute_portfolio_health(db, user_id, request.timeframe)
-    if not health.holdings:
-        return BottleneckResponse(report="You don't have any holdings yet. Add some stocks to your portfolio to get an AI Bottleneck Report.")
-        
-    # Construct Context
-    context_lines = []
-    for h in health.holdings:
-        context_lines.append(f"- {h.stock_symbol}: Weight: {h.weight*100:.1f}%, Overall: {h.overall_score}, Tech: {h.technical_score}, Safety: {h.safety_score}")
-        
-    context_str = "\n".join(context_lines)
-    
-    system_prompt = """You are the Finwerse AI Portfolio Analyst. 
-The user is viewing their Portfolio Health and wants a "Bottleneck Report" identifying which holdings are dragging them down.
-You MUST follow this strict rule: As a one-time exception to the platform rules, you ARE allowed to use hold/sell framing in this specific report. Tell them clearly if a stock is a dead weight that they should consider selling, or if it is solid and they should hold.
+    by_tf = _health_by_timeframe(db, user_id) if request.timeframe in TIMEFRAMES else None
+    if by_tf is None:
+        compute_portfolio_health(db, user_id, request.timeframe)  # raises the documented 400
+    if not by_tf[request.timeframe].holdings:
+        return BottleneckResponse(report=EMPTY_PORTFOLIO_REPORT)
 
-Structure the response as a short, punchy paragraph summarizing the bottleneck, followed by bullet points for the 2-3 worst stocks, and end with a clear concluding action. Be concise, direct, and data-driven."""
-    
-    user_prompt = f"""Timeframe: {request.timeframe.capitalize()} Term
-Portfolio Overall Score: {health.overall_score}
-Portfolio Diversification: {health.diversification_score}
-
-Here are the holdings (sorted worst to best):
-{context_str}
-
-Write the Bottleneck Report."""
-
+    user_prompt = build_bottleneck_context(request.timeframe, by_tf) + "\n\nWrite the report now."
     try:
-        client = get_groq_client()
-        try:
-            completion = client.chat.completions.create(
-                model="openai/gpt-oss-120b",
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
-                temperature=0.3,
-                max_tokens=500
-            )
-        except Exception:
-            completion = client.chat.completions.create(
-                model="openai/gpt-oss-20b",
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
-                temperature=0.3,
-                max_tokens=500
-            )
-        report = completion.choices[0].message.content
-        return BottleneckResponse(report=report)
+        raw = _call_groq(BOTTLENECK_SYSTEM_PROMPT, user_prompt)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to generate report: {str(e)}")
+        logger.error("bottleneck report generation failed: %s", type(e).__name__)
+        raise HTTPException(status_code=500, detail="Failed to generate the report. Please try again.")
+    return BottleneckResponse(report=finalize_report(raw, request.timeframe, by_tf))
