@@ -1,0 +1,32 @@
+{
+  "card_id": "label.missing",
+  "name": "Missing",
+  "kind": "status",
+  "what_it_is": "A value is missing when Finwerse has no data for it. Finwerse says so instead of guessing.",
+  "how_to_read": {
+    "rounded": false,
+    "bands": []
+  },
+  "usually_implies": "Nothing can be said about that item from Finwerse's data.",
+  "would_change_it": "A later data update may fill it in.",
+  "common_mistake": "Reading a missing value as zero or as neutral. It means there is no data.",
+  "base_rate_ref": "",
+  "applies_to": [
+    {
+      "status": "missing"
+    }
+  ],
+  "aliases": [
+    "missing",
+    "not available",
+    "no data"
+  ],
+  "learn_more": [],
+  "version": 1,
+  "status": "draft",
+  "reviewed_by": null,
+  "reviewed_at": null,
+  "text_origin": "own",
+  "language": "en",
+  "review_note": "Draft, pending owner review. Written by Finwerse; band cut-offs and wording are proposals until reviewed."
+}

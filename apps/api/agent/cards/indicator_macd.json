@@ -1,0 +1,51 @@
+{
+  "card_id": "indicator.macd",
+  "name": "MACD",
+  "kind": "signal",
+  "what_it_is": "MACD, Moving Average Convergence Divergence, is the gap between a faster and a slower average of the price. The signal line is a smoothed version of the MACD line.",
+  "how_to_read": {
+    "rounded": false,
+    "bands": [
+      {
+        "band_id": "below_zero",
+        "min": null,
+        "max": -1e-07,
+        "range_text": "below 0",
+        "reading": "Below zero, the faster average of the price sits under the slower one."
+      },
+      {
+        "band_id": "above_zero",
+        "min": 0,
+        "max": null,
+        "range_text": "above 0",
+        "reading": "Above zero, the faster average of the price sits over the slower one."
+      }
+    ]
+  },
+  "usually_implies": "When the MACD line is above its signal line, short-term momentum is stronger than its own recent average; when it is below, it is weaker. It describes momentum and does not forecast it.",
+  "would_change_it": "A new candle moves both lines. When the MACD line crosses its signal line, the reading flips.",
+  "common_mistake": "Reading a single cross as a firm direction change. Crosses happen often and some do not last.",
+  "base_rate_ref": "",
+  "applies_to": [
+    {
+      "tool": "indicators",
+      "field": "macd_line"
+    },
+    {
+      "tool": "indicators",
+      "field": "macd_signal"
+    }
+  ],
+  "aliases": [
+    "macd",
+    "moving average convergence divergence"
+  ],
+  "learn_more": [],
+  "version": 1,
+  "status": "draft",
+  "reviewed_by": null,
+  "reviewed_at": null,
+  "text_origin": "own",
+  "language": "en",
+  "review_note": "Draft, pending owner review. Written by Finwerse; band cut-offs and wording are proposals until reviewed."
+}

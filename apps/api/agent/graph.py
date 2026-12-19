@@ -1,0 +1,887 @@
+"""The Ask AI agent graph (spec/agent.md sections 2-7): state, the 15 nodes and the conditional edges.
+
+Topology is the contract; each node is a plain async function over the state dict, so the shape
+does not depend on LangGraph beyond StateGraph, interrupt() and the stream writer. State values are
+plain dicts and lists only (a later Postgres checkpointer must be able to serialise them).
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, TypedDict
+
+from langgraph.config import get_stream_writer
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
+
+from . import config, events, prompts, router as router_mod, templates
+from .cards import CardLibrary
+from .facts import build_facts, merge_facts
+from .fallbacks import FallbackEnv, needs_fallback, run_fallbacks
+from .gate import Gate, StubGate
+from .live import NoopWriteBackQueue, NullLiveNews, NullLiveQuote, NullTwitter
+from .llm import LLMRequest, ModelError, Models
+from .plan import FAST_INTENTS, STOCK_INTENTS, UNAVAILABLE_ONLY, build_steps
+from .repo import Repository
+from .resolver import EntityResolver, Mention, build_index, index_from_rows, normalize
+from .schema import Fact, facts_from_dicts, gap
+from .store import ContextStore, InMemoryContextStore, NoopPersister, Persister
+from .tools import TOOL_LABELS, ToolEnv, run_step
+from .verifier import VerifierContext, issue_codes, verify
+
+logger = logging.getLogger(__name__)
+
+STEP_TIMEOUT_SECONDS = 8.0
+ORDINALS = {"1": 0, "one": 0, "first": 0, "2": 1, "two": 1, "second": 1, "3": 2, "three": 2, "third": 2, "4": 3, "four": 3, "fourth": 3, "5": 4, "five": 4, "fifth": 4}
+
+
+class AgentState(TypedDict, total=False):
+    # identity (user_id only ever comes from the verified login)
+    thread_id: str
+    user_id: str
+    turn_id: str
+    run_id: str
+    client_message_id: str
+    message: str
+    started_at: str
+    # context
+    context: Dict[str, Any]
+    holdings: List[Dict[str, Any]]
+    # understanding
+    router: Dict[str, Any]
+    mentions: List[Dict[str, Any]]
+    route_kind: str
+    fixed: Optional[Dict[str, Any]]
+    intents: List[str]
+    entities: Dict[str, Any]
+    horizon: Optional[Dict[str, Any]]
+    slots: Dict[str, Any]
+    flags: Dict[str, Any]
+    # pause
+    pending: Optional[Dict[str, Any]]
+    resolved_answer: Optional[Dict[str, Any]]
+    pause_resolution: Optional[str]
+    # planning and tools
+    plan: Dict[str, Any]
+    step: int
+    followup: Optional[Dict[str, Any]]
+    more_data: bool
+    tool_results: List[Dict[str, Any]]
+    step_results: List[Dict[str, Any]]
+    facts: List[Dict[str, Any]]
+    gaps: List[Dict[str, Any]]
+    fallbacks_used: List[Dict[str, Any]]
+    cards: List[Dict[str, Any]]
+    missing_cards: List[Dict[str, Any]]
+    # answer
+    draft: str
+    verifier: Dict[str, Any]
+    regenerations: int
+    compose_attempt: int
+    compose_failed: bool
+    safe_template_used: bool
+    models_used: List[Dict[str, Any]]
+    # output
+    refusal: Optional[Dict[str, Any]]
+    terminal_error: Optional[Dict[str, Any]]
+    outcome: str
+    final_text: str
+    budget: Dict[str, Any]
+    trace: List[Dict[str, Any]]
+
+
+class ResolverProvider:
+    """Builds the entity resolver from symbol_mapping once and refreshes it hourly. Tests pass a prebuilt one.
+
+    A failed refresh keeps serving the last good resolver (and retries after RETRY_SECONDS, not on every
+    turn). A failed first load serves an empty resolver, so the turn degrades to "which stock?" instead
+    of crashing, and the load is retried after RETRY_SECONDS."""
+
+    RETRY_SECONDS = 60.0
+
+    def __init__(self, repo: Optional[Repository] = None, clock: Optional[Callable[[], datetime]] = None, ttl_seconds: float = 3600.0,
+                 prebuilt: Optional[EntityResolver] = None):
+        self._repo, self._clock, self._ttl = repo, clock, ttl_seconds
+        self._resolver = prebuilt
+        self._loaded_at: Optional[float] = time.monotonic() if prebuilt else None
+        self._retry_at: float = 0.0
+        self._lock = asyncio.Lock()
+
+    async def get(self) -> EntityResolver:
+        async with self._lock:
+            now = time.monotonic()
+            fresh = self._loaded_at is not None and (self._repo is None or now - self._loaded_at < self._ttl)
+            if self._resolver is not None and fresh:
+                return self._resolver
+            if now < self._retry_at:                       # a recent load failed: do not hit the database every turn
+                return self._resolver if self._resolver is not None else EntityResolver(index_from_rows([], {}))
+            try:
+                rows = await asyncio.to_thread(self._repo.symbol_rows)
+                try:
+                    from services.stock_aliases import load_curated_file
+                    priorities = load_curated_file()[1]
+                except Exception:   # noqa: BLE001  -- priorities are optional
+                    priorities = {}
+                self._resolver = EntityResolver(index_from_rows(rows, priorities))
+                self._loaded_at = time.monotonic()
+                self._retry_at = 0.0
+            except Exception as e:   # noqa: BLE001  -- the symbol table being unreachable must not crash a turn
+                self._retry_at = time.monotonic() + self.RETRY_SECONDS
+                logger.warning("resolver load failed (%s); %s", type(e).__name__,
+                               "serving the previous one" if self._resolver is not None else "serving an empty one until it loads")
+                if self._resolver is None:
+                    return EntityResolver(index_from_rows([], {}))
+            return self._resolver
+
+
+@dataclass
+class AgentDeps:
+    repo: Repository
+    models: Models
+    cards: CardLibrary
+    resolver: ResolverProvider
+    clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
+    gate: Gate = field(default_factory=StubGate)
+    store: Optional[ContextStore] = None
+    persister: Optional[Persister] = None
+    twitter: Any = field(default_factory=NullTwitter)
+    live_quote: Any = field(default_factory=NullLiveQuote)
+    live_news: Any = field(default_factory=NullLiveNews)
+    queue: Any = field(default_factory=NoopWriteBackQueue)
+    max_steps: int = config.AGENT_MAX_STEPS
+    turn_deadline_seconds: float = config.TURN_DEADLINE_SECONDS
+    turn_hard_cap_seconds: float = config.TURN_HARD_CAP_SECONDS   # whole-turn cap enforced by the runner
+    loop_policy: Optional[Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]] = None   # test/extension hook
+    ai_planner: Optional[Callable[..., Any]] = None                                      # open questions: later stage
+
+    def __post_init__(self) -> None:
+        if self.store is None:
+            self.store = InMemoryContextStore(self.clock)
+        if self.persister is None:
+            self.persister = self.store if hasattr(self.store, "persist") else NoopPersister()
+        self.tool_env = ToolEnv(self.repo, self.clock, self.twitter, self.live_quote)
+        self.fallback_env = FallbackEnv(self.tool_env, self.live_quote, self.live_news, self.queue)
+
+
+# ------------------------------------------------------------------------------------ helpers
+def _now(deps: AgentDeps) -> datetime:
+    return deps.clock()
+
+
+def _emit(raw: Dict[str, Any]) -> None:
+    try:
+        get_stream_writer()(raw)
+    except RuntimeError:   # not running under a streaming call
+        pass
+
+
+def _fresh_turn() -> Dict[str, Any]:
+    """Per-turn fields reset at the start of every turn: numbers are never carried over (rule 11)."""
+    return {
+        "intents": [], "entities": {"stocks": [], "holdings": [], "trades": []}, "horizon": None, "slots": {},
+        "flags": {}, "plan": {"steps": [], "step_count": 0}, "step": 0, "followup": None, "more_data": False,
+        "tool_results": [], "step_results": [], "facts": [], "gaps": [], "fallbacks_used": [], "cards": [],
+        "missing_cards": [], "draft": "", "verifier": {}, "regenerations": 0, "compose_attempt": 0,
+        "compose_failed": False, "safe_template_used": False, "models_used": [], "pending": None,
+        "resolved_answer": None, "pause_resolution": None, "fixed": None, "route_kind": "", "mentions": [],
+        "terminal_error": None, "outcome": "", "final_text": "", "trace": [],
+    }
+
+
+def make_pending(deps: AgentDeps, kind: str, prompt: str, options: List[Dict[str, Any]], allow_free_text: bool, resume_at: str) -> Dict[str, Any]:
+    return {
+        "pending_id": str(uuid.uuid4()), "kind": kind, "prompt": prompt, "options": options,
+        "allow_free_text": allow_free_text, "resume_at": resume_at,
+        "expires_at": (_now(deps) + timedelta(minutes=config.PENDING_EXPIRY_MINUTES)).isoformat(),
+    }
+
+
+def _mention_to_dict(m: Mention) -> Dict[str, Any]:
+    return {
+        "phrase": m.phrase, "kind": m.kind, "assumed": m.assumed,
+        "chosen": m.chosen.symbol if m.chosen else None,
+        "candidates": [{"symbol": c.symbol, "name": c.name, "match_tier": c.match_tier, "distance": c.distance, "exact": c.exact} for c in m.candidates],
+    }
+
+
+def _stock_entry(resolver: EntityResolver, symbol: str, how: str, phrase: str = "", assumed: bool = False, confidence: str = "high") -> Dict[str, Any]:
+    return {"symbol": symbol, "name": resolver.display(symbol), "how": how, "phrase": phrase, "assumed": assumed, "confidence": confidence}
+
+
+def _protected_names(state: AgentState, resolver: EntityResolver) -> List[str]:
+    names: List[str] = []
+    symbols = {s["symbol"] for s in state.get("entities", {}).get("stocks", [])} | {h["symbol"] for h in state.get("holdings", [])}
+    symbols |= {c["symbol"] for m in state.get("mentions", []) for c in m.get("candidates", [])}
+    for s in symbols:
+        raw = resolver.name_of(s)
+        if raw:
+            names += [raw, resolver.display(s)]
+    return names
+
+
+def traced(name: str):
+    def deco(fn: Callable[..., Awaitable[Dict[str, Any]]]):
+        async def wrapper(state: AgentState) -> Dict[str, Any]:
+            t0 = time.perf_counter()
+            out = await fn(state)
+            out = dict(out or {})
+            out["trace"] = list(out.get("trace", state.get("trace", []))) + [{"node": name, "ms": round((time.perf_counter() - t0) * 1000, 2)}]
+            return out
+        wrapper.__name__ = name
+        return wrapper
+    return deco
+
+
+def build_graph(deps: AgentDeps, checkpointer: Any = None):
+    """Compile the graph. The default checkpointer is in memory (Stage 1); Postgres is Stage 2."""
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    # ============================================================ 1 gate
+    @traced("gate")
+    async def gate(state: AgentState) -> Dict[str, Any]:
+        res = await deps.gate.check(state.get("user_id"), state.get("message", ""), state.get("client_message_id"))
+        if not res.ok:
+            return {"refusal": {"code": res.code, "message": res.message}, "outcome": "refused", "trace": []}
+        return {**_fresh_turn(), "pause_resolution": state.get("pause_resolution") if state.get("route_kind") == "restart" else None,
+                "message": res.clean_message, "refusal": None, "turn_id": str(uuid.uuid4()),
+                "started_at": _now(deps).isoformat(), "budget": {"tokens_in": 0, "tokens_out": 0, "external_calls": 0, "db_reads": 0}}
+
+    # ============================================================ 2 load_context
+    @traced("load_context")
+    async def load_context(state: AgentState) -> Dict[str, Any]:
+        uid, tid = state["user_id"], state["thread_id"]
+        ctx, held = await asyncio.gather(deps.store.load(uid, tid), asyncio.to_thread(deps.repo.holdings, uid, "held"), return_exceptions=True)
+        if isinstance(ctx, Exception):
+            logger.warning("load_context: thread read failed (%s); starting fresh", type(ctx).__name__)
+            ctx = None
+        if isinstance(held, Exception):
+            logger.warning("load_context: holdings read failed (%s)", type(held).__name__)
+            held = []
+        return {"context": {"summary": ctx.summary if ctx else "", "profile": ctx.profile if ctx else {},
+                            "messages": ctx.messages if ctx else [], "entity_memory": ctx.entity_memory if ctx else {}},
+                "holdings": held}
+
+    # ============================================================ 3 intent_router (3a model, 3b pre-match, 3c pending check)
+    @traced("intent_router")
+    async def intent_router(state: AgentState) -> Dict[str, Any]:
+        message = state["message"]
+        resolver = await deps.resolver.get()
+        ctx = state.get("context", {})
+        rr, scan = await asyncio.gather(
+            router_mod.route(deps.models.router, message, ctx.get("messages", []), ctx.get("summary", "")),
+            asyncio.to_thread(resolver.scan_message, message))
+        mentions: List[Mention] = []
+        for phrase in rr.stock_mentions:
+            m = resolver.resolve_phrase(phrase)
+            if m.kind != "none":
+                mentions.append(m)
+        seen = {m.chosen.symbol for m in mentions if m.chosen}
+        for m in scan:
+            if m.chosen and m.chosen.symbol in seen:
+                continue
+            if m.kind == "choices" and any(m.phrase.lower() == x.phrase.lower() for x in mentions):
+                continue
+            mentions.append(m)
+        unresolved = [p for p in rr.stock_mentions if resolver.resolve_phrase(p).kind == "none"]
+
+        intents = list(rr.intents)
+        horizon = router_mod.parse_horizon(message, rr.horizon_words)
+        flags = {"guarantee": rr.guarantee, "non_english": rr.non_english, "unresolved_phrases": unresolved,
+                 "beyond_12_months": bool(horizon and horizon.beyond_12_months), "topic": rr.topic}
+        fixed: Optional[Dict[str, Any]] = None
+        kind = "stock"
+        has_letters = bool(re.search(r"[A-Za-z]", message))
+        if "out_of_scope" in intents:
+            kind, fixed = "out_of_scope", {"text": templates.fixed_out_of_scope(message), "outcome": "declined"}
+        elif "action" in intents:
+            kind, fixed = "action", {"text": templates.ACTION_NOT_YET, "outcome": "declined"}
+        elif "education" in intents:
+            kind = "education"
+        else:
+            if not intents:
+                if mentions or rr.uses_my_stock or rr.uses_that_stock:
+                    intents = ["stock_overview"]
+                else:
+                    kind, fixed = "clarify", {"text": templates.CLARIFY, "outcome": "asked"}
+            if not has_letters or len(message.strip()) < 2:
+                kind, fixed = "clarify", {"text": templates.CLARIFY, "outcome": "asked"}
+            if kind == "stock" and horizon and horizon.under_7_days and (horizon.explicit_span or "decision_question" in intents):
+                kind, fixed = "under_7", {"text": templates.UNDER_7_DAYS, "outcome": "declined"}
+        return {"router": rr.to_dict(), "mentions": [_mention_to_dict(m) for m in mentions], "intents": intents, "route_kind": kind,
+                "fixed": fixed, "horizon": horizon.to_dict() if horizon else None, "flags": flags,
+                "budget": {**state.get("budget", {}), "tokens_in": state.get("budget", {}).get("tokens_in", 0) + rr.tokens_in,
+                           "tokens_out": state.get("budget", {}).get("tokens_out", 0) + rr.tokens_out},
+                "models_used": list(state.get("models_used", [])) + ([{"role": "router", "model": rr.model, "source": rr.source}])}
+
+    def after_router(state: AgentState) -> str:
+        kind = state["route_kind"]
+        if kind in ("out_of_scope", "action", "clarify", "under_7"):
+            return "answer_fixed"
+        if kind == "education":
+            return "education"
+        return "resolve_entities"
+
+    # ============================================================ education branch (stub: card text, no model)
+    @traced("education")
+    async def education(state: AgentState) -> Dict[str, Any]:
+        topic = (state.get("flags", {}).get("topic") or state["message"]).strip()
+        found = deps.cards.find_topic(topic) or deps.cards.find_topic(state["message"])
+        if found:
+            card = found[0]
+            attached = {"card_id": card.card_id, "name": card.name, "version": card.raw["version"], "status": card.status,
+                        "what_it_is": card.raw["what_it_is"], "usually_implies": card.raw["usually_implies"],
+                        "would_change_it": card.raw["would_change_it"], "common_mistake": card.raw["common_mistake"],
+                        "bands": [], "fact_readings": [], "bands_full": card.bands}
+            return {"cards": [attached], "draft": _with_prefix(state, templates.education_answer(attached)), "outcome": "answered", "intents": ["education"]}
+        related = deps.cards.related()
+        text = templates.EDU_NO_CARD
+        if related:
+            text += " I can explain: " + ", ".join(c.name for c in related) + "."
+        return {"missing_cards": [{"tool": "education", "field": topic[:60], "count": 1}], "draft": _with_prefix(state, text),
+                "outcome": "partial", "intents": ["education"]}
+
+    @traced("answer_fixed")
+    async def answer_fixed(state: AgentState) -> Dict[str, Any]:
+        fx = state.get("fixed") or {"text": templates.CLARIFY, "outcome": "asked"}
+        return {"draft": _with_prefix(state, fx["text"], skip_guarantee=True), "outcome": fx["outcome"]}
+
+    # ============================================================ 4 resolve_entities
+    @traced("resolve_entities")
+    async def resolve_entities(state: AgentState) -> Dict[str, Any]:
+        resolver = await deps.resolver.get()
+        intents = state.get("intents", [])
+        ents: Dict[str, Any] = {"stocks": [], "holdings": [], "trades": list(state.get("entities", {}).get("trades", []))}
+        held = state.get("holdings", [])
+        held_symbols = [h["symbol"] for h in held]
+        out: Dict[str, Any] = {"resolved_answer": None, "pending": None}
+
+        ra = state.get("resolved_answer")
+        if ra and ra.get("symbols"):
+            ents["stocks"] = [_stock_entry(resolver, s, "chosen", confidence="user") for s in ra["symbols"]]
+            out["entities"] = ents
+            out["horizon"] = _resolve_horizon(state, ents, held)
+            return out
+        if not (set(intents) & STOCK_INTENTS):
+            out["entities"] = ents
+            return out
+
+        mentions = state.get("mentions", [])
+        rr = state.get("router", {})
+        memory = state.get("context", {}).get("entity_memory", {}).get("stocks", [])
+        clear = [m for m in mentions if m["kind"] == "clear"]
+        ambiguous = [m for m in mentions if m["kind"] == "choices"]
+        stocks = []
+        seen = set()
+        for m in clear:
+            if m["chosen"] not in seen:
+                seen.add(m["chosen"])
+                stocks.append(_stock_entry(resolver, m["chosen"], "matched", m["phrase"], m["assumed"], "high" if not m["assumed"] else "medium"))
+        pending = None
+        if not stocks and not ambiguous:
+            if rr.get("uses_my_stock"):
+                stocks, pending, extra = await _my_stock(state, resolver, held, memory)
+                ents["others_not_shown"] = extra
+            elif rr.get("uses_that_stock") and memory:
+                stocks = [_stock_entry(resolver, memory[0], "memory", confidence="medium")]
+            elif state.get("flags", {}).get("unresolved_phrases") or any(m["kind"] == "none" for m in mentions):
+                pending = make_pending(deps, "stock", templates.NOT_FOUND_STOCK, [], True, "resolve_entities")
+            else:
+                pending = make_pending(deps, "stock", templates.STOCK_QUESTION, [], True, "resolve_entities")
+        elif ambiguous and (not stocks or "compare" in intents):
+            m = ambiguous[0]
+            opts = [{"id": c["symbol"], "label": resolver.display(c["symbol"]), "sublabel": c["symbol"]} for c in m["candidates"]]
+            pending = make_pending(deps, "stock", f"Which one do you mean by \"{m['phrase']}\"?", opts, True, "resolve_entities")
+        ents["stocks"] = stocks
+        out["entities"] = ents
+        out["pending"] = pending
+        out["horizon"] = _resolve_horizon(state, ents, held)
+        return out
+
+    async def _my_stock(state: AgentState, resolver: EntityResolver, held: List[Dict[str, Any]], memory: List[str]):
+        """Rule 16 order: stock just discussed, single holding, several holdings, none held."""
+        if memory:
+            return [_stock_entry(resolver, memory[0], "memory", confidence="medium")], None, 0
+        if len(held) == 1:
+            return [_stock_entry(resolver, held[0]["symbol"], "holding")], None, 0
+        if len(held) > 1:
+            scores = await asyncio.gather(*(asyncio.to_thread(deps.repo.stock_score, h["symbol"]) for h in held))
+            ranked = []
+            for h, sc in zip(held, scores):
+                v = sc.get(f"overall_score_{h['period']}") if sc else None
+                ranked.append((v, h))
+            known = sorted([r for r in ranked if r[0] is not None], key=lambda r: r[0])
+            if len({round(r[0], 6) for r in known}) >= 2:
+                top = [h for _, h in known[:3]]
+                return [_stock_entry(resolver, h["symbol"], "holding") for h in top], None, len(held) - len(top)
+            opts = [{"id": h["symbol"], "label": resolver.display(h["symbol"]), "sublabel": h["symbol"]} for h in held[:10]]
+            return [], make_pending(deps, "holding", templates.NOTHING_STANDS_OUT, opts, True, "resolve_entities"), 0
+        return [], make_pending(deps, "stock", "I could not find a holding of yours to look at. Which stock do you mean?", [], True, "resolve_entities"), 0
+
+    def _resolve_horizon(state: AgentState, ents: Dict[str, Any], held: List[Dict[str, Any]]) -> Dict[str, Any]:
+        h = state.get("horizon")
+        if h and h.get("buckets"):
+            return h
+        held_by_symbol = {x["symbol"]: x["period"] for x in held}
+        periods = sorted({held_by_symbol[s["symbol"]] for s in ents["stocks"] if s["symbol"] in held_by_symbol}, key=("short", "medium", "long").index)
+        if periods:
+            return {"buckets": periods, "source": "holding", "under_7_days": False, "beyond_12_months": False}
+        usual = state.get("context", {}).get("profile", {}).get("usual_horizon")
+        if usual in ("short", "medium", "long"):
+            return {"buckets": [usual], "source": "profile", "under_7_days": False, "beyond_12_months": False}
+        return {"buckets": ["short", "medium", "long"], "source": "default", "under_7_days": False, "beyond_12_months": False}
+
+    # ============================================================ 5 slot_check
+    @traced("slot_check")
+    async def slot_check(state: AgentState) -> Dict[str, Any]:
+        intents = state.get("intents", [])
+        ents = state.get("entities", {"stocks": [], "holdings": [], "trades": []})
+        required: List[str] = []
+        filled: List[str] = []
+        missing: List[str] = []
+        out: Dict[str, Any] = {}
+        resolver = await deps.resolver.get()
+        pending = None
+        fixed = None
+
+        def need(name: str, ok: bool) -> None:
+            required.append(name)
+            (filled if ok else missing).append(name)
+
+        if set(intents) & STOCK_INTENTS:
+            need("stock", bool(ents["stocks"]))
+        if "compare" in intents:
+            need("two_stocks", len(ents["stocks"]) >= 2)
+            if len(ents["stocks"]) < 2 and not state.get("pending"):
+                pending = make_pending(deps, "stock", "Which stocks would you like to compare?", [], True, "resolve_entities")
+        if "portfolio_review" in intents:
+            need("holdings", bool(state.get("holdings")))
+            if not state.get("holdings"):
+                fixed = {"text": templates.NO_HOLDINGS, "outcome": "answered"}
+        if "trade_review" in intents:
+            sold = await asyncio.to_thread(deps.repo.holdings, state["user_id"], "sold")
+            need("trade", bool(ents.get("trades")))
+            if not sold:
+                fixed = {"text": templates.NO_SOLD_TRADES, "outcome": "answered"}
+            elif not ents.get("trades"):
+                opts = [{"id": t["id"], "label": f"{resolver.display(t['symbol'])}",
+                         "sublabel": f"sold {str(t.get('sold_date') or '')[:10]}".strip()} for t in sold[:10]]
+                pending = make_pending(deps, "trade", templates.TRADE_QUESTION, opts, False, "slot_check")
+        out["slots"] = {"required": required, "filled": filled, "missing": missing}
+        if pending:
+            out["pending"] = pending
+        if fixed:
+            out["fixed"] = fixed
+        return out
+
+    def after_resolve(state: AgentState) -> str:
+        return "ask_user" if state.get("pending") else "slot_check"
+
+    def after_slot(state: AgentState) -> str:
+        if state.get("pending"):
+            return "ask_user"
+        return "answer_fixed" if state.get("fixed") else "plan"
+
+    # ============================================================ 6 ask_user (interrupt and resume)
+    async def ask_user(state: AgentState) -> Dict[str, Any]:
+        t0 = time.perf_counter()
+        p = state["pending"]
+        value = interrupt({"type": "choices", "pending": p})
+        # ---- resumed: this body runs again from the top, after the user answered
+        now = _now(deps)
+        trace = list(state.get("trace", [])) + [{"node": "ask_user", "ms": round((time.perf_counter() - t0) * 1000, 2)}]
+        value = value if isinstance(value, dict) else {"text": str(value), "typed": True}
+        typed = bool(value.get("typed"))
+        expired = now > datetime.fromisoformat(p["expires_at"])
+        wrong_id = value.get("pending_id") not in (None, p["pending_id"])
+        if expired or wrong_id:
+            if typed and expired:
+                return _drop(state, value, "expired", trace)
+            return {"pending": None, "pause_resolution": "expired", "outcome": "expired", "trace": trace,
+                    "terminal_error": {"code": "pending_expired", "message": "That question has expired. Please ask again.", "retryable": False}}
+        resolver = await deps.resolver.get()
+        text = (value.get("text") or "").strip()
+        chosen = _match_option(p, value.get("option_id"), text)
+        symbols: List[str] = []
+        if chosen:
+            symbols = [chosen["id"]]
+        elif text and p["kind"] in ("stock", "holding") and p.get("allow_free_text") and not (len(text.split()) > 3 and router_mod.keyword_route(text).intents):
+            found = await asyncio.to_thread(resolver.scan_message, text)
+            clear = [m for m in found if m.kind == "clear"]
+            amb = [m for m in found if m.kind == "choices"]
+            if clear:
+                symbols = [m.chosen.symbol for m in clear]
+            elif amb:
+                opts = [{"id": c.symbol, "label": resolver.display(c.symbol), "sublabel": c.symbol} for c in amb[0].candidates]
+                newp = make_pending(deps, "stock", f"Which one do you mean by \"{amb[0].phrase}\"?", opts, True, p["resume_at"])
+                return {"pending": newp, "trace": trace}
+            else:
+                rr = await router_mod.route(deps.models.router, text, state.get("context", {}).get("messages", []), "", p["prompt"])
+                if rr.answers_pending:
+                    newp = make_pending(deps, "stock", templates.NOT_FOUND_STOCK, [], True, p["resume_at"])
+                    return {"pending": newp, "trace": trace}
+                return _drop(state, value, "dropped", trace)
+        else:
+            return _drop(state, value, "dropped", trace)
+        out: Dict[str, Any] = {"pending": None, "pause_resolution": "answered", "trace": trace}
+        if p["kind"] == "trade":
+            sold = await asyncio.to_thread(deps.repo.holdings, state["user_id"], "sold")
+            trade = next((t for t in sold if t["id"] == symbols[0]), None)
+            ents = dict(state.get("entities", {}))
+            ents["trades"] = [trade] if trade else []
+            if trade:
+                ents["stocks"] = [_stock_entry(resolver, trade["symbol"], "chosen", confidence="user")]
+            out["entities"] = ents
+        else:
+            out["resolved_answer"] = {"symbols": symbols}
+        return out
+
+    def _drop(state: AgentState, value: Dict[str, Any], why: str, trace: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """An unrelated (or too-late) typed message: forget the open question and run it as a new turn."""
+        return {"pending": None, "pause_resolution": why, "message": (value.get("text") or "").strip(), "trace": trace,
+                "resolved_answer": None, "route_kind": "restart"}
+
+    def _match_option(p: Dict[str, Any], option_id: Optional[str], text: str) -> Optional[Dict[str, Any]]:
+        opts = p.get("options", [])
+        if option_id is not None:
+            return next((o for o in opts if o["id"] == option_id), None)
+        if not text or not opts:
+            return None
+        n = normalize(text)
+        if n in ORDINALS and ORDINALS[n] < len(opts):
+            return opts[ORDINALS[n]]
+        for o in opts:
+            keys = {normalize(o["id"]), normalize(o["label"]), normalize(o.get("sublabel") or "")} - {""}
+            if n in keys:
+                return o
+        return None
+
+    def after_ask(state: AgentState) -> str:
+        if state.get("terminal_error"):
+            return END
+        if state.get("route_kind") == "restart":
+            return "gate"
+        if state.get("pending"):
+            return "ask_user"
+        ra = state.get("resolved_answer")
+        if ra:
+            return "resolve_entities"
+        return "slot_check"
+
+    # ============================================================ 7 plan
+    @traced("plan")
+    async def plan(state: AgentState) -> Dict[str, Any]:
+        ents = state.get("entities", {})
+        symbols = [s["symbol"] for s in ents.get("stocks", [])]
+        held = [h["symbol"] for h in state.get("holdings", [])]
+        steps = build_steps(state.get("intents", []), symbols, held, state.get("step", 0), state.get("followup"))
+        if set(state.get("intents", [])) & {"stock_overview", "decision_question"} and ents.get("others_not_shown", 0) and state.get("step", 0) == 0:
+            steps.append({"tool": "portfolio", "symbol": None})
+        return {"plan": {"steps": steps, "step_count": state.get("step", 0) + 1}}
+
+    # ============================================================ 8 run_tools
+    @traced("run_tools")
+    async def run_tools(state: AgentState) -> Dict[str, Any]:
+        steps = state["plan"]["steps"]
+        fast = bool(set(state.get("intents", [])) and set(state["intents"]) <= FAST_INTENTS)
+        step_no = state.get("step", 0) + 1
+        resolver = await deps.resolver.get()
+
+        async def one(i: int, s: Dict[str, Any]):
+            try:
+                res = await asyncio.wait_for(run_step(deps.tool_env, s, state["user_id"], fast), STEP_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError:
+                from .schema import ToolResult
+                res = ToolResult(s["tool"], s.get("symbol"), {}, "error", None, "database", {}, "timeout")
+            return i, res
+
+        visible = {i for i, s in enumerate(steps) if s["tool"] in TOOL_LABELS}
+        for i in sorted(visible):
+            _emit(events.tool_status(step_no, _label(steps[i], resolver), "started"))
+        tasks = [asyncio.ensure_future(one(i, s)) for i, s in enumerate(steps)]
+        results: Dict[int, Any] = {}
+        for fut in asyncio.as_completed(tasks):
+            i, res = await fut
+            results[i] = res
+            if i in visible:
+                _emit(events.tool_status(step_no, _label(steps[i], resolver), "failed" if res.status == "error" else "done"))
+        ordered = [results[i].to_dict() for i in range(len(steps))]
+        budget = dict(state.get("budget", {}))
+        budget["db_reads"] = budget.get("db_reads", 0) + sum(r["cost"].get("db_reads", 0) for r in ordered)
+        budget["external_calls"] = budget.get("external_calls", 0) + sum(r["cost"].get("external_calls", 0) for r in ordered)
+        return {"step_results": ordered, "budget": budget}
+
+    def _label(step: Dict[str, Any], resolver: EntityResolver) -> str:
+        base = TOOL_LABELS[step["tool"]]
+        return base if not step.get("symbol") else base[:-3] + f" for {resolver.display(step['symbol'])}..."
+
+    def after_tools(state: AgentState) -> str:
+        return "fallbacks" if any(needs_fallback(r) for r in state.get("step_results", [])) else "annotate"
+
+    # ============================================================ 9 fallbacks
+    @traced("fallbacks")
+    async def fallbacks(state: AgentState) -> Dict[str, Any]:
+        fast = bool(set(state.get("intents", [])) <= FAST_INTENTS)
+        step_no = state.get("step", 0) + 1
+        needing = [r for r in state["step_results"] if needs_fallback(r)]
+        for r in needing:
+            _emit(events.tool_status(step_no, "Trying another source...", "started"))
+        updated, used = await run_fallbacks(deps.fallback_env, state["step_results"], list(state.get("tool_results", [])), fast)
+        for e in used:
+            _emit(events.tool_status(step_no, "Trying another source...", "done" if e["final"] in ("recovered", "second_source") else "failed"))
+        return {"step_results": updated, "fallbacks_used": list(state.get("fallbacks_used", [])) + used}
+
+    # ============================================================ 10 annotate
+    @traced("annotate")
+    async def annotate(state: AgentState) -> Dict[str, Any]:
+        results = list(state.get("step_results", []))
+        new_facts, new_gaps = build_facts(results)
+        all_facts = merge_facts(state.get("facts", []), new_facts)
+        gaps = list(state.get("gaps", []))
+        for g in new_gaps:
+            if g not in gaps:
+                gaps.append(g)
+        context = set()
+        if set(state.get("intents", [])) & {"stock_overview", "decision_question", "compare", "portfolio_review", "pattern"}:
+            context.add("horizon")
+        match = deps.cards.match(facts_from_dicts(all_facts), context)
+        ents = state.get("entities", {})
+        flags = dict(state.get("flags", {}))
+        return {"tool_results": list(state.get("tool_results", [])) + results, "facts": all_facts, "gaps": gaps,
+                "cards": match.cards, "missing_cards": match.missing_cards, "flags": flags}
+
+    # ============================================================ 11 loop_check
+    @traced("loop_check")
+    async def loop_check(state: AgentState) -> Dict[str, Any]:
+        step = state.get("step", 0) + 1
+        gaps = list(state.get("gaps", []))
+        follow = None
+        if deps.loop_policy:
+            follow = deps.loop_policy(state)
+        elif "portfolio_review" in state.get("intents", []) and step == 1:
+            rows = [f for f in state.get("facts", []) if f["tool"] == "portfolio" and f["field"] == "overall_score" and f["value"] is not None]
+            rows.sort(key=lambda f: f["value"])
+            syms = [f["symbol"] for f in rows[:3]]
+            follow = {"symbols": syms} if syms else None
+        started = datetime.fromisoformat(state["started_at"])
+        if follow and step >= deps.max_steps:
+            gaps.append(gap("step_limit_reached"))
+            follow = None
+        elif follow and (_now(deps) - started).total_seconds() > deps.turn_deadline_seconds:
+            gaps.append(gap("turn_deadline_reached"))
+            follow = None
+        return {"step": step, "more_data": bool(follow), "followup": follow, "gaps": gaps}
+
+    def after_loop(state: AgentState) -> str:
+        return "plan" if state.get("more_data") else "compose"
+
+    # ============================================================ 12 compose
+    @traced("compose")
+    async def compose(state: AgentState) -> Dict[str, Any]:
+        intents = state.get("intents", [])
+        facts = state.get("facts", [])
+        resolver = await deps.resolver.get()
+        names = {s["symbol"]: s["name"] for s in state.get("entities", {}).get("stocks", [])}
+        symbols = [s["symbol"] for s in state.get("entities", {}).get("stocks", [])]
+
+        if intents and set(intents) <= set(UNAVAILABLE_ONLY) | {"trade_review"}:
+            sentences = sorted({templates.unavailable_sentence(g["code"].split(":", 1)[1]) for g in state.get("gaps", []) if g["code"].startswith("unavailable:")})
+            return {"draft": _with_prefix(state, " ".join(sentences) or "That information is not available yet."), "outcome": "partial"}
+        if intents == ["price"] and symbols:
+            lines = [templates.price_answer(s, names.get(s, s), facts, state.get("gaps", []), state.get("fallbacks_used", [])) for s in symbols]
+            return {"draft": _with_prefix(state, "\n\n".join(lines)), "outcome": "answered"}
+        if not any(f["value"] is not None for f in facts):
+            return {"compose_failed": True}
+
+        complex_ = bool(set(intents) & config.COMPLEX_INTENTS)
+        chain = deps.models.complex_writer if complex_ else deps.models.simple_writer
+        system = prompts.WRITER_SYSTEM if complex_ else prompts.WRITER_SIMPLE_SYSTEM
+        notes = _notes(state, resolver)
+        window = [m for m in state.get("context", {}).get("messages", [])][-config.WRITER_WINDOW_MESSAGES:]
+        user_msg = prompts.build_writer_user_message(state["message"], facts, state.get("cards", []), state.get("gaps", []),
+                                                     state.get("horizon") or {}, notes, state.get("context", {}).get("summary", ""))
+        msgs = _alternate([{"role": m["role"], "content": m["text"]} for m in window] + [{"role": "user", "content": user_msg}])
+        req = LLMRequest(role="writer", system=system, messages=msgs, max_tokens=900 if complex_ else 400,
+                         timeout_s=config.WRITER_MODEL_TIMEOUT_SECONDS, meta={"facts": facts, "cards": state.get("cards", []), "gaps": state.get("gaps", []),
+                                                                               "intents": intents, "question": state["message"], "attempt": state.get("compose_attempt", 0),
+                                                                               "notes": notes})
+        try:
+            res = await chain.complete(req, start=state.get("compose_attempt", 0))
+        except ModelError:
+            return {"compose_failed": True, "models_used": list(state.get("models_used", [])) + [{"role": "writer", "model": None, "outcome": "all_failed"}]}
+        budget = dict(state.get("budget", {}))
+        budget["tokens_in"] = budget.get("tokens_in", 0) + res.response.tokens_in
+        budget["tokens_out"] = budget.get("tokens_out", 0) + res.response.tokens_out
+        return {"draft": _with_prefix(state, res.response.text), "compose_failed": False, "budget": budget,
+                "models_used": list(state.get("models_used", [])) + [{"role": "writer", "model": res.response.model, "attempts": res.attempts}]}
+
+    def _alternate(msgs: List[Dict[str, str]]) -> List[Dict[str, str]]:
+        out: List[Dict[str, str]] = []
+        for m in msgs:
+            if not out and m["role"] != "user":
+                continue
+            if out and out[-1]["role"] == m["role"]:
+                out[-1] = {"role": m["role"], "content": out[-1]["content"] + "\n\n" + m["content"]}
+            else:
+                out.append(dict(m))
+        return out
+
+    def _notes(state: AgentState, resolver: EntityResolver) -> List[str]:
+        notes: List[str] = []
+        ents = state.get("entities", {})
+        if ents.get("others_not_shown"):
+            notes.append(f"The user holds {ents['others_not_shown']} more holdings that are not covered; offer to look at them.")
+        if state.get("flags", {}).get("guarantee"):
+            notes.append("The user asked for a guarantee: say plainly that no one can know.")
+        if state.get("horizon", {}) and state["horizon"].get("beyond_12_months"):
+            notes.append("The user asked beyond 12 months: read it as Long and say 12 months is the longest period covered.")
+        for g in state.get("gaps", []):
+            if g["code"] == "step_limit_reached":
+                notes.append("The agent stopped gathering more data; say the picture may be incomplete.")
+        return notes
+
+    # ============================================================ 13 verify
+    @traced("verify")
+    async def verify_node(state: AgentState) -> Dict[str, Any]:
+        resolver = await deps.resolver.get()
+        facts = facts_from_dicts(state.get("facts", []))
+        names = {s["symbol"]: s["name"] for s in state.get("entities", {}).get("stocks", [])}
+        draft = state.get("draft", "")
+        attempt_failed = state.get("compose_failed", False)
+        out: Dict[str, Any] = {}
+        if not attempt_failed:
+            ctx = VerifierContext(facts, state.get("message", ""), _protected_names(state, resolver),
+                                  deps.cards.reference_numbers([c["card_id"] for c in state.get("cards", [])]) +
+                                  [c.get("what_it_is", "") + " " + c.get("usually_implies", "") for c in state.get("cards", [])])
+            res = verify(draft, ctx)
+            out["verifier"] = res.to_dict() | {"issue_codes": issue_codes(res)}
+            if res.passed:
+                out["draft"] = res.text
+                out.setdefault("outcome", state.get("outcome") or _outcome(state))
+                return out
+        if state.get("regenerations", 0) < config.VERIFIER_MAX_REGENERATIONS and _can_regenerate(state):
+            out["regenerations"] = state.get("regenerations", 0) + 1
+            out["compose_attempt"] = state.get("compose_attempt", 0) + 1
+            out["compose_failed"] = False
+            return out
+        safe = templates.safe_template(state.get("facts", []), names, state.get("gaps", []))
+        out.update({"draft": safe, "safe_template_used": True, "compose_failed": False, "outcome": "partial"})
+        return out
+
+    def _can_regenerate(state: AgentState) -> bool:
+        """Only a model-written draft can be regenerated; fixed and template answers go to the safe template."""
+        return bool(state.get("facts")) and not state.get("fixed") and state.get("route_kind") == "stock" \
+            and state.get("intents") != ["price"] and not (set(state.get("intents", [])) <= (set(UNAVAILABLE_ONLY) | {"trade_review"}))
+
+    def after_verify(state: AgentState) -> str:
+        if state.get("safe_template_used"):
+            return "stream_out"
+        if state.get("verifier", {}).get("passed") and not state.get("compose_failed"):
+            return "stream_out"
+        return "compose"
+
+    def _outcome(state: AgentState) -> str:
+        if state.get("safe_template_used"):
+            return "partial"
+        if state.get("outcome") in ("declined", "asked", "refused", "expired", "partial"):
+            return state["outcome"]
+        real_gaps = [g for g in state.get("gaps", []) if not g["code"].startswith("unavailable:")]
+        return "partial" if real_gaps else "answered"
+
+    # ============================================================ 14 stream_out
+    @traced("stream_out")
+    async def stream_out(state: AgentState) -> Dict[str, Any]:
+        text = state.get("draft") or prompts.SAFE_TEMPLATE_NO_FACTS
+        try:
+            for piece in events.chunk_text(text):
+                _emit(events.token(piece))
+        except Exception:   # noqa: BLE001  -- fall back to one message
+            _emit(events.token(text))
+        outcome = state.get("outcome") or _outcome(state)
+        if state.get("safe_template_used"):
+            outcome = "partial"
+        return {"final_text": text, "outcome": outcome if outcome else "answered"}
+
+    # ============================================================ 15 persist
+    @traced("persist")
+    async def persist(state: AgentState) -> Dict[str, Any]:
+        try:
+            ents = state.get("entities", {})
+            record = {
+                "user_id": state.get("user_id"), "thread_id": state.get("thread_id"), "run_id": state.get("run_id"), "turn_id": state.get("turn_id"),
+                "client_message_id": state.get("client_message_id"), "user_message": state.get("message"), "answer": state.get("final_text", ""),
+                "intents": state.get("intents", []), "stock_symbols": [s["symbol"] for s in ents.get("stocks", [])],
+                "tools_used": [{"tool": r["tool"], "symbol": r["symbol"], "status": r["status"], "source": r["source"], "ms": r["cost"].get("ms")} for r in state.get("tool_results", [])],
+                "facts": [{k: f[k] for k in ("id", "tool", "field", "value", "as_of", "source", "status", "symbol", "unit", "label", "display")} for f in state.get("facts", [])],
+                "card_ids": [c["card_id"] for c in state.get("cards", [])],
+                "fallbacks_used": state.get("fallbacks_used", []), "gaps": state.get("gaps", []), "missing_cards": state.get("missing_cards", []),
+                "verifier": state.get("verifier", {}), "regenerations": state.get("regenerations", 0), "safe_template_used": state.get("safe_template_used", False),
+                "models": state.get("models_used", []), "budget": state.get("budget", {}), "latency_by_node": {t["node"]: t["ms"] for t in state.get("trace", [])},
+                "outcome": state.get("outcome"), "pause_resolution": state.get("pause_resolution"), "cards_version": deps.cards.version,
+                "prompt_version": config.PROMPT_VERSION, "graph_version": config.GRAPH_VERSION, "slots_missing": state.get("slots", {}).get("missing", []),
+                "steps": state.get("step", 0), "horizon": state.get("horizon"),
+                "entity_memory": {"stocks": [s["symbol"] for s in ents.get("stocks", [])], "at": _now(deps).isoformat()} if ents.get("stocks") else None,
+            }
+            await deps.persister.persist(record)
+        except Exception as e:   # noqa: BLE001  -- persist never blocks or changes the answer
+            logger.error("persist failed: %s", type(e).__name__)
+        return {}
+
+    # ------------------------------------------------------------ answer prefix (assumed names, language, guarantee)
+    def _with_prefix(state: AgentState, text: str, skip_guarantee: bool = False) -> str:
+        parts: List[str] = []
+        flags = state.get("flags", {})
+        if flags.get("non_english"):
+            parts.append(templates.NON_ENGLISH)
+        for s in state.get("entities", {}).get("stocks", []):
+            if s.get("assumed"):
+                parts.append(f"Assuming you mean {s['name']}.")
+        if flags.get("guarantee") and not skip_guarantee and state.get("route_kind") == "stock":
+            parts.append(templates.GUARANTEE)
+        if flags.get("beyond_12_months") and state.get("route_kind") == "stock":
+            parts.append(templates.BEYOND_12_MONTHS)
+        return (" ".join(parts) + "\n\n" + text) if parts else text
+
+    # ============================================================ assemble
+    g = StateGraph(AgentState)
+    g.add_node("gate", gate)
+    g.add_node("load_context", load_context)
+    g.add_node("intent_router", intent_router)
+    g.add_node("education", education)
+    g.add_node("answer_fixed", answer_fixed)
+    g.add_node("resolve_entities", resolve_entities)
+    g.add_node("slot_check", slot_check)
+    g.add_node("ask_user", ask_user)
+    g.add_node("plan", plan)
+    g.add_node("run_tools", run_tools)
+    g.add_node("fallbacks", fallbacks)
+    g.add_node("annotate", annotate)
+    g.add_node("loop_check", loop_check)
+    g.add_node("compose", compose)
+    g.add_node("verify", verify_node)
+    g.add_node("stream_out", stream_out)
+    g.add_node("persist", persist)
+
+    g.add_edge(START, "gate")
+    g.add_conditional_edges("gate", lambda s: END if s.get("refusal") else "load_context", {END: END, "load_context": "load_context"})
+    g.add_edge("load_context", "intent_router")
+    g.add_conditional_edges("intent_router", after_router, {"answer_fixed": "answer_fixed", "education": "education", "resolve_entities": "resolve_entities"})
+    g.add_edge("education", "verify")
+    g.add_edge("answer_fixed", "verify")
+    g.add_conditional_edges("resolve_entities", after_resolve, {"ask_user": "ask_user", "slot_check": "slot_check"})
+    g.add_conditional_edges("slot_check", after_slot, {"ask_user": "ask_user", "answer_fixed": "answer_fixed", "plan": "plan"})
+    g.add_conditional_edges("ask_user", after_ask, {END: END, "gate": "gate", "ask_user": "ask_user", "resolve_entities": "resolve_entities", "slot_check": "slot_check"})
+    g.add_edge("plan", "run_tools")
+    g.add_conditional_edges("run_tools", after_tools, {"fallbacks": "fallbacks", "annotate": "annotate"})
+    g.add_edge("fallbacks", "annotate")
+    g.add_edge("annotate", "loop_check")
+    g.add_conditional_edges("loop_check", after_loop, {"plan": "plan", "compose": "compose"})
+    g.add_edge("compose", "verify")
+    g.add_conditional_edges("verify", after_verify, {"stream_out": "stream_out", "compose": "compose"})
+    g.add_edge("stream_out", "persist")
+    g.add_edge("persist", END)
+    return g.compile(checkpointer=checkpointer or InMemorySaver())

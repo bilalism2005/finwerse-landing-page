@@ -1,0 +1,63 @@
+{
+  "card_id": "score.overall",
+  "name": "Overall score",
+  "kind": "score",
+  "what_it_is": "Finwerse's combined score for one holding period. It brings together the technical, safety and sentiment scores and runs from -100 to 100.",
+  "how_to_read": {
+    "rounded": true,
+    "bands": [
+      {
+        "band_id": "red",
+        "min": -100,
+        "max": 39,
+        "range_text": "under 40",
+        "reading": "Red band: the combined picture reads weak for this holding period."
+      },
+      {
+        "band_id": "amber",
+        "min": 40,
+        "max": 65,
+        "range_text": "41 to 65",
+        "reading": "Amber band: the combined picture reads middling, neither strong nor weak."
+      },
+      {
+        "band_id": "green",
+        "min": 66,
+        "max": 100,
+        "range_text": "66 to 100",
+        "reading": "Green band: the combined picture reads strong for this holding period."
+      }
+    ]
+  },
+  "usually_implies": "A higher number means more of the three parts read well for that holding period; a lower number means fewer do. It describes the current picture and does not forecast a result.",
+  "would_change_it": "A new price move, fresh news or an updated company report can change any of the three parts, and so the overall score.",
+  "common_mistake": "Reading one number as a verdict. Look at the other scores and at the as-of date as well.",
+  "base_rate_ref": "",
+  "applies_to": [
+    {
+      "tool": "scores",
+      "field": "overall_score_short"
+    },
+    {
+      "tool": "scores",
+      "field": "overall_score_medium"
+    },
+    {
+      "tool": "scores",
+      "field": "overall_score_long"
+    }
+  ],
+  "aliases": [
+    "overall",
+    "overall score",
+    "combined score"
+  ],
+  "learn_more": [],
+  "version": 1,
+  "status": "draft",
+  "reviewed_by": null,
+  "reviewed_at": null,
+  "text_origin": "own",
+  "language": "en",
+  "review_note": "Draft, pending owner review. Written by Finwerse; band cut-offs and wording are proposals until reviewed."
+}

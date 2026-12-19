@@ -69,6 +69,15 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 
 `score_type` ∈ `overall|technical|safety|sentiment`; `timeframe` ∈ `short|medium|long`.
 
+## Ask AI agent checks
+
+```bash
+# working directory: apps/api
+venv/Scripts/python.exe verify_agent.py
+```
+
+Offline probe of the Ask AI agent core (graph paths, tools, fallbacks, loop limit, verifier, cards, resolver, model layer, thread ownership, whole-turn cap, and the fixed question set). Exit code 1 on any failure; it prints `ALL CHECKS PASSED` at the end. It uses fake models and a fake repository (`agent_testing/`), no database and no network, and never touches a real `GROQ_API_KEY` in your environment. Its false-rejection figure is a synthetic check on template-written drafts, not a measurement of real model output.
+
 ## Notes
 - The app's `startup_event` starts the background scheduler. In production use the cron trigger; locally the batch only runs once at 10:15 UTC unless you call `seed_and_run.py`.
 - `scratch/` and the `test_*.py` / `verify_*.py` scripts are developer probes — safe to ignore for normal operation.
