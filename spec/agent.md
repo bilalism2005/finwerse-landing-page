@@ -115,8 +115,8 @@ Kinds: **code** = deterministic Python, **AI** = a model call, **interrupt** = p
 ## 7. The agent loop and its step limit
 
 - One **step** is one pass of `plan` -> `run_tools` -> `fallbacks` -> `annotate` -> `loop_check`. Most intents take one step. Portfolio review takes two (first the holdings and Portfolio Health, then the per-holding stock tools). Trade review takes one after the pick.
-- **Step limit: 6** (`AGENT_MAX_STEPS`, owner's research example; Open Decision C19). On reaching it the agent answers with what exists and records the gap `step_limit_reached`; it never loops further.
-- Per-tool timeouts and per-intent live-fallback caps are in `spec/architecture.md`. A whole-turn deadline (`TURN_DEADLINE_SECONDS`, proposal 45) stops further steps and goes to `compose` with what exists (Open Decision C19).
+- **Step limit: 6** (`AGENT_MAX_STEPS`, owner's research example; C19, closed). On reaching it the agent answers with what exists and records the gap `step_limit_reached`; it never loops further.
+- Per-tool timeouts and per-intent live-fallback caps are in `spec/architecture.md`. A whole-turn deadline (`TURN_DEADLINE_SECONDS`, 45 s, C19 closed) stops further steps and goes to `compose` with what exists.
 - The AI planner (node 7) is called only for open questions; for fixed intents the template chooses tools and the loop usually exits at `loop_check` in code.
 
 ## 8. Model roles and fallbacks (section 16.1 of the design)
@@ -130,7 +130,7 @@ Owner direction (2026-12-19): reuse the existing Groq models wherever they work,
 | Simple answers (price, news list, single fact, short education) | Groq `openai/gpt-oss-20b`, or a **template with no AI call** (price) | Target under 5 seconds end to end |
 | Complex answers (overview, decision question, compare, portfolio review, trade review) | Groq `openai/gpt-oss-120b` first; if the verifier rejects, **retry on Claude Sonnet 5.5** (`claude-sonnet-5-5`); if that is also rejected, the safe template | The per-intent default changes to Sonnet 5.5 only if the question-set test shows a clear quality gap |
 | Offline judge for the question set; help drafting explainer cards | Claude Opus 5.5 (`claude-opus-5-5`) | Never on the request path |
-| Provider outage | Groq models and Claude cover each other | Router fallback when Groq is down: the keyword router, or a small Claude model (the section 16 Haiku role) kept only as an outage fallback (Open Decision C11) |
+| Provider outage | Groq models and Claude cover each other | Router fallback when Groq is down: the keyword router, or a small Claude model (the section 16 Haiku role) kept only as an outage fallback (C11, closed 2026-12-19) |
 
 Per-intent summary (what each intent uses by default):
 
