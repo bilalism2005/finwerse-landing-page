@@ -910,7 +910,7 @@ def pend(rid, symbol, status="applied", rescored_at=None):
                       seam_date=SEAM_DATE if status == "applied" else None, applied_factor=F if status == "applied" else None)
 
 
-def rescore_world(extra_records=(), fail=()):
+def rescore_world(extra_records=(), fail=(), statuses=None):
     recs = [pend(1, "S1"), pend(2, "S2"), pend(3, "S3", rescored_at=NOW), pend(4, "S4", status="no_seam"),
             pend(5, "S5", rescored_at=NOW)] + list(extra_records)
     store_ = FakeStore(recs)
@@ -925,7 +925,9 @@ def rescore_world(extra_records=(), fail=()):
         seen_.append(mapping.stock_symbol)
         if mapping.stock_symbol in fail:
             raise RuntimeError("injected")
-        return "SUCCESS"
+        status_ = (statuses or {}).get(mapping.stock_symbol, "SUCCESS")
+        bp_.rescore_committed[mapping.stock_symbol] = status_      # what _rescore_stock does after a commit
+        return status_
     bp_._process_stock_impl = impl
     bp_.build_run_plan = lambda ms: (_ for _ in ()).throw(AssertionError("IndianAPI plan built in re-score mode"))
     return bp_, ctx_, seen_
@@ -951,8 +953,8 @@ code = rescore_mode.run_rescore_pending(SimpleNamespace(commit=lambda: None), bp
 check("run (on any day, no market check): exactly the pending stocks are processed, nothing else", sorted(seen_) == ["S1", "S2"] and code == 0)
 check("no provider work: IndianAPI client forbidden and plan never built, NSE sync never called, rescore_mode flag set on the processor",
       nse_calls == [] and bp_.rescore_mode is True)
-check("the line 'BATCH_MODE=rescore_pending processed=2 failed=0' and one ADJUSTMENT_SUMMARY are logged, WARNING at start",
-      len(cap.since(m, "INFO", "BATCH_MODE=rescore_pending processed=2 failed=0")) == 1
+check("the line 'BATCH_MODE=rescore_pending processed=2 failed=0 status_preserved=0' and one ADJUSTMENT_SUMMARY are logged, WARNING at start",
+      len(cap.since(m, "INFO", "BATCH_MODE=rescore_pending processed=2 failed=0 status_preserved=0")) == 1
       and len(cap.since(m, "INFO", "ADJUSTMENT_SUMMARY")) == 1 and len(cap.since(m, "WARNING", "BATCH_MODE=rescore_pending is ACTIVE")) == 1)
 # a failing stock: the rest is processed, exit non-zero
 bp_f, ctx_f, seen_f = rescore_world(fail=("S2",))
@@ -960,7 +962,26 @@ st.AdjustmentContext.load = classmethod(lambda cls, db, store=None, scan_last=pa
 m = len(cap.records)
 code_f = rescore_mode.run_rescore_pending(SimpleNamespace(commit=lambda: None), bp_f, guard=lambda db: None, lock=lock)
 check("a failing stock: the other stock is still processed, line reports processed=1 failed=1, exit code 1",
-      sorted(seen_f) == ["S1", "S2"] and code_f == 1 and len(cap.since(m, "INFO", "processed=1 failed=1")) == 1)
+      sorted(seen_f) == ["S1", "S2"] and code_f == 1 and len(cap.since(m, "INFO", "processed=1 failed=1 status_preserved=0")) == 1)
+# committed with a PRESERVED non-SUCCESS data_status is processed, not failed (staging bug 2026-12-19)
+bp_p, ctx_p, seen_p = rescore_world(statuses={"S1": "RATE_LIMITED", "S2": "FAILED"})
+st.AdjustmentContext.load = classmethod(lambda cls, db, store=None, scan_last=pa.DETECTOR_RECENT_CANDLES: ctx_p)
+m = len(cap.records)
+code_p = rescore_mode.run_rescore_pending(SimpleNamespace(commit=lambda: None), bp_p, guard=lambda db: None, lock=lock)
+check("stocks that committed with a preserved RATE_LIMITED / FAILED status count as processed: processed=2 failed=0 status_preserved=2, exit 0",
+      code_p == 0 and len(cap.since(m, "INFO", "processed=2 failed=0 status_preserved=2")) == 1)
+bp_x, ctx_x, seen_x = rescore_world(extra_records=[pend(6, "S6")], fail=("S6",), statuses={"S2": "RATE_LIMITED"})
+st.AdjustmentContext.load = classmethod(lambda cls, db, store=None, scan_last=pa.DETECTOR_RECENT_CANDLES: ctx_x)
+m = len(cap.records)
+code_x = rescore_mode.run_rescore_pending(SimpleNamespace(commit=lambda: None), bp_x, guard=lambda db: None, lock=lock)
+check("mixed run (1 SUCCESS, 1 preserved status, 1 real failure): processed=2 failed=1 status_preserved=1 and exit 1 (only the real failure fails the run)",
+      code_x == 1 and len(cap.since(m, "INFO", "processed=2 failed=1 status_preserved=1")) == 1)
+bp_y, ctx_y, seen_y = rescore_world(statuses={"S1": "RATE_LIMITED", "S2": "RATE_LIMITED"})
+st.AdjustmentContext.load = classmethod(lambda cls, db, store=None, scan_last=pa.DETECTOR_RECENT_CANDLES: ctx_y)
+check("a run whose stocks all kept RATE_LIMITED still exits 0", rescore_mode.run_rescore_pending(SimpleNamespace(commit=lambda: None), bp_y, guard=lambda db: None, lock=lock) == 0)
+check("a refused run (guard tripped) still exits 1",
+      rescore_mode.run_rescore_pending(SimpleNamespace(commit=lambda: None), rescore_world()[0],
+                                       guard=lambda db: (_ for _ in ()).throw(rescore_mode.RunInProgress("x")), lock=lock) == 1)
 # nothing pending: second run processes zero and never starts the processor
 recs_done = [pend(1, "S1", rescored_at=NOW)]
 sd = FakeStore(recs_done)
@@ -971,7 +992,7 @@ bp_d.run = lambda **k: (_ for _ in ()).throw(AssertionError("processor ran with 
 m = len(cap.records)
 check("nothing pending (a second run): exit 0, processed=0 failed=0, the processor never runs",
       rescore_mode.run_rescore_pending(SimpleNamespace(commit=lambda: None), bp_d) == 0
-      and len(cap.since(m, "INFO", "processed=0 failed=0")) == 1)
+      and len(cap.since(m, "INFO", "processed=0 failed=0 status_preserved=0")) == 1)
 st.AdjustmentContext.load = orig_load_cls
 
 # in-progress detection (no DDL): a fresh `running` batch_runs row refuses, a stale one does not
@@ -1238,6 +1259,10 @@ for prev_status, expect in (("RATE_LIMITED", "RATE_LIMITED"), ("FAILED", "FAILED
     stQ = bpQ._process_stock_impl(snap(), None, StockTimer())
     check(f"S3: previous data_status={prev_status} -> {expect} after the re-score (never silently cured to SUCCESS)",
           dbQ.score_row.data_status == expect and stQ == expect)
+    check(f"real path (previous {prev_status}): the stock COMMITTED and is recorded in rescore_committed with status {expect}",
+          bpQ.rescore_committed == {"ABC": expect} and ctxQ.pending_applied() == [] and len(storeQ.batches) == 1)
+_sx, _cx, _dx, _stx, _errx = real_rescore(break_overall=True)
+check("real path: a rolled-back stock is NOT recorded as committed (counts as failed)", _errx is not None and _stx is None)
 # normal (non re-score) runs still overwrite with the merged status
 dbN2 = FakeDB(FakeStore(), candle_rows=POST, score_row=score_row(data_status="FAILED", technical_computed_at=NOW, technical_status="SUCCESS"), fund_row=fund(quote_pre * F, fetch_before))
 make_bp(dbN2, None)._stage_news_safety(snap(), None, StockTimer())

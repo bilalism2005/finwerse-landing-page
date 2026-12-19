@@ -798,6 +798,10 @@ class BatchProcessor:
         # Manual re-score mode (price-adjustment rules 45-50, BATCH_MODE=rescore_pending): set by
         # services.rescore_mode only. Same per-stock path as a normal run, no provider calls.
         self.rescore_mode = False
+        # symbol -> final data_status of every stock whose re-score COMMITTED (re-score mode). A stock
+        # that raised/rolled back is absent; one that committed with a preserved non-SUCCESS status
+        # (previous RATE_LIMITED/FAILED kept on purpose) is present with that status.
+        self.rescore_committed = {}
 
     @property
     def db(self):
@@ -1218,6 +1222,7 @@ class BatchProcessor:
         if symbol in {r.stock_symbol for r in self.adjustment.pending_applied()}:
             raise RuntimeError(f"{symbol} is still pending after the re-score (no candles?)")
         session.commit()
+        self.rescore_committed[symbol] = status
         return status
 
     def _evaluate_adjustment(self, symbol: str):

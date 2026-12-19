@@ -134,7 +134,7 @@ def run_rescore_pending(db, processor, store=None, lock=None, guard=check_no_run
     ctx = adjustment_stage.AdjustmentContext.load(db, store)   # one SELECT; unreadable table fails loudly
     symbols = pending_symbols(ctx)
     if not symbols:
-        logger.info("BATCH_MODE=rescore_pending processed=0 failed=0")
+        logger.info("BATCH_MODE=rescore_pending processed=0 failed=0 status_preserved=0")
         ctx.finish()
         return 0
     lock = lock or AdvisoryLock()
@@ -148,13 +148,20 @@ def run_rescore_pending(db, processor, store=None, lock=None, guard=check_no_run
     try:
         processor.adjustment = ctx
         processor.rescore_mode = True
+        processor.rescore_committed = {}
         logger.info(f"BATCH_MODE=rescore_pending selected {len(symbols)} stocks: {', '.join(symbols)}")
         result = processor.run(only_symbols=symbols)
     finally:
         lock.release()
-    processed = min(result["ok"], len(symbols))
-    failed = len(symbols) - processed        # includes stocks never started (time budget)
+    # A stock is processed iff its re-score COMMITTED. One that raised, was rolled back, was never
+    # started (time budget) or is still pending is failed. A committed stock whose data_status stayed
+    # RATE_LIMITED/FAILED (kept deliberately: no provider call can cure it) is processed, and is
+    # reported separately as status_preserved.
+    committed = {s: st_ for s, st_ in processor.rescore_committed.items() if s in set(symbols)}
+    processed = len(committed)
+    failed = len(symbols) - processed
+    preserved = sum(1 for st_ in committed.values() if st_ != "SUCCESS")
     ctx.stats.stocks_rescored = processed     # a rolled-back stock must not count as re-scored
     ctx.finish()
-    logger.info(f"BATCH_MODE=rescore_pending processed={processed} failed={failed}")
+    logger.info(f"BATCH_MODE=rescore_pending processed={processed} failed={failed} status_preserved={preserved}")
     return 1 if failed else 0
