@@ -7,10 +7,15 @@ REST (FastAPI). All routers mounted in `apps/api/main.py`. CORS currently open (
 ## Authentication
 
 Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
-- `get_current_user` — **required**. Verifies against `SUPABASE_JWT_SECRET` (HS256, `verify_aud=False`); falls back to decoding claims unverified if secret verification fails or the secret isn't set; raises `401` if no `sub` claim can be extracted either way. Used by `portfolio.py`, `alerts.py`, `analyzer.py` (impulse), `health.py` (portfolio health).
-- `get_current_user_optional` — same verification path, but returns `"anonymous"` instead of raising when no/invalid token is present. Used by `chatbot.py` (`/ask`) and `sentiment.py` (`/portfolio`) so those endpoints degrade gracefully for anonymous users.
+- `get_current_user` — **required**. Used by `portfolio.py`, `alerts.py`, `analyzer.py` (impulse), `health.py` (portfolio health).
+- `get_current_user_optional` — same verification, but returns `"anonymous"` instead of raising when no token is present. Used by `chatbot.py` (`/ask`) and `sentiment.py` (`/portfolio`) so those endpoints degrade gracefully for anonymous users.
 
-> **Note:** the unverified-JWT fallback path (`jwt.decode(token, options={"verify_signature": False})`) means a malformed or unset `SUPABASE_JWT_SECRET` degrades auth to "trust the `sub` claim in whatever token is presented" rather than failing closed. This is existing behavior, called out here as a spec fact — not a change made by this migration.
+**Required behaviour (spec'd 2026-12-19, not built — `spec/capabilities/login-verification.md`, which is the authority for every detail):**
+- A token is accepted only after strict verification: algorithm allowlist (ES256 against the project's published key set, selected by `kid`; HS256 only when `SUPABASE_JWT_SECRET` is configured; anything else rejected), valid signature, unexpired `exp` (10 s leeway), non-empty `sub`, `aud` = `authenticated`, `iss` = `SUPABASE_URL` + `/auth/v1`. No code path reads claims without verifying the signature.
+- `get_current_user`: missing or invalid token gives `401` with a generic body. `get_current_user_optional`: a missing token is anonymous; an **invalid** token is also anonymous (never the claimed user) and a reason code is logged. Tokens, claims and secrets are never logged.
+- New non-secret config `SUPABASE_URL`; temporary `AUTH_MODE` (`shadow` on staging during rollout, then removed).
+
+**Current behaviour, until built (verified 2026-12-19):** verification checks HS256 against `SUPABASE_JWT_SECRET` only (audience check disabled) and, when that does not succeed or the secret is unset, falls back to reading claims without verifying the signature. Signatures of current Supabase tokens (which are signed with ES256) are therefore not reliably verified; verification is being made strict and fail-closed per the capability file. No endpoint shape in this file changes.
 
 ## Endpoints
 
