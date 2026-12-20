@@ -272,3 +272,25 @@ test('pickByFlag only builds the v2 implementation when the flag is on', () => {
   assert.equal(pickByFlag(parseFlag('true'), 'legacy', v2), 'v2');
   assert.equal(built, 1);
 });
+
+test('markdown: malformed tables fall back to plain text, never a table', () => {
+  const noSep = parseMarkdown('| A | B |\n| 1 | 2 |');
+  assert.ok(noSep.every((b) => b.t === 'p'));
+  assert.deepEqual(noSep.map((b: any) => b.inline[0].text), ['A · B', '1 · 2']);
+  const emptyHead = parseMarkdown('| | |\n|---|---|\n| 1 | 2 |');
+  assert.ok(emptyHead.every((b) => b.t !== 'table'));
+  assert.ok(parseMarkdown('|').length === 0);
+  assert.ok(parseMarkdown('| |').length === 0);
+  const mismatch = parseMarkdown('| A | B |\n|---|\n| 1 | 2 |');
+  assert.ok(mismatch.every((b) => b.t !== 'table'));
+});
+
+test('markdown: valid table pads short rows; br becomes a line break', () => {
+  const [t] = parseMarkdown('| A | B | C |\n|:--|--:|---|\n| 1 | 2 |\n| | | |\n| x | y | z |');
+  assert.equal(t.t, 'table');
+  assert.equal((t as any).rows.length, 2);
+  assert.equal((t as any).rows[0].length, 3);
+  assert.deepEqual(parseInline('one<br>two<br/>three<BR />four').map((i: any) => i.text), ['one\ntwo\nthree\nfour']);
+  const [t2] = parseMarkdown('| A | B |\n|---|---|\n| a<br>b | c |');
+  assert.equal((t2 as any).rows[0][0][0].text, 'a\nb');
+});

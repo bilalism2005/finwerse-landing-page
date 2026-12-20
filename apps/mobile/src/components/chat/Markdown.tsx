@@ -1,4 +1,5 @@
 import { Text, View, ScrollView } from 'react-native';
+import type { Block } from '../../chat/markdown';
 import * as WebBrowser from 'expo-web-browser';
 import { linkDomain, parseMarkdown } from '../../chat/markdown';
 import type { Inline } from '../../chat/markdown';
@@ -31,6 +32,46 @@ function Spans({ items, styles }: { items: Inline[]; styles: ChatStyles }) {
   );
 }
 
+const plainText = (items: Inline[]) => items.map((x) => x.text).join('').replace(/\s+/g, ' ').trim();
+const WIDE = 4; // more columns than this scroll sideways instead of squeezing into the bubble
+
+function Table({ block, styles }: { block: Extract<Block, { t: 'table' }>; styles: ChatStyles }) {
+  const wide = block.header.length > WIDE;
+  const heads = block.header.map(plainText);
+  const cell = (c: Inline[], j: number, head: boolean) => (
+    <View key={j} style={[styles.tableCell, head && styles.tableHead, wide ? { width: 120 } : { flex: 1, minWidth: 0 }]}>
+      <Text style={[styles.botText, head && styles.bold, { fontSize: 14 }]}><Spans items={c} styles={styles} /></Text>
+    </View>
+  );
+  const grid = (
+    <View style={wide ? undefined : { width: '100%' }}>
+      <View style={{ flexDirection: 'row' }} accessible accessibilityLabel={`Columns: ${heads.join(', ')}`}>
+        {block.header.map((c, j) => cell(c, j, true))}
+      </View>
+      {block.rows.map((r, ri) => (
+        <View
+          key={ri}
+          style={{ flexDirection: 'row' }}
+          accessible
+          accessibilityLabel={`Row ${ri + 1}: ${r.map((c, j) => `${heads[j] || `column ${j + 1}`}: ${plainText(c)}`).join(', ')}`}
+        >
+          {r.map((c, j) => cell(c, j, false))}
+        </View>
+      ))}
+    </View>
+  );
+  return (
+    <View style={{ marginVertical: 6 }}>
+      {wide ? (
+        <>
+          <ScrollView horizontal showsHorizontalScrollIndicator persistentScrollbar>{grid}</ScrollView>
+          <Text style={styles.caption} importantForAccessibility="no">Swipe sideways to see all columns</Text>
+        </>
+      ) : grid}
+    </View>
+  );
+}
+
 const HEADING_SIZE = [20, 18, 17, 16, 16, 16];
 
 export function Markdown({ text, styles }: { text: string; styles: ChatStyles }) {
@@ -53,30 +94,7 @@ export function Markdown({ text, styles }: { text: string; styles: ChatStyles })
             </View>
           );
         }
-        if (b.t === 'table') {
-          return (
-            <ScrollView key={i} horizontal style={{ marginVertical: 6 }} showsHorizontalScrollIndicator>
-              <View>
-                <View style={{ flexDirection: 'row' }}>
-                  {b.header.map((c, j) => (
-                    <View key={j} style={[styles.tableCell, styles.tableHead]}>
-                      <Text style={[styles.botText, styles.bold, { fontSize: 14 }]}><Spans items={c} styles={styles} /></Text>
-                    </View>
-                  ))}
-                </View>
-                {b.rows.map((r, ri) => (
-                  <View key={ri} style={{ flexDirection: 'row' }}>
-                    {r.map((c, j) => (
-                      <View key={j} style={styles.tableCell}>
-                        <Text style={[styles.botText, { fontSize: 14 }]}><Spans items={c} styles={styles} /></Text>
-                      </View>
-                    ))}
-                  </View>
-                ))}
-              </View>
-            </ScrollView>
-          );
-        }
+        if (b.t === 'table') return <Table key={i} block={b} styles={styles} />;
         return (
           <Text key={i} style={[styles.botText, { marginBottom: 8 }]}>
             <Spans items={b.inline} styles={styles} />

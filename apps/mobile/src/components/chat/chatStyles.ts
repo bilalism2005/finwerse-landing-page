@@ -123,7 +123,7 @@ export function createChatStyles(t: ThemeTokens) {
     link: { color: t.accent, textDecorationLine: 'underline' },
     liRow: { flexDirection: 'row', marginBottom: 4 },
     liMarker: { width: 22, color: t.textPrimary, fontSize: 16, lineHeight: 23 },
-    tableCell: { minWidth: 90, paddingHorizontal: 8, paddingVertical: 6, borderWidth: 1, borderColor: t.dividerSubtle },
+    tableCell: { paddingHorizontal: 8, paddingVertical: 6, borderWidth: 1, borderColor: t.dividerSubtle },
     tableHead: { backgroundColor: t.secondarySurface },
     // modal / screens
     modalWrap: { flex: 1, backgroundColor: t.canvas },

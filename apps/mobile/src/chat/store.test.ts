@@ -218,3 +218,95 @@ test('send posts only the new message and thread id, never history; 403 gate the
   assert.equal(s2.calls[1].body.client_message_id, s2.calls[0].body.client_message_id);
   assert.equal(s2.store.getState().messages.at(-1)?.content, 'Hi');
 });
+
+const choicesEv = (pid: string, seq = 1) => ev('choices', {
+  seq, pending_id: pid, prompt: 'Which stock do you mean?', options: [{ id: 'o1', label: 'Zomato' }], allow_free_text: true,
+});
+
+/** A stream that delivers `first` chunks, then stays open until release() is called, then delivers `rest`. */
+function stalled(first: string[], rest: string[]) {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const chunks = [...first]; let stage = 0; let i = 0;
+  const r = {
+    ok: true, status: 200, headers: { get: (k: string) => (k.toLowerCase() === 'x-thread-id' ? 't-1' : null) },
+    body: {
+      getReader: () => ({
+        read: async () => {
+          if (stage === 0) {
+            if (i < chunks.length) return { done: false, value: enc.encode(chunks[i++]) };
+            stage = 1; await gate; i = 0; chunks.length = 0; chunks.push(...rest);
+          }
+          return i < chunks.length ? { done: false, value: enc.encode(chunks[i++]) } : { done: true };
+        },
+      }),
+    },
+    json: async () => ({}),
+  };
+  return { r, release };
+}
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
+test('no empty assistant bubble before the first token; one is created by the token', async () => {
+  const s1 = stalled([], [ev('token', { seq: 1, text: 'Hi' }), ev('done', { seq: 2 })]);
+  const { store } = setup({}, [s1.r]);
+  const p = store.getState().sendMessage('hello');
+  await tick();
+  assert.equal(store.getState().streaming, true);
+  assert.deepEqual(store.getState().messages.map((m) => m.role), ['user']);
+  s1.release(); await p;
+  assert.deepEqual(store.getState().messages.map((m) => m.content), ['hello', 'Hi']);
+});
+
+test('a choices card ends streaming while the stream is still open; late done is harmless', async () => {
+  const s1 = stalled([choicesEv('p1')], [ev('done', { seq: 2, message_id: 'srv1' })]);
+  const { store } = setup({}, [s1.r]);
+  const p = store.getState().sendMessage('best stock?');
+  await tick();
+  const s = store.getState();
+  assert.equal(s.streaming, false); // input re-enabled, Stop replaced by Send
+  assert.deepEqual(s.messages.map((m) => m.kind), ['text', 'choices']); // no placeholder bubble
+  assert.equal(s.statusLine, null);
+  s1.release(); await p;
+  const after = store.getState();
+  assert.equal(after.streaming, false);
+  assert.equal(after.messages.length, 2);
+  assert.equal(after.messages[1].note, undefined); // still open
+});
+
+test('a new send while a stalled card stream is open is not clobbered by the old stream finishing', async () => {
+  const s1 = stalled([choicesEv('p1')], [ev('done', { seq: 2 })]);
+  const s2 = stalled([ev('token', { seq: 1, text: 'ok' })], [ev('done', { seq: 2 })]);
+  const { store } = setup({}, [s1.r, s2.r]);
+  const p1 = store.getState().sendMessage('best stock?');
+  await tick();
+  const p2 = store.getState().sendMessage('Zomato');
+  await tick();
+  s1.release(); await p1; await tick();
+  assert.equal(store.getState().streaming, true); // second run still going
+  s2.release(); await p2;
+  assert.equal(store.getState().streaming, false);
+});
+
+test('repeated identical choices events produce one card; a stream failure after the card shows no error', async () => {
+  const { store } = setup({}, [resp([choicesEv('p1', 1), choicesEv('p2', 2), choicesEv('p3', 3), ev('done', { seq: 4 })])]);
+  await store.getState().sendMessage('best stock?');
+  const cards = store.getState().messages.filter((m) => m.kind === 'choices');
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].choices?.pending_id, 'p3');
+  assert.equal(cards[0].note, undefined);
+  const { store: s2 } = setup({}, [resp([choicesEv('p1')]) ]);
+  await s2.getState().sendMessage('x');
+  assert.equal(s2.getState().messages.filter((m) => m.kind === 'choices').length, 1);
+});
+
+test('a choices card a different prompt is added, and a moved-on card stays Skipped', async () => {
+  const other = ev('choices', { seq: 2, pending_id: 'q', prompt: 'Which timeframe?', options: [{ id: 'a', label: 'Short' }], allow_free_text: false });
+  const { store } = setup({}, [resp([choicesEv('p1'), other, ev('done', { seq: 3 })]), resp([choicesEv('p9'), ev('done', { seq: 2 })])]);
+  await store.getState().sendMessage('a');
+  assert.equal(store.getState().messages.filter((m) => m.kind === 'choices').length, 2);
+  await store.getState().sendMessage('b');
+  const cards = store.getState().messages.filter((m) => m.kind === 'choices');
+  assert.equal(cards.filter((m) => m.note === NOTE_SKIPPED).length, 2);
+  assert.equal(cards.filter((m) => !m.note).length, 1);
+});

@@ -121,6 +121,7 @@ export function createChatV2Store(deps: StoreDeps) {
   let controller: AbortController | null = null;
   let pendingRun: PendingRun | null = null;
   let counter = 0;
+  let runSeq = 0; // bumped for every run and every reset: a stale run must not touch the new state
   const localId = () => `m${Date.now().toString(36)}${(counter++).toString(36)}`;
   const { api } = deps;
 
@@ -142,25 +143,39 @@ export function createChatV2Store(deps: StoreDeps) {
       const ctl = new AbortController();
       controller = ctl;
       const assistantId = localId();
-      set((s) => ({
-        streaming: true, error: null, statusLine: null,
-        messages: [...s.messages, { id: assistantId, role: 'assistant', kind: 'text', content: '', streaming: true, fresh: true }],
-      }));
+      const mySeq = ++runSeq;
+      const isCurrent = () => mySeq === runSeq;
+      let cardShown = false;
+      // No empty assistant bubble before the first token: "Thinking..." is drawn by the screen.
+      set({ streaming: true, error: null, statusLine: null });
 
       const onEvent = (e: ChatEvent) => {
+        if (!isCurrent()) return;
         switch (e.type) {
           case 'tool_status':
             if (e.state !== 'failed') set({ statusLine: e.label });
             break;
           case 'token':
-            set((s) => ({ messages: s.messages.map((m) => (m.id === assistantId ? { ...m, content: m.content + e.text } : m)) }));
+            set((s) => (s.messages.some((m) => m.id === assistantId)
+              ? { messages: s.messages.map((m) => (m.id === assistantId ? { ...m, content: m.content + e.text } : m)) }
+              : { messages: [...s.messages, { id: assistantId, role: 'assistant', kind: 'text', content: e.text, streaming: true, fresh: true }] }));
             break;
           case 'choices':
           case 'confirm': {
+            cardShown = true;
             const card: UiMessage = e.type === 'choices'
               ? { id: localId(), role: 'assistant', kind: 'choices', content: e.prompt, choices: e, fresh: true }
               : { id: localId(), role: 'assistant', kind: 'confirm', content: e.summary, confirm: e, fresh: true };
-            set((s) => ({ messages: [...s.messages, card] }));
+            // A card awaiting an answer ends the visible "thinking" state; the stream may close later.
+            set((s) => {
+              const dup = s.messages.findIndex((m) => m.kind === card.kind && isOpen(m) && !m.busy && m.content === card.content);
+              const base = s.messages
+                .map((m) => (m.id === assistantId ? { ...m, streaming: false } : m))
+                .filter((m) => !(m.id === assistantId && m.content === ''));
+              const di = dup < 0 ? -1 : base.findIndex((m) => m.id === s.messages[dup].id);
+              const messages = di >= 0 ? base.map((m, i) => (i === di ? { ...card, id: m.id } : m)) : [...base, card];
+              return { messages, streaming: false, statusLine: null };
+            });
             break;
           }
           case 'done':
@@ -179,7 +194,7 @@ export function createChatV2Store(deps: StoreDeps) {
         {
           onEvent,
           onThreadId: (id) => set({ threadId: id }),
-          onReset: () => { patch(assistantId, { content: '' }); set({ statusLine: null }); },
+          onReset: () => { if (isCurrent()) { patch(assistantId, { content: '' }); set({ statusLine: null }); } },
         },
         ctl.signal,
         deps.stream,
@@ -189,14 +204,14 @@ export function createChatV2Store(deps: StoreDeps) {
 
       const finish = (stopped = false) =>
         set((s) => ({
-          streaming: false, statusLine: null,
+          ...(isCurrent() ? { streaming: false, statusLine: null } : {}),
           messages: s.messages
             .map((m) => (m.id === assistantId ? { ...m, streaming: false, stopped: stopped || undefined } : m))
             .filter((m) => !(m.id === assistantId && m.content === '' && !stopped)),
         }));
 
       if (outcome.status === 'done') {
-        pendingRun = null;
+        if (isCurrent()) pendingRun = null;
         if (cardId) patch(cardId, { busy: false });
         // A typed "yes"/"confirm" is answered by the server; only now is the card closed locally.
         if (closeConfirms) {
@@ -214,6 +229,13 @@ export function createChatV2Store(deps: StoreDeps) {
         return;
       }
       const f = outcome.failure;
+      if (!isCurrent() || (cardShown && f.code !== 'notice_required')) {
+        // Stale run, or the stream broke after the card was already shown: the card is the answer.
+        if (cardId) patch(cardId, { busy: false });
+        finish();
+        if (cardShown && isCurrent()) pendingRun = null;
+        return;
+      }
       if (cardId) patch(cardId, { busy: false, ...(f.code === 'pending_expired' ? { expired: true } : {}) });
       finish();
       if (f.code === 'notice_required') {
@@ -282,6 +304,7 @@ export function createChatV2Store(deps: StoreDeps) {
 
       openThread: async (id) => {
         controller?.abort();
+        runSeq++;
         set({ loading: true, error: null });
         try {
           const d = await api.getThread(id);
@@ -295,6 +318,7 @@ export function createChatV2Store(deps: StoreDeps) {
 
       newChat: () => {
         controller?.abort();
+        runSeq++;
         pendingRun = null;
         set({ threadId: null, messages: [], streaming: false, statusLine: null, error: null });
       },

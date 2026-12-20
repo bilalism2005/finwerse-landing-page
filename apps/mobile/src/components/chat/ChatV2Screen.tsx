@@ -8,6 +8,7 @@ import { useThemeStore, useThemeTokens } from '../../store/themeStore';
 import { IconSymbol } from '../../../components/ui/IconSymbol';
 import { createChatStyles } from './chatStyles';
 import { MessageItem } from './MessageItem';
+import { StatusIndicator } from './StatusIndicator';
 import { useAnnounceReplies } from './useScreenReader';
 import { NoticeScreen } from './NoticeScreen';
 import { ThreadsModal } from './ThreadsModal';
@@ -32,6 +33,9 @@ export function ChatV2Screen() {
   useEffect(() => { void useChatV2Store.getState().init(); }, []);
 
   const busy = s.streaming;
+  const last = s.messages[s.messages.length - 1];
+  // No empty bubble is created before the first token, so the "thinking" row lives here.
+  const showThinking = s.streaming && !(last && last.role === 'assistant' && last.kind === 'text' && last.streaming && last.content !== '');
   const canSend = text.trim().length > 0 && !busy;
   const send = (t: string) => {
     if (!t.trim() || busy) return;
@@ -142,6 +146,9 @@ export function ChatV2Screen() {
             contentContainerStyle={styles.list}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="interactive"
+            ListFooterComponent={showThinking ? (
+              <View style={styles.row}><StatusIndicator label={s.statusLine} styles={styles} /></View>
+            ) : null}
             onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
             renderItem={({ item }) => (
               <MessageItem

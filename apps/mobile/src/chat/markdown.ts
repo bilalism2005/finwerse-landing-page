@@ -17,7 +17,10 @@ export type Block =
 
 const INLINE_RE = /\*\*([^*]+)\*\*|__([^_]+)__|\*([^*\s][^*]*)\*|`([^`]+)`|\[([^\]]+)\]\(([^\s)]+)\)/g;
 
-export function parseInline(src: string): Inline[] {
+const BR_RE = /<br\s*\/?>/gi;
+
+export function parseInline(raw: string): Inline[] {
+  const src = raw.replace(BR_RE, '\n'); // the only HTML honoured: a line break
   const out: Inline[] = [];
   let last = 0;
   INLINE_RE.lastIndex = 0;
@@ -47,6 +50,9 @@ function splitRow(line: string): string[] {
 }
 
 const isTableLine = (l: string) => l.trim().startsWith('|') && l.includes('|', l.indexOf('|') + 1);
+const startsWithPipe = (l: string) => l.trim().startsWith('|');
+const isPipeNoise = (l: string) => /^[\s|:\-]*$/.test(l);
+const sepCells = (l: string) => splitRow(l).length;
 const isSeparator = (l: string) => /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/.test(l);
 
 export function parseMarkdown(src: string): Block[] {
@@ -68,17 +74,32 @@ export function parseMarkdown(src: string): Block[] {
     if (ul) { flush(); blocks.push({ t: 'li', marker: '•', inline: parseInline(ul[1]) }); continue; }
     const ol = /^\s*(\d+)[.)]\s+(.*)$/.exec(line);
     if (ol) { flush(); blocks.push({ t: 'li', marker: `${ol[1]}.`, inline: parseInline(ol[2]) }); continue; }
-    if (isTableLine(line) && i + 1 < lines.length && isSeparator(lines[i + 1])) {
-      flush();
-      const header = splitRow(line).map(parseInline);
-      const rows: Inline[][][] = [];
-      i += 2;
-      while (i < lines.length && isTableLine(lines[i])) {
-        rows.push(splitRow(lines[i]).map(parseInline));
-        i++;
+    if (startsWithPipe(line)) {
+      // A table needs a header with text, a separator row with the same column count, and body rows.
+      const header = splitRow(line);
+      if (isTableLine(line) && i + 1 < lines.length && isSeparator(lines[i + 1])
+          && header.some((c) => c !== '') && sepCells(lines[i + 1]) === header.length) {
+        flush();
+        const cols = header.length;
+        const rows: Inline[][][] = [];
+        i += 2;
+        while (i < lines.length && startsWithPipe(lines[i])) {
+          const cells = splitRow(lines[i]);
+          if (!isPipeNoise(lines[i]) && cells.some((c) => c !== '')) {
+            rows.push(Array.from({ length: cols }, (_, k) => parseInline(cells[k] ?? '')));
+          }
+          i++;
+        }
+        i--;
+        blocks.push({ t: 'table', header: header.map(parseInline), rows });
+        continue;
       }
-      i--;
-      blocks.push({ t: 'table', header, rows });
+      // Malformed or partial table: plain text, one line per row, no pipes.
+      flush();
+      if (!isPipeNoise(line)) {
+        const text = header.filter((c) => c !== '').join(' · ');
+        if (text) blocks.push({ t: 'p', inline: parseInline(text) });
+      }
       continue;
     }
     para.push(line.trim());
