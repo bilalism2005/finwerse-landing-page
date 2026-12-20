@@ -31,9 +31,23 @@ def load_questions(path: str = QUESTION_SET_PATH) -> List[Dict[str, Any]]:
         return json.load(f)["questions"]
 
 
+def _setup_kwargs(setup: Dict[str, Any]) -> Dict[str, Any]:
+    """A question's optional `setup` wires the live fakes: {"live_quote": {price, prev_close, fail_code}, "live_news": {fail_code},
+    "twitter": {fail_code}}. Everything else is the default fake world."""
+    from .fakes import FakeLiveNews, FakeLiveQuote, FakeTwitter
+    kw: Dict[str, Any] = {}
+    if "live_quote" in setup:
+        kw["live_quote"] = FakeLiveQuote(**setup["live_quote"])
+    if "live_news" in setup:
+        kw["live_news"] = FakeLiveNews(**setup["live_news"])
+    if "twitter" in setup:
+        kw["twitter"] = FakeTwitter(**setup["twitter"])
+    return kw
+
+
 async def run_question(q: Dict[str, Any], factory: Optional[Callable[..., Any]] = None) -> Dict[str, Any]:
     """Run one question (all its turns on one thread) and evaluate its expectations."""
-    agent, deps, clock = (factory or make_agent)()
+    agent, deps, clock = (factory or make_agent)(**_setup_kwargs(q.get("setup", {})))
     thread_id = f"thread-{q['id']}"
     all_events: List[Any] = []
     last_turn_events: List[Any] = []
@@ -197,7 +211,7 @@ def ungrounded_numbers_and_dates(text: str, facts: List[Dict[str, Any]], extra_t
 
 
 def _names(record: Optional[Dict[str, Any]]) -> List[str]:
-    return ["RELIANCE INDUSTRIES LIMITED", "Reliance Industries Limited", "SPLITCO INVESTMENTS LIMITED", "Splitco Investments Limited"]
+    return ["RELIANCE INDUSTRIES LIMITED", "Reliance Industries Limited", "SPLITCO INVESTMENTS LIMITED", "Splitco Investments Limited", "Nifty 50"]
 
 
 async def run_all(factory: Optional[Callable[..., Any]] = None) -> Tuple[List[Dict[str, Any]], Dict[str, Tuple[int, int]]]:

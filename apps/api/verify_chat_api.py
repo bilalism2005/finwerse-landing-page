@@ -937,7 +937,7 @@ check("a paused turn is stored as a 'choices' assistant message with its payload
 # context store
 def ctx_responder(sql, p):
     if "FROM chat_threads" in sql:
-        return FakeResult(scalar=types.SimpleNamespace(summary="s", entity_memory={"stocks": ["TCS"], "at": "2026-12-19T09:00:00+00:00"}))
+        return FakeResult(scalar=types.SimpleNamespace(summary="s", summary_through_message_id=None, entity_memory={"stocks": ["TCS"], "at": "2026-12-19T09:00:00+00:00"}))
     if "FROM chat_messages" in sql:
         return FakeResult(rows=[("assistant", "second"), ("user", "first")])
     if "FROM user_profiles" in sql:

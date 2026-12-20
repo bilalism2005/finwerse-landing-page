@@ -66,6 +66,19 @@ def run_prices_technical_job(processor, store, now=None, prices_budget=None, adj
     return result
 
 
+def drain_ask_ai_queue(processor):
+    """The daily job's bounded drain of the Ask AI write-back queue (ingest_queue). It must never delay or fail the
+    scoring that follows: any problem is logged and the run goes on; a processor without the method (a fake) is skipped."""
+    drain = getattr(processor, "drain_ingest_queue", None)
+    if drain is None:
+        return None
+    try:
+        return drain()
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"ingest_queue drain failed, scoring continues: {type(e).__name__}")
+        return None
+
+
 def run_news_safety_job(processor, store, post_steps, gc_step=None, now=None, sleep=None,
                         news_budget=None, max_wait=None, poll_seconds=None, adjustment_factory=None):
     """Job B. `post_steps()` runs alerts then the NSE filings sync; `gc_step()` the
@@ -92,6 +105,8 @@ def run_news_safety_job(processor, store, post_steps, gc_step=None, now=None, sl
             logger.error(f"Job B proceeds after Job A outcome={outcome} ({detail}).")
 
         _attach_adjustment(processor, adjustment_factory)  # read-only: Safety consumes the applied groups
+        drain_ask_ai_queue(processor)  # C17: apply the chat's write-back queue before any stock is scored
+        tracker.heartbeat(force=True)
         result = processor.run(job=JOB_NEWS, time_budget=budget, budget_started_at=started,
                                heartbeat=tracker.heartbeat)
         status = STATUS_TIME_BUDGET if result["time_budget_stopped"] else STATUS_COMPLETED

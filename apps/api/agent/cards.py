@@ -259,12 +259,15 @@ class CardLibrary:
         return out
 
     # ------------------------------------------------------------------ education
-    def find_topic(self, text: str, limit: int = 3) -> List[Card]:
-        """v1 education matching (E5): card name, aliases and field names; no vectors."""
+    def find_topic(self, text: str, limit: int = 3, statuses: Optional[Iterable[str]] = None) -> List[Card]:
+        """v1 education matching (E5): card name, aliases and field names; no vectors. `statuses` widens the cards
+        considered (education mode passes reviewed + draft: a draft card is still Finwerse's own text, and the answer
+        says it is draft); the default is the matchable set (reviewed only)."""
         t = re.sub(r"[^a-z0-9 ]+", " ", text.lower())
         words = set(t.split())
         scored: List[Tuple[int, Card]] = []
-        for card in self._usable():
+        allowed = set(statuses) if statuses is not None else self.matchable
+        for card in [c for c in self.cards if c.status in allowed]:
             best = 0
             keys = [card.name.lower()] + [a.lower() for a in card.raw["aliases"]]
             for k in keys:

@@ -40,6 +40,9 @@ class Limiter(Protocol):
 class InProcessLimiter:
     label = SINGLE_INSTANCE_LABEL
 
+    def redis_client(self) -> Any:
+        return None
+
     def __init__(self, clock: Callable[[], float] = time.monotonic, factor: float = 1.0):
         self._clock = clock
         self._factor = factor
@@ -116,6 +119,10 @@ class RedisLimiter:
     def __init__(self, client: Any):
         self._r = client
 
+    def redis_client(self) -> Any:
+        """The Key Value client, so the live-data caches and breaker state share the same instance (C5)."""
+        return self._r
+
     def cap_factor(self) -> float:
         return 1.0
 
@@ -167,6 +174,9 @@ class FallbackLimiter:
 
     def cap_factor(self) -> float:
         return self._fallback.cap_factor() if self.degraded else self._primary.cap_factor()
+
+    def redis_client(self) -> Any:
+        return self._primary.redis_client() if hasattr(self._primary, "redis_client") else None
 
     async def _call(self, name: str, *args):
         try:

@@ -19,14 +19,15 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from . import config, events, prompts, router as router_mod, templates
+from . import calc, config, events, prompts, router as router_mod, templates
 from .cards import CardLibrary
 from .facts import build_facts, merge_facts
 from .fallbacks import FallbackEnv, needs_fallback, run_fallbacks
 from .gate import Gate, StubGate
-from .live import NoopWriteBackQueue, NullLiveNews, NullLiveQuote, NullTwitter
+from .live import CURRENT_USER, NoopWriteBackQueue, NullLiveNews, NullLiveQuote, NullTwitter
 from .llm import LLMRequest, ModelError, Models
 from .plan import FAST_INTENTS, STOCK_INTENTS, UNAVAILABLE_ONLY, build_steps
+from . import profile as profile_mod
 from .repo import Repository
 from .resolver import EntityResolver, Mention, build_index, index_from_rows, normalize
 from .schema import Fact, facts_from_dicts, gap
@@ -158,14 +159,31 @@ class AgentDeps:
     turn_hard_cap_seconds: float = config.TURN_HARD_CAP_SECONDS   # whole-turn cap enforced by the runner
     loop_policy: Optional[Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]] = None   # test/extension hook
     ai_planner: Optional[Callable[..., Any]] = None                                      # open questions: later stage
+    summarizer: Any = None            # agent.summary.Summarizer: the rolling summary after persist (None = off)
+    profile_store: Any = None         # writes user_profiles from what the user states in the chat (None = the context store, if it can)
 
     def __post_init__(self) -> None:
+        self.background: set = set()
         if self.store is None:
             self.store = InMemoryContextStore(self.clock)
         if self.persister is None:
             self.persister = self.store if hasattr(self.store, "persist") else NoopPersister()
         self.tool_env = ToolEnv(self.repo, self.clock, self.twitter, self.live_quote)
         self.fallback_env = FallbackEnv(self.tool_env, self.live_quote, self.live_news, self.queue)
+        if self.profile_store is None and hasattr(self.store, "apply_profile"):
+            self.profile_store = self.store
+
+    def spawn(self, coro: Any) -> None:
+        """Run a coroutine off the critical path (the rolling summary). Tracked so tests and shutdown can wait for it;
+        a failure is logged and never reaches the turn."""
+        async def guarded() -> None:
+            try:
+                await coro
+            except Exception as e:   # noqa: BLE001
+                logger.warning("background task failed: %s", type(e).__name__)
+        task = asyncio.get_running_loop().create_task(guarded())
+        self.background.add(task)
+        task.add_done_callback(self.background.discard)
 
 
 # ------------------------------------------------------------------------------------ helpers
@@ -214,7 +232,7 @@ def _stock_entry(resolver: EntityResolver, symbol: str, how: str, phrase: str = 
 
 
 def _protected_names(state: AgentState, resolver: EntityResolver) -> List[str]:
-    names: List[str] = []
+    names: List[str] = ["Nifty 50"]       # the index's name contains a number that is not a figure
     symbols = {s["symbol"] for s in state.get("entities", {}).get("stocks", [])} | {h["symbol"] for h in state.get("holdings", [])}
     symbols |= {c["symbol"] for m in state.get("mentions", []) for c in m.get("candidates", [])}
     for s in symbols:
@@ -330,7 +348,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
     @traced("education")
     async def education(state: AgentState) -> Dict[str, Any]:
         topic = (state.get("flags", {}).get("topic") or state["message"]).strip()
-        found = deps.cards.find_topic(topic) or deps.cards.find_topic(state["message"])
+        # Education mode allows draft cards (the library is all draft until the owner reviews it): the card text is still
+        # Finwerse's own, and the answer says it is draft (templates.education_answer). No model call is needed.
+        statuses = ("reviewed", "draft")
+        found = deps.cards.find_topic(topic, statuses=statuses) or deps.cards.find_topic(state["message"], statuses=statuses)
         if found:
             card = found[0]
             attached = {"card_id": card.card_id, "name": card.name, "version": card.raw["version"], "status": card.status,
@@ -464,12 +485,20 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 fixed = {"text": templates.NO_HOLDINGS, "outcome": "answered"}
         if "trade_review" in intents:
             sold = await asyncio.to_thread(deps.repo.holdings, state["user_id"], "sold")
+            if sold and not ents.get("trades"):
+                # A stock named in the question narrows the list; a single closed trade in it needs no question.
+                named = {m["chosen"] for m in state.get("mentions", []) if m.get("kind") == "clear" and m.get("chosen")}
+                narrowed = [t for t in sold if t["symbol"] in named] if named else sold
+                if len(narrowed) == 1 and named:
+                    ents = {**ents, "trades": [narrowed[0]], "stocks": [_stock_entry(resolver, narrowed[0]["symbol"], "chosen", confidence="user")]}
+                    out["entities"] = ents
+                else:
+                    sold = narrowed or sold
             need("trade", bool(ents.get("trades")))
             if not sold:
                 fixed = {"text": templates.NO_SOLD_TRADES, "outcome": "answered"}
             elif not ents.get("trades"):
-                opts = [{"id": t["id"], "label": f"{resolver.display(t['symbol'])}",
-                         "sublabel": f"sold {str(t.get('sold_date') or '')[:10]}".strip()} for t in sold[:10]]
+                opts = [{"id": t["id"], "label": f"{resolver.display(t['symbol'])}", "sublabel": _trade_sublabel(t)} for t in sold[:10]]
                 pending = make_pending(deps, "trade", templates.TRADE_QUESTION, opts, False, "slot_check")
         out["slots"] = {"required": required, "filled": filled, "missing": missing}
         if pending:
@@ -477,6 +506,12 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         if fixed:
             out["fixed"] = fixed
         return out
+
+    def _trade_sublabel(t: Dict[str, Any]) -> str:
+        """'bought 2026-08-01, sold 2026-11-20, ended in a gain of 10%': the caller's own closed trade, from the stored row."""
+        pct = calc.percent_change(t.get("sold_price"), t.get("avg_price"))
+        result = "" if pct is None else (", ended with no gain or loss" if pct == 0 else f", ended in a {'gain' if pct > 0 else 'loss'} of {abs(pct):g}%")
+        return f"bought {str(t.get('purchase_date') or '')[:10]}, sold {str(t.get('sold_date') or '')[:10]}{result}".strip()
 
     def after_resolve(state: AgentState) -> str:
         return "ask_user" if state.get("pending") else "slot_check"
@@ -578,7 +613,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         ents = state.get("entities", {})
         symbols = [s["symbol"] for s in ents.get("stocks", [])]
         held = [h["symbol"] for h in state.get("holdings", [])]
-        steps = build_steps(state.get("intents", []), symbols, held, state.get("step", 0), state.get("followup"))
+        hz = state.get("horizon") or {}
+        wanted = hz.get("buckets") or [] if hz.get("source") == "user_words" else []
+        steps = build_steps(state.get("intents", []), symbols, held, state.get("step", 0), state.get("followup"),
+                            trades=ents.get("trades") or [], horizons=wanted)
         if set(state.get("intents", [])) & {"stock_overview", "decision_question"} and ents.get("others_not_shown", 0) and state.get("step", 0) == 0:
             steps.append({"tool": "portfolio", "symbol": None})
         return {"plan": {"steps": steps, "step_count": state.get("step", 0) + 1}}
@@ -630,7 +668,11 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         needing = [r for r in state["step_results"] if needs_fallback(r)]
         for r in needing:
             _emit(events.tool_status(step_no, "Trying another source...", "started"))
-        updated, used = await run_fallbacks(deps.fallback_env, state["step_results"], list(state.get("tool_results", [])), fast)
+        token = CURRENT_USER.set(state.get("user_id"))      # the live news client's per-user cap reads this
+        try:
+            updated, used = await run_fallbacks(deps.fallback_env, state["step_results"], list(state.get("tool_results", [])), fast)
+        finally:
+            CURRENT_USER.reset(token)
         for e in used:
             _emit(events.tool_status(step_no, "Trying another source...", "done" if e["final"] in ("recovered", "second_source") else "failed"))
         return {"step_results": updated, "fallbacks_used": list(state.get("fallbacks_used", [])) + used}
@@ -645,6 +687,15 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         for g in new_gaps:
             if g not in gaps:
                 gaps.append(g)
+        # A live news refresh that failed (allowance used up, refused, breaker open, timeout) is a labelled gap, so the
+        # answer says news could not be refreshed even when Twitter or stored news still answered.
+        for e in state.get("fallbacks_used", []):
+            if e.get("tool") == "news":
+                bad = next((t for t in e.get("tried", []) if t.get("source") == "live_news" and t.get("outcome") == "failed"), None)
+                if bad:
+                    g = gap("news_not_refreshed", "news", e.get("symbol"), templates.news_reason_words(bad.get("reason")))
+                    if g not in gaps:
+                        gaps.append(g)
         context = set()
         if set(state.get("intents", [])) & {"stock_overview", "decision_question", "compare", "portfolio_review", "pattern"}:
             context.add("horizon")
@@ -688,9 +739,19 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         names = {s["symbol"]: s["name"] for s in state.get("entities", {}).get("stocks", [])}
         symbols = [s["symbol"] for s in state.get("entities", {}).get("stocks", [])]
 
-        if intents and set(intents) <= set(UNAVAILABLE_ONLY) | {"trade_review"}:
+        if intents and set(intents) <= set(UNAVAILABLE_ONLY):
             sentences = sorted({templates.unavailable_sentence(g["code"].split(":", 1)[1]) for g in state.get("gaps", []) if g["code"].startswith("unavailable:")})
             return {"draft": _with_prefix(state, " ".join(sentences) or "That information is not available yet."), "outcome": "partial"}
+        if intents == ["market"]:
+            return {"draft": _with_prefix(state, templates.market_answer(facts, state.get("gaps", []))), "outcome": "partial"}
+        if intents == ["ranked_list"]:
+            hz = (state.get("horizon") or {})
+            order = [b for b in (hz.get("buckets") or []) if hz.get("source") == "user_words"] or ["short", "medium", "long"]
+            has_rows = any(f["tool"] == "ranked" and f["value"] is not None for f in facts)
+            return {"draft": _with_prefix(state, templates.ranked_answer(facts, order, resolver.display)), "outcome": "answered" if has_rows else "partial"}
+        if intents == ["trade_review"] and not any(f["tool"] == "impulse" for f in facts):
+            failed = any(g["code"].startswith("tool_error:") for g in state.get("gaps", []))
+            return {"draft": _with_prefix(state, templates.TRADE_REVIEW_FAILED if failed else templates.TRADE_NOT_FOUND), "outcome": "partial"}
         if intents == ["price"] and symbols:
             lines = [templates.price_answer(s, names.get(s, s), facts, state.get("gaps", []), state.get("fallbacks_used", [])) for s in symbols]
             return {"draft": _with_prefix(state, "\n\n".join(lines)), "outcome": "answered"}
@@ -716,8 +777,14 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         budget = dict(state.get("budget", {}))
         budget["tokens_in"] = budget.get("tokens_in", 0) + res.response.tokens_in
         budget["tokens_out"] = budget.get("tokens_out", 0) + res.response.tokens_out
-        return {"draft": _with_prefix(state, res.response.text), "compose_failed": False, "budget": budget,
+        return {"draft": _with_prefix(state, _ensure_gap_statements(state, res.response.text)), "compose_failed": False, "budget": budget,
                 "models_used": list(state.get("models_used", [])) + [{"role": "writer", "model": res.response.model, "attempts": res.attempts}]}
+
+    def _ensure_gap_statements(state: AgentState, text: str) -> str:
+        """The user must be told when live news could not be refreshed: if the writer left it out, add the plain sentence."""
+        if any(g["code"] == "news_not_refreshed" for g in state.get("gaps", [])) and "could not be refreshed" not in text.lower():
+            return text.rstrip() + "\n\n" + templates.GAP_SENTENCES["news_not_refreshed"]
+        return text
 
     def _alternate(msgs: List[Dict[str, str]]) -> List[Dict[str, str]]:
         out: List[Dict[str, str]] = []
@@ -739,6 +806,11 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             notes.append("The user asked for a guarantee: say plainly that no one can know.")
         if state.get("horizon", {}) and state["horizon"].get("beyond_12_months"):
             notes.append("The user asked beyond 12 months: read it as Long and say 12 months is the longest period covered.")
+        if "trade_review" in state.get("intents", []):
+            notes.append("This is the Impulse Analyzer's result for one closed trade. It only looks at losing trades. It compares the user's purchase "
+                         "and sale dates with the nearest dates where the technical score was at a fixed strong level (a well-timed purchase) or a fixed weak level "
+                         "(a well-timed sale), using the same money. Say what the result means and what it does not: it is not a judgment of the company, "
+                         "not a forecast, and a profit-making trade is simply not analysed. Use only the facts given.")
         for g in state.get("gaps", []):
             if g["code"] == "step_limit_reached":
                 notes.append("The agent stopped gathering more data; say the picture may be incomplete.")
@@ -775,7 +847,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
     def _can_regenerate(state: AgentState) -> bool:
         """Only a model-written draft can be regenerated; fixed and template answers go to the safe template."""
         return bool(state.get("facts")) and not state.get("fixed") and state.get("route_kind") == "stock" \
-            and state.get("intents") != ["price"] and not (set(state.get("intents", [])) <= (set(UNAVAILABLE_ONLY) | {"trade_review"}))
+            and state.get("intents") != ["price"] and not (set(state.get("intents", [])) <= (set(UNAVAILABLE_ONLY) | {"market", "ranked_list"}))
 
     def after_verify(state: AgentState) -> str:
         if state.get("safe_template_used"):
@@ -829,7 +901,24 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             await deps.persister.persist(record)
         except Exception as e:   # noqa: BLE001  -- persist never blocks or changes the answer
             logger.error("persist failed: %s", type(e).__name__)
+        await _profile_writes(state)
+        if deps.summarizer is not None and state.get("user_id") and state.get("thread_id"):
+            deps.spawn(deps.summarizer.maybe_update(state["user_id"], state["thread_id"]))
         return {}
+
+    async def _profile_writes(state: AgentState) -> None:
+        """user_profiles gets a value ONLY when the user stated it in this message (agent/profile.py); the source is
+        recorded as stated_in_chat. Nothing is inferred from behaviour, holdings or questions. Never blocks the answer."""
+        if deps.profile_store is None or not state.get("user_id"):
+            return
+        try:
+            resolver = await deps.resolver.get()
+            existing = (state.get("context", {}).get("profile") or {})
+            updates = profile_mod.extract_profile_statements(state.get("message", ""), resolver.resolve_phrase_symbol, existing.get("watchlist") or [])
+            if updates:
+                await deps.profile_store.apply_profile(state["user_id"], updates)
+        except Exception as e:   # noqa: BLE001
+            logger.warning("profile write skipped: %s", type(e).__name__)
 
     # ------------------------------------------------------------ answer prefix (assumed names, language, guarantee)
     def _with_prefix(state: AgentState, text: str, skip_guarantee: bool = False) -> str:

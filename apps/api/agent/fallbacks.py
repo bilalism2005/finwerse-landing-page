@@ -35,7 +35,7 @@ class FallbackEnv:
 def needs_fallback(res: Dict[str, Any]) -> bool:
     tool, status = res["tool"], res["status"]
     if tool == "price":
-        return status in ("missing", "stale", "error")
+        return status in ("missing", "stale", "error", "under_review")
     if tool == "news":
         return status in ("missing", "error")
     return False
@@ -57,9 +57,13 @@ async def _live_price(env: FallbackEnv, res: Dict[str, Any], fast: bool) -> Tupl
     except Exception as e:   # noqa: BLE001  -- any client bug is a labelled gap, never a crashed turn
         logger.warning("live quote fallback failed: %s", type(e).__name__)
         return None, {"source": "live_quote", "outcome": "failed", "reason": f"error:{type(e).__name__}"}
-    prev = q.prev_close if q.prev_close is not None else (res["data"].get("close") if res["data"] else None)
+    if res["status"] == "under_review":      # live quote only: nothing is taken from the stored candles
+        prev, prev_date = q.prev_close, None
+    else:
+        prev = q.prev_close if q.prev_close is not None else (res["data"].get("close") if res["data"] else None)
+        prev_date = res["data"].get("date") if res["data"] and q.prev_close is None else None
     data = {"close": q.price, "prev_close": prev, "change_pct": calc.percent_change(q.price, prev),
-            "date": q.as_of[:10], "prev_date": res["data"].get("date") if res["data"] and q.prev_close is None else None, "adjusted": False}
+            "date": q.as_of[:10], "prev_date": prev_date, "adjusted": False}
     out = ToolResult("price", symbol, data, "fresh", q.as_of[:10], q.source,
                      {"db_reads": 0, "external_calls": 1, "ms": round((time.perf_counter() - t0) * 1000, 1)})
     return out, {"source": "live_quote", "outcome": "ok"}
@@ -80,7 +84,9 @@ async def _live_news(env: FallbackEnv, res: Dict[str, Any], fast: bool) -> Tuple
     if not items:
         return None, {"source": "live_news", "outcome": "empty"}
     for it in items:
-        env.queue.append("news", it.url, {"symbol": symbol, "date": it.date, "headline": it.headline, "polarity": it.polarity})
+        # Only appended to the write-back queue: the daily job validates, scores and stores it (never stock_news from here).
+        env.queue.append("news", it.url, {"symbol": symbol, "date": it.date, "headline": it.headline, "url": it.url,
+                                          "summary": it.summary, "company_name": it.company_name})
     articles = [{"date": it.date[:10], "headline": it.headline, "sentiment": polarity_label(it.polarity), "url": it.url} for it in items[:3]]
     out = ToolResult("news", symbol, {"articles": articles, "count": len(articles), "coverage": "live"}, "fresh", articles[0]["date"],
                      "live:indianapi", {"db_reads": 0, "external_calls": 1, "ms": round((time.perf_counter() - t0) * 1000, 1)})

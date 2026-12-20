@@ -29,6 +29,7 @@ class ThreadContext:
     profile: Dict[str, Any] = field(default_factory=dict)
     messages: List[Dict[str, str]] = field(default_factory=list)       # [{role, text}], oldest first
     entity_memory: Dict[str, Any] = field(default_factory=dict)        # {"stocks": [symbols], "at": iso}
+    summary_through: Optional[str] = None                              # id of the last message the summary covers
 
 
 class ContextStore(Protocol):
@@ -58,7 +59,9 @@ class InMemoryContextStore:
         self._clock = clock
         self._threads: Dict[str, ThreadContext] = {}
         self._profiles = profiles or {}
+        self.profile_sources: Dict[str, Dict[str, str]] = {}               # user -> {field: "stated_in_chat"}
         self.records: List[Dict[str, Any]] = []
+        self._seq = 0
 
     async def load(self, user_id: str, thread_id: str) -> ThreadContext:
         t = self._threads.get(f"{user_id}:{thread_id}")
@@ -69,13 +72,37 @@ class InMemoryContextStore:
             idle = self._clock() - datetime.fromisoformat(mem["at"])
             if idle > timedelta(hours=config.ENTITY_MEMORY_IDLE_HOURS):
                 mem = {}
-        return ThreadContext(t.summary, dict(self._profiles.get(user_id, {})), list(t.messages), mem)
+        return ThreadContext(t.summary, dict(self._profiles.get(user_id, {})), [dict(m) for m in t.messages], mem, t.summary_through)
 
     async def persist(self, record: Dict[str, Any]) -> None:
         self.records.append(record)
         key = f"{record['user_id']}:{record['thread_id']}"
         t = self._threads.setdefault(key, ThreadContext())
-        t.messages.append({"role": "user", "text": record["user_message"]})
-        t.messages.append({"role": "assistant", "text": record["answer"]})
+        self._seq += 2
+        t.messages.append({"id": f"m{self._seq - 1}", "role": "user", "text": record["user_message"]})
+        t.messages.append({"id": f"m{self._seq}", "role": "assistant", "text": record["answer"]})
         if record.get("entity_memory"):
             t.entity_memory = record["entity_memory"]
+
+    # ---- rolling summary (agent/summary.py SummaryStore)
+    async def summary_state(self, user_id: str, thread_id: str):
+        from .summary import SummaryState
+        t = self._threads.get(f"{user_id}:{thread_id}")
+        if t is None:
+            return None
+        older = t.messages[:-config.WRITER_WINDOW_MESSAGES]
+        if t.summary_through:
+            ids = [m["id"] for m in older]
+            older = older[ids.index(t.summary_through) + 1:] if t.summary_through in ids else older
+        return SummaryState(t.summary, sum(1 for m in t.messages if m["role"] == "user"),
+                            [{"id": m["id"], "role": m["role"], "text": m["text"]} for m in older])
+
+    async def save_summary(self, user_id: str, thread_id: str, summary: str, through_message_id: str) -> None:
+        t = self._threads.get(f"{user_id}:{thread_id}")
+        if t is not None:
+            t.summary, t.summary_through = summary, through_message_id
+
+    # ---- profile writes from the conversation (agent/profile.py)
+    async def apply_profile(self, user_id: str, updates: Dict[str, Any]) -> None:
+        self._profiles[user_id] = {**self._profiles.get(user_id, {}), **updates}
+        self.profile_sources.setdefault(user_id, {}).update({k: "stated_in_chat" for k in updates})

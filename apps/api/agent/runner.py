@@ -68,6 +68,9 @@ class Agent:
         """Wait for background runs (persist) to finish; used by tests and by graceful shutdown."""
         if self._tasks:
             await asyncio.gather(*list(self._tasks), return_exceptions=True)
+        background = list(getattr(self.deps, "background", ()))       # the rolling summary runs after the answer
+        if background:
+            await asyncio.gather(*background, return_exceptions=True)
 
     # ------------------------------------------------------------------ internals
     async def _drive(self, req: TurnRequest, queue: asyncio.Queue) -> None:

@@ -16,6 +16,13 @@ from routers import stocks, portfolio, health, chatbot, alerts, analyzer, sentim
 async def lifespan(app: FastAPI):
     # Best-effort JWKS prefetch; a failure only logs a WARNING (login-verification rule 13)
     await asyncio.to_thread(auth.prefetch_jwks)
+    try:   # launch-checklist reminder only (BATCH_INDIANAPI_CYCLE_CAP vs the chat); never blocks startup
+        from agent import chat_config
+        _w = chat_config.launch_cap_warning()
+        if _w:
+            logger.warning(_w)
+    except Exception as e:
+        logger.warning(f"launch cap check skipped: {type(e).__name__}")
     # Non-blocking schema validation on startup
     try:
         import models

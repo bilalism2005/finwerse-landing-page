@@ -189,6 +189,7 @@ class Models:
     router: ModelChain
     simple_writer: ModelChain
     complex_writer: ModelChain
+    summary: Optional[ModelChain] = None      # the rolling summary (small model); None = no summaries
 
 
 def default_models() -> Models:
@@ -196,4 +197,5 @@ def default_models() -> Models:
         router=ModelChain([GroqModel(config.ROUTER_MODEL)]),
         simple_writer=ModelChain([GroqModel(config.SIMPLE_WRITER_MODEL)]),
         complex_writer=ModelChain([GroqModel(config.COMPLEX_WRITER_MODEL), AnthropicModel(config.RETRY_WRITER_MODEL)]),
+        summary=ModelChain([GroqModel(config.SUMMARY_MODEL)]),
     )

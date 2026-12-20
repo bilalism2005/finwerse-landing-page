@@ -54,6 +54,26 @@ def chat_v2_enabled() -> bool:
     return _flag("CHAT_V2_ENABLED", False)
 
 
+LAUNCH_BATCH_CAP = 8550
+
+
+def launch_cap_warning() -> Optional[str]:
+    """A reminder (never a block): while the chat is on, the batch's IndianAPI cap should be at most 8,550 so the batch plus
+    the chat lane's 950 calls stay inside the plan (ask-ai-chatbot.md C1). Reads BATCH_INDIANAPI_CYCLE_CAP as the batch does
+    (unset means 9,500). The variable belongs to the batch cron, so this process may simply not have it set."""
+    if not chat_v2_enabled():
+        return None
+    raw = os.getenv("BATCH_INDIANAPI_CYCLE_CAP")
+    try:
+        cap = int(raw.strip()) if raw and raw.strip() else 9500
+    except ValueError:
+        cap = 9500
+    if cap > LAUNCH_BATCH_CAP:
+        return (f"CHAT_V2_ENABLED is on and BATCH_INDIANAPI_CYCLE_CAP is {cap} (above {LAUNCH_BATCH_CAP}): batch plus chat lane could exceed the "
+                f"IndianAPI plan. Launch checklist: set it to {LAUNCH_BATCH_CAP} on the batch cron before opening the chat to real users.")
+    return None
+
+
 def query_log_enabled() -> bool:
     """Logging of chat_runs content: CHAT_QUERY_LOG_ENABLED (default false) AND a pseudonym secret present."""
     return _flag("CHAT_QUERY_LOG_ENABLED", False) and pseudo_secret() is not None

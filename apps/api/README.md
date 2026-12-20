@@ -114,6 +114,26 @@ venv/Scripts/python.exe verify_chat_api.py
 
 Exit code 1 on any failure; prints `ALL CHECKS PASSED`. It cannot prove that Postgres accepts the SQL or how the real checkpointer and Redis behave; that needs a live smoke test.
 
+## Ask AI Stage 2b (live data, queue drain, summary, profile, new tools)
+
+Built behind the same `CHAT_V2_ENABLED` switch (off by default). What it adds, in `agent/`:
+
+- **Live quote** (`live_quote.py`): Angel One quote client behind the live-quote interface. 60 s cache in market hours (15 min when closed), a circuit breaker, a chat-lane rate limit of its own (1 request per second in Key Value, 0.5 while a batch run is `running`), 2 s fast-path cap enforced by the caller. Used by the price fallback (stored candle missing or stale) and by the market tool (Nifty 50, token 99926000).
+- **Live news** (`live_news.py`): IndianAPI news client with its own capped lane (`api_usage` row `indianapi_chat`, 950 calls per 30-day cycle), 6 h per-stock cache, breaker, per-user (3 a day), hourly (4) and daily-allowance limits. Results are only appended to `ingest_queue`; Twitter is the second source; a refused or exhausted lane makes the answer say news could not be refreshed.
+- **Daily job drain** (`services/batch_processor.py` `drain_ingest_queue`, called by `services/batch_jobs.py` before Job B scores any stock, and by `scripts/run_daily_batch.py`): applies pending `news_article` rows to `stock_news` through the batch's own article path, bounded (200 rows, 120 s, 3 attempts per row).
+- **Rolling summary** (`summary.py`), **profile writes from what the user states** (`profile.py`), and the **market, highest-scores, trade-review and portfolio-health tools** plus education with draft cards (`tools.py`, `templates.py`, `graph.py`).
+
+Environment variable **names** added (values in `.env` / Render only): `BATCH_INDIANAPI_CYCLE_CAP` (the batch's IndianAPI hard stop per cycle, default 9500; **launch checklist: set 8550 when the chat opens to real users**), `ASK_AI_SUMMARY_MODEL` (default `openai/gpt-oss-20b`), `ASK_AI_LIQUIDITY_FLOOR_RS` (highest-scores liquidity floor, default 5,000,000). Existing names reused: `ANGEL_ONE_CLIENT_ID`, `ANGEL_ONE_PIN` (or `ANGEL_ONE_PASSWORD`), `ANGEL_ONE_API_KEY`, `ANGEL_ONE_TOTP_SECRET` (or `ANGEL_ONE_TOTP_KEY`), `INDIANAPI_KEY`, `GROQ_API_KEY`, `REDIS_URL`.
+
+Offline probe (no database, no network, fake HTTP and Key Value, recorded SQL compiled against the PostgreSQL dialect):
+
+```bash
+# working directory: apps/api
+venv/Scripts/python.exe verify_chat_tools.py
+```
+
+Exit code 1 on any failure; prints `ALL CHECKS PASSED`. It also runs the whole fixed question set (`agent_testing/question_set.json`, a growing fixed set of about 50 planned) against the fakes. It cannot prove real Angel One, IndianAPI, Postgres or Redis behaviour; the owner runs the live smoke tests.
+
 ## Notes
 - The app's `startup_event` starts the background scheduler. In production use the cron trigger; locally the batch only runs once at 10:15 UTC unless you call `seed_and_run.py`.
 - `scratch/` and the `test_*.py` / `verify_*.py` scripts are developer probes — safe to ignore for normal operation.

@@ -416,10 +416,13 @@ evs, agent, deps, clock = agent_run("u_none", "can I trade futures and options o
 check("F&O is declined with the fixed message, no tools, no writer call", "outside what Finwerse covers" in text_of(evs) and last_record(deps)["tools_used"] == [] and last_record(deps)["outcome"] == "declined")
 evs, agent, deps, clock = agent_run("u_none", "what is RSI?")
 check("education answers from the card (own text), no stock advice, no model call", "Relative Strength Index" in text_of(evs) and last_record(deps)["models"][-1].get("role") != "writer")
-lib_default = CardLibrary.load()
+lib_default = CardLibrary.load()      # the shipped library: every card is draft (matchable = reviewed only)
 evs, agent, deps, clock = agent_run("u_none", "what is RSI?", _agent=make_agent(cards=lib_default))
 rec = last_record(deps)
-check("education with no matchable card says so and logs a missing_card", "do not have an explanation" in text_of(evs) and rec["missing_cards"] and rec["missing_cards"][0]["tool"] == "education")
+check("education allows draft cards (Stage 2b): the answer comes from the draft card and says it is draft explainer text", "Relative Strength Index" in text_of(evs) and "draft explainer text" in text_of(evs) and not rec["missing_cards"] and rec["card_ids"] == ["indicator.rsi"])
+evs, agent, deps, clock = agent_run("u_none", "what is RSI?", _agent=make_agent(cards=CardLibrary([])))
+rec = last_record(deps)
+check("education with no card at all says so and logs a missing_card", "do not have an explanation" in text_of(evs) and rec["missing_cards"] and rec["missing_cards"][0]["tool"] == "education")
 evs, agent, deps, clock = agent_run("u_none", "what is the price of zomato")
 rec = last_record(deps)
 check("price fast path: tools only price, no writer call, date and value stated, template answer", [t["tool"] for t in rec["tools_used"]] == ["price"] and not any(m.get("role") == "writer" for m in rec["models"]) and "2026-12-18" in text_of(evs) and "Rs 285.40" in text_of(evs))
@@ -471,7 +474,14 @@ check("database reads run in worker threads, not on the event loop", all(name !=
 
 evs, agent, deps, clock = agent_run("u_none", "tell me about splitco")
 rec = last_record(deps)
-check("a stock under split review: scores and indicators are under_review, and so are price-history facts (previous close, change); today's close is not", all(f["status"] == "under_review" for f in rec["facts"] if f["tool"] in ("scores", "indicators") and isinstance(f["value"], (int, float))) and all(f["status"] == "under_review" for f in rec["facts"] if f["tool"] == "price" and f["field"] in ("prev_close", "change_pct")) and all(f["status"] != "under_review" for f in rec["facts"] if f["tool"] == "price" and f["field"] == "close") and "under review" in text_of(evs).lower())
+check("a stock under split review (rule 13): scores and indicators are under_review, the stored close and every price-history fact are NOT returned at all, and the answer says it is under review", all(f["status"] == "under_review" for f in rec["facts"] if f["tool"] in ("scores", "indicators") and isinstance(f["value"], (int, float))) and not [f for f in rec["facts"] if f["tool"] == "price"] and any(g["code"] == "under_review_live_only" for g in rec["gaps"]) and "Rs 500.00" not in text_of(evs) and "under review" in text_of(evs).lower())
+evs, agent, deps, clock = agent_run("u_none", "price of splitco", _agent=make_agent(live_quote=FakeLiveQuote(price=510.0, prev_close=507.5, clock=FakeClock())))
+rec = last_record(deps)
+check("under review + live quote: the price comes from the live quote only (its own previous close), never the stored candles (500, 505)", "Rs 510.00" in text_of(evs) and "Rs 507.50" in text_of(evs) and "Rs 500.00" not in text_of(evs) and "Rs 505.00" not in text_of(evs) and rec["fallbacks_used"][0]["final"] == "recovered" and all(f["source"].startswith("live") for f in rec["facts"] if f["tool"] == "price"))
+evs, agent, deps, clock = agent_run("u_none", "price of splitco", _agent=make_agent(live_quote=FakeLiveQuote(fail_code="boom")))
+check("under review + live quote fails: the price is reported unavailable while the stock is under review, no stored price is shown", "unavailable" in text_of(evs) and "under review" in text_of(evs) and "500" not in text_of(evs) and not [f for f in last_record(deps)["facts"] if f["tool"] == "price"])
+evs, agent, deps, clock = agent_run("u_none", "price of splitco")
+check("under review + no live client configured: unavailable, never the stored close", "unavailable" in text_of(evs) and "500" not in text_of(evs))
 check("an ordinary stock's price-history facts are not under review", all(f["status"] != "under_review" for f in last_record(agent_run("u_none", "price of TCS")[2])["facts"] if f["tool"] == "price"))
 evs, agent, deps, clock = agent_run("u_none", "tell me about newco")
 check("a stock not scored yet says so (gap) and still gives its price", any(g["code"] == "not_scored_yet" for g in last_record(deps)["gaps"]) and any(f["tool"] == "price" for f in last_record(deps)["facts"]))
@@ -480,7 +490,7 @@ check("news: 'none stored' is distinguished from 'not collected for this stock' 
 evs, agent, deps, clock = agent_run("u_none", "news on newco")
 check("news tier 3 stock: coverage note says not collected", any(g["code"] == "not_collected_for_this_stock" for g in last_record(deps)["gaps"]))
 evs, agent, deps, clock = agent_run("u_none", "how is the market today")
-check("market (Nifty not stored) is 'not available yet', no invented content", "A market view is not available yet." in text_of(evs) and "unavailable:nifty_not_stored" in {g["code"] for g in last_record(deps)["gaps"]})
+check("market with no live quote configured: says the quote could not be fetched, labels the gaps, invents nothing", "could not be fetched" in text_of(evs) and "tool_error:live_quote_not_configured" in {g["code"] for g in last_record(deps)["gaps"]} and not last_record(deps)["facts"])
 
 # ============================================================================ fallbacks
 print("--- fallbacks: stored, then live, then second source, then missing")
@@ -685,9 +695,9 @@ fb = last_record(deps)["fallbacks_used"][0]
 check("a live news client AND a Twitter client that raise ValueError: both attempts labelled, the turn still ends with done",
       evs[-1].event == "done" and fb["final"] == "missing" and [t["source"] for t in fb["tried"]] == ["live_news", "twitter"] and all(t["reason"] == "error:ValueError" for t in fb["tried"]))
 
-print("--- config: summary constants exist (the summary itself is Stage 2)")
+print("--- config: summary constants")
 check("SUMMARY_AFTER_TURNS is 12 and SUMMARY_EVERY_MESSAGES is 6 (spec/agent.md section 13)", (config.SUMMARY_AFTER_TURNS, config.SUMMARY_EVERY_MESSAGES) == (12, 6))
-check("no Stage 1 code calls the summary prompt (the summary node is Stage 2)", "SUMMARY_SYSTEM" not in "".join(open(os.path.join(HERE, "agent", n), encoding="utf-8").read() for n in os.listdir(os.path.join(HERE, "agent")) if n.endswith(".py") and n != "prompts.py"))
+check("the summary prompt is used only by agent/summary.py (Stage 2b)", [n for n in os.listdir(os.path.join(HERE, "agent")) if n.endswith(".py") and n != "prompts.py" and "SUMMARY_SYSTEM" in open(os.path.join(HERE, "agent", n), encoding="utf-8").read()] == ["summary.py"])
 
 print("--- resolver provider: a failed refresh keeps the stale resolver; a failed first load degrades")
 

@@ -30,9 +30,8 @@ VERIFIER_MAX_REGENERATIONS = 1
 ROUTER_WINDOW_MESSAGES = 10
 WRITER_WINDOW_MESSAGES = 4
 MAX_MESSAGE_CHARS = 2000
-# TODO(Stage 2): the rolling conversation summary is NOT built in Stage 1. These two constants are the
-# spec/agent.md section 13 values, kept so the Stage 2 summary node reads them from config:
-# summarise once a thread passes SUMMARY_AFTER_TURNS turns, then every SUMMARY_EVERY_MESSAGES messages.
+# Rolling summary (spec/agent.md section 11): once a thread passes SUMMARY_AFTER_TURNS user turns, a small model
+# compresses the messages older than the writer window, again every SUMMARY_EVERY_MESSAGES new messages.
 SUMMARY_AFTER_TURNS = 12
 SUMMARY_EVERY_MESSAGES = 6
 # Hard cap on the WHOLE turn (graph run), over and above the loop_check deadline: a slow model or
@@ -45,6 +44,30 @@ TWITTER_TIMEOUT_SECONDS = 4.0
 TWITTER_TIMEOUT_FAST_SECONDS = 2.0
 ROUTER_MODEL_TIMEOUT_SECONDS = 8.0
 WRITER_MODEL_TIMEOUT_SECONDS = 25.0
+SUMMARY_MODEL_TIMEOUT_SECONDS = 8.0
+SUMMARY_MAX_TOKENS = 220
+
+# --- live providers (spec/architecture.md "Request-time work policy"; values are proposals tuned from use)
+QUOTE_CACHE_SECONDS_OPEN = 60            # price quote cache in market hours
+QUOTE_CACHE_SECONDS_CLOSED = 900         # ... and when the market is closed (15 min)
+NEWS_CACHE_SECONDS = 6 * 3600            # live news per stock: 6 h
+BREAKER_THRESHOLD = 5                    # same value as the batch's CIRCUIT_BREAKER_THRESHOLD
+BREAKER_COOLDOWN_SECONDS = 120
+ANGEL_CHAT_RPS = 1.0                     # chat lane's own cap, below the shared provider limit (spec: 1 request per second)
+ANGEL_CHAT_RPS_BATCH_RUNNING = 0.5       # lower while a batch_runs row for today is running (batch has priority)
+ANGEL_SLOT_WAIT_SECONDS = 1.5            # a chat call that cannot get a slot in this time gives up (stored data is used)
+ANGEL_HTTP_TIMEOUT_SECONDS = 2.0
+INDIANAPI_HTTP_TIMEOUT_SECONDS = 4.0
+INDIANAPI_CHAT_LANE = "indianapi_chat"   # api_usage provider value of the chat lane counter (never the batch's row)
+INDIANAPI_CHAT_CYCLE_CAP = 950           # 10% of the 10,000-call plan (C1, closed)
+INDIANAPI_CYCLE_DAYS = 30
+INDIANAPI_CHAT_PER_USER_PER_DAY = 3      # C2
+INDIANAPI_CHAT_GLOBAL_PER_HOUR = 4       # architecture.md proposal
+NIFTY50_KEY = "^NIFTY50"                 # internal key of the Nifty 50 index quote (Angel One token 99926000, exchange NSE)
+RANKED_LIST_SIZE = 5                     # rows per holding period in a highest-scores list
+RANKED_CANDIDATE_POOL = 60               # top scores read before the liquidity filter
+LIQUIDITY_DAYS = 60                      # price-adjustment.md Open Decision 9 (proposal): median traded value over ~60 trading days
+LIQUIDITY_FLOOR_RS = _env_float("ASK_AI_LIQUIDITY_FLOOR_RS", 5_000_000.0)   # proposal: 50 lakh median daily traded value
 
 # --- model roles (spec/agent.md section 8). Verified 2026-12-19 against console.groq.com
 # structured-outputs docs: openai/gpt-oss-20b and -120b support strict json_schema.
@@ -52,9 +75,10 @@ ROUTER_MODEL = _env("ASK_AI_ROUTER_MODEL", "openai/gpt-oss-20b")
 SIMPLE_WRITER_MODEL = _env("ASK_AI_SIMPLE_WRITER_MODEL", "openai/gpt-oss-20b")
 COMPLEX_WRITER_MODEL = _env("ASK_AI_COMPLEX_WRITER_MODEL", "openai/gpt-oss-120b")
 RETRY_WRITER_MODEL = _env("ASK_AI_RETRY_WRITER_MODEL", "claude-sonnet-5-5")
+SUMMARY_MODEL = _env("ASK_AI_SUMMARY_MODEL", "openai/gpt-oss-20b")
 
 PROMPT_VERSION = "2026-12-19.1"
-GRAPH_VERSION = "stage1.0"
+GRAPH_VERSION = "stage2b.0"
 
 # --- data freshness thresholds (calendar days between the as-of date and today)
 STALE_PRICE_DAYS = _env_float("ASK_AI_STALE_PRICE_DAYS", 4)
@@ -73,6 +97,6 @@ VERIFIER_MAX_CHARS = 6000
 # Intent sets used by planning and writer selection (spec/agent.md section 8 per-intent table).
 COMPLEX_INTENTS = frozenset({"stock_overview", "decision_question", "compare", "portfolio_review", "trade_review"})
 SIMPLE_AI_INTENTS = frozenset({"news", "pattern"})
-FIXED_MESSAGE_INTENTS = frozenset({"market", "sector", "ranked_list", "past_performance", "out_of_scope", "action"})
+FIXED_MESSAGE_INTENTS = frozenset({"sector", "past_performance", "out_of_scope", "action"})
 
 ENTITY_MEMORY_IDLE_HOURS = 24

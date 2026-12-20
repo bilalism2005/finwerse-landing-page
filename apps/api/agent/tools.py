@@ -32,10 +32,7 @@ UNAVAILABLE_REASONS = {
     "probability": "probability_scores_not_built",
     "patterns": "patterns_not_built",
     "sector": "sector_data_not_built",
-    "market": "nifty_not_stored",
     "base_rates": "base_rates_not_built",
-    "ranked": "ranked_lists_not_built",
-    "impulse": "trade_review_not_in_stage_1",
 }
 
 TOOL_LABELS = {
@@ -48,6 +45,9 @@ TOOL_LABELS = {
     "filings": "Looking at recent filings...",
     "portfolio": "Reading your portfolio...",
     "portfolio_health": "Reading your portfolio health...",
+    "market": "Checking the Nifty 50...",
+    "ranked": "Reading today's highest scores...",
+    "impulse": "Reviewing your trade...",
 }
 
 
@@ -98,6 +98,10 @@ async def tool_price(env: ToolEnv, symbol: str, **_: Any) -> ToolResult:
     series where an adjustment applies (price-adjustment.md)."""
     t0 = time.perf_counter()
     candles, under_review = await asyncio.gather(_read(env.repo.latest_candles, symbol, 6), _review_status(env, symbol))
+    if under_review:
+        # Rule 13 (owner, 2026-12-20): the stored candles ARE the price history of a stock under review, so no stored
+        # close, previous close or change is returned. Only a live quote may answer (agent/fallbacks.py _live_price).
+        return _result("price", symbol, {}, "under_review", None, "stock_candles", t0, 2, reason="under_review_live_only")
     if not candles:
         return _result("price", symbol, {}, "missing", None, "stock_candles", t0, 2, reason="no_candles")
     rows = list(reversed(candles))                       # oldest first
@@ -117,7 +121,7 @@ async def tool_price(env: ToolEnv, symbol: str, **_: Any) -> ToolResult:
             "date": as_of, "prev_date": ist_date(prev[0]) if prev else None, "adjusted": adjusted_prev,
             # Owner decision 2026-12-20: a stock held for split review is under review for everything
             # derived from its price history (previous close, change); today's quote stays readable.
-            "history_under_review": bool(under_review)}
+            "history_under_review": False}
     status = freshness(env, as_of, config.STALE_PRICE_DAYS)
     return _result("price", symbol, data, status, as_of, "stock_candles", t0, 3)
 
@@ -258,7 +262,10 @@ async def tool_portfolio(env: ToolEnv, symbol: Optional[str] = None, user_id: st
 
 
 async def tool_portfolio_health(env: ToolEnv, user_id: str = "", **_: Any) -> ToolResult:
-    """Portfolio Health for the three holding periods, from the existing service (stored scores)."""
+    """Portfolio Health for the three holding periods, from the existing service (stored scores, read only).
+    Holdings of a stock under review (a split or other corporate action not yet processed) make the portfolio-level
+    scores derive from scores that are held back, so the result is labelled `under_review` and says which holdings
+    are the cause (ask-ai-chatbot.md rule 13)."""
     t0 = time.perf_counter()
     if not user_id:
         return _result("portfolio_health", None, {}, "error", None, "portfolio_health", t0, reason="no_user")
@@ -268,7 +275,72 @@ async def tool_portfolio_health(env: ToolEnv, user_id: str = "", **_: Any) -> To
     data = {h: o["health"] for h, o in zip(HORIZONS, outs)}
     if not data["short"].get("holdings"):
         return _result("portfolio_health", None, {}, "missing", None, "portfolio_health", t0, 3, reason="empty_portfolio")
-    return _result("portfolio_health", None, data, freshness(env, as_of, config.STALE_SCORES_DAYS) if as_of else "stale", as_of, "portfolio_health", t0, 3)
+    symbols = sorted({h["stock_symbol"] for h in data["short"]["holdings"]})
+    flags = await asyncio.gather(*(_review_status(env, sym) for sym in symbols))
+    under_review = [sym for sym, f in zip(symbols, flags) if f]
+    data["under_review_symbols"] = under_review
+    status = freshness(env, as_of, config.STALE_SCORES_DAYS) if as_of else "stale"
+    if under_review:
+        status = "under_review"
+    return _result("portfolio_health", None, data, status, as_of, "portfolio_health", t0, 3 + len(symbols))
+
+
+# ------------------------------------------------------------------------------------ market (Nifty 50)
+async def tool_market(env: ToolEnv, fast: bool = False, **_: Any) -> ToolResult:
+    """The Nifty 50 level from a live Angel One quote (token 99926000, through the same bounded, cached,
+    circuit-broken quote client as the price fallback). Nifty history is not stored, so there is no trend: the
+    builder adds the labelled gap `nifty_history_not_stored`. A failed quote is a labelled gap, never a guess."""
+    t0 = time.perf_counter()
+    cap = config.LIVE_FALLBACK_CAP_FAST_SECONDS if fast else config.LIVE_FALLBACK_CAP_SECONDS
+    try:
+        q = await asyncio.wait_for(env.live_quote.quote(config.NIFTY50_KEY), cap)
+    except ProviderUnavailable as e:
+        return _result("market", None, {}, "error", None, "live:angel_one", t0, 0, 1, reason=e.code)
+    except asyncio.TimeoutError:
+        return _result("market", None, {}, "error", None, "live:angel_one", t0, 0, 1, reason="timeout")
+    as_of = q.as_of[:10]
+    data = {"index": "Nifty 50", "level": q.price, "prev_close": q.prev_close, "change_pct": calc.percent_change(q.price, q.prev_close), "date": as_of}
+    return _result("market", None, data, freshness(env, as_of, config.STALE_PRICE_DAYS), as_of, q.source, t0, 0, 1)
+
+
+# ------------------------------------------------------------------------------------ highest scores
+async def tool_ranked(env: ToolEnv, horizons: Optional[List[str]] = None, **_: Any) -> ToolResult:
+    """Today's highest stored overall scores per holding period, for liquid, training-eligible stocks only (ETFs,
+    stocks under a corporate-action review and stocks below the liquidity floor are left out). Reads the stored
+    `stock_scores` of the daily job; nothing is computed here and no probability score is used (they do not exist yet,
+    C3). The result is labelled `highest Finwerse scores, not recommendations` by the answer template."""
+    t0 = time.perf_counter()
+    wanted = [h for h in (horizons or HORIZONS) if h in HORIZONS] or list(HORIZONS)
+    outs = await asyncio.gather(*(_read(env.repo.top_scores, h, config.RANKED_LIST_SIZE, config.RANKED_CANDIDATE_POOL, timeout=6.0) for h in wanted))
+    lists: Dict[str, List[Dict[str, Any]]] = {}
+    dates: List[str] = []
+    for h, rows in zip(wanted, outs):
+        lists[h] = [{"symbol": r["symbol"], "score": r["score"], "computed_at": ist_date(r.get("computed_at"))} for r in rows]
+        dates += [d for d in (x["computed_at"] for x in lists[h]) if d]
+    if not any(lists.values()):
+        return _result("ranked", None, {"lists": lists}, "missing", None, "stock_scores", t0, len(wanted), reason="no_eligible_scores")
+    as_of = min(dates) if dates else None
+    return _result("ranked", None, {"lists": lists, "horizons": wanted}, freshness(env, as_of, config.STALE_SCORES_DAYS) if as_of else "stale",
+                   as_of, "stock_scores", t0, len(wanted) * 2)
+
+
+# ------------------------------------------------------------------------------------ trade review (Impulse Analyzer)
+IMPULSE_RIGHT_BUY_LEVEL = 80       # routers/analyzer.py: a good purchase has a technical score at or above this
+IMPULSE_RIGHT_SELL_LEVEL = -80     # ... and a good sale at or below this (fixed absolute bands, impulse-analyzer.md)
+
+
+async def tool_impulse(env: ToolEnv, symbol: Optional[str] = None, trade_id: Optional[str] = None, user_id: str = "", **_: Any) -> ToolResult:
+    """The Impulse Analyzer's existing evaluation of ONE of the caller's closed trades (read only, stored scores and
+    candles, `routers.analyzer.evaluate_single_trade`). The trade must belong to `user_id` (from the verified login):
+    another user's trade id finds nothing."""
+    t0 = time.perf_counter()
+    if not user_id or not trade_id:
+        return _result("impulse", symbol, {}, "missing", None, "impulse_analyzer", t0, reason="no_trade_chosen")
+    info = await _read(env.repo.impulse_trade, user_id, trade_id, timeout=6.0)
+    if not info:
+        return _result("impulse", symbol, {}, "missing", None, "impulse_analyzer", t0, 2, reason="trade_not_found")
+    # No tool-level as-of date: the trade's own dates are facts, and the two score facts carry the date of the stored score.
+    return _result("impulse", info.get("symbol") or symbol, info, "fresh", None, "impulse_analyzer", t0, 4)
 
 
 # ------------------------------------------------------------------------------------ unavailable products
@@ -282,6 +354,7 @@ TOOLS: Dict[str, ToolFn] = {
     "price": tool_price, "scores": tool_scores, "indicators": tool_indicators, "fundamentals": tool_fundamentals,
     "news": tool_news, "twitter": tool_twitter, "filings": tool_filings,
     "portfolio": tool_portfolio, "portfolio_health": tool_portfolio_health,
+    "market": tool_market, "ranked": tool_ranked, "impulse": tool_impulse,
 }
 
 
@@ -294,7 +367,7 @@ async def run_step(env: ToolEnv, step: Dict[str, Any], user_id: str, fast: bool)
     try:
         if tool in UNAVAILABLE_REASONS:
             return await tool_unavailable(env, tool, symbol)
-        return await TOOLS[tool](env, symbol=symbol, user_id=user_id, fast=fast)
+        return await TOOLS[tool](env, symbol=symbol, user_id=user_id, fast=fast, horizons=step.get("horizons"), trade_id=step.get("trade_id"))
     except asyncio.TimeoutError:
         return _result(tool, symbol, {}, "error", None, "database", t0, reason="timeout")
     except Exception as e:   # noqa: BLE001  -- degrade, log the type only

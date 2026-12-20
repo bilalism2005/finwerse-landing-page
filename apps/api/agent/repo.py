@@ -41,6 +41,10 @@ class Repository(Protocol):
     def holdings(self, user_id: str, status: str = "held") -> List[Dict[str, Any]]: ...
     def review_flags(self, symbol: str) -> Dict[str, int]: ...
     def portfolio_health(self, user_id: str, timeframe: str) -> Dict[str, Any]: ...
+    def top_scores(self, horizon: str, limit: int, pool: int) -> List[Dict[str, Any]]: ...
+    def impulse_trade(self, user_id: str, trade_id: str) -> Optional[Dict[str, Any]]: ...
+    def angel_token(self, symbol: str) -> Optional[str]: ...
+    def batch_running_today(self) -> bool: ...
 
 
 class SqlRepository:
@@ -209,4 +213,101 @@ class SqlRepository:
                 as_of = db.query(S.computed_at).filter(S.stock_symbol.in_(symbols)).order_by(S.computed_at.asc()).limit(1).scalar()
             data = resp.model_dump() if hasattr(resp, "model_dump") else resp.dict()
             return {"health": data, "as_of": as_of}
+        return self._q(run)
+
+    # ------------------------------------------------------------------ Stage 2b reads
+    def angel_token(self, symbol):
+        import models
+        SM = models.SymbolMapping
+        return self._q(lambda db: db.query(SM.angel_token).filter(SM.stock_symbol == symbol).scalar())
+
+    def batch_running_today(self):
+        """True while a batch_runs row for today (IST) is `running`: the chat lane then halves its Angel One rate."""
+        import models
+        BR = models.BatchRun
+        today = (datetime.now(timezone.utc) + IST_OFFSET).date()
+        return self._q(lambda db: db.query(BR.job).filter(BR.run_date == today, BR.status == "running").first() is not None)
+
+    def top_scores(self, horizon, limit, pool):
+        """Highest stored overall scores for one holding period, for liquid, training-eligible stocks (read only).
+
+        Candidates: the `pool` highest scores whose data_status is SUCCESS, from symbols with training_eligible true and
+        not an ETF (price-adjustment.md rules 35-38; a NULL instrument_type is eligible). Left out: a stock under a
+        corporate-action review (rule 13) and a stock whose median traded value (close x volume) over the last
+        `config.LIQUIDITY_DAYS` daily candles is below `config.LIQUIDITY_FLOOR_RS` (a proposal, price-adjustment.md
+        Open Decision 9) or that has fewer than 20 candles. Nothing is computed into a table; this is a sort of the
+        daily job's stored scores."""
+        import models
+        from sqlalchemy import func, or_
+        from . import config
+        S, M, C, CA = models.StockScore, models.SymbolMapping, models.StockCandle, models.CorporateAction
+        col = getattr(S, f"overall_score_{horizon}")
+
+        def run(db):
+            cand = (db.query(S.stock_symbol, col, S.computed_at)
+                    .join(M, M.stock_symbol == S.stock_symbol)
+                    .filter(col.isnot(None), S.data_status == "SUCCESS", M.training_eligible.is_(True),
+                            or_(M.instrument_type.is_(None), M.instrument_type != "etf"))
+                    .order_by(col.desc(), S.stock_symbol.asc()).limit(pool).all())
+            symbols = [r[0] for r in cand]
+            if not symbols:
+                return []
+            review = {r[0] for r in db.query(CA.stock_symbol).filter(
+                CA.stock_symbol.in_(symbols),
+                or_(CA.status == "quarantined", (CA.status == "applied") & CA.rescored_at.is_(None))).distinct().all()}
+            rn = func.row_number().over(partition_by=C.stock_symbol, order_by=C.date.desc()).label("rn")
+            sub = (db.query(C.stock_symbol.label("sym"), (C.close * C.volume).label("tv"), rn)
+                   .filter(C.stock_symbol.in_(symbols), C.timeframe == "D").subquery())
+            liq = {r[0]: (r[1], r[2]) for r in db.query(sub.c.sym, func.percentile_cont(0.5).within_group(sub.c.tv), func.count())
+                   .filter(sub.c.rn <= config.LIQUIDITY_DAYS).group_by(sub.c.sym).all()}
+            out = []
+            for sym, score, computed_at in cand:
+                median, n = liq.get(sym, (None, 0))
+                if sym in review or median is None or n < 20 or float(median) < config.LIQUIDITY_FLOOR_RS:
+                    continue
+                out.append({"symbol": sym, "score": float(score), "computed_at": computed_at})
+                if len(out) >= limit:
+                    break
+            return out
+        return self._q(run)
+
+    def impulse_trade(self, user_id, trade_id):
+        """The Impulse Analyzer's own evaluation of one CLOSED trade of this user (routers/analyzer.py, unchanged,
+        read only). Returns None when the id is not a closed trade of this user."""
+        import uuid
+        import models
+        from routers import analyzer as an
+        P = models.PortfolioHolding
+        try:
+            tid = str(uuid.UUID(str(trade_id)))
+        except (ValueError, AttributeError):
+            return None
+
+        def run(db):
+            t = db.query(P).filter(P.id == tid, P.user_id == user_id, P.status == "sold").first()
+            if t is None or t.sold_price is None or t.sold_date is None:
+                return None
+            qty = t.sold_quantity or t.quantity
+            buy_date, sell_date = t.purchase_date, t.sold_date
+            profit = (t.sold_price - t.avg_price) * qty
+            days = (sell_date - buy_date).days
+            bucket = "short" if days < 30 else "medium" if days < 180 else "long"       # the analyzer's own rule
+            base = {"symbol": t.stock_symbol, "quantity": qty, "buy_date": str(buy_date), "sell_date": str(sell_date),
+                    "buy_price": t.avg_price, "sell_price": t.sold_price, "days_held": days, "holding_bucket": bucket,
+                    "actual_profit": round(profit, 2), "right_buy_level": 80, "right_sell_level": -80}
+            if profit >= 0:
+                return {**base, "outcome": "profit_not_analyzed",
+                        "verdict": "Not analysed: the trade made a profit, and the Impulse Analyzer only looks at losing trades"}
+            canonical = an.resolve_symbol(db, t.stock_symbol)
+            buy_score = an.get_historical_score(db, canonical, buy_date, bucket)
+            sell_score = an.get_historical_score(db, canonical, sell_date, bucket)
+            ev = an.evaluate_single_trade(db, str(t.id), t.stock_symbol, t.avg_price, buy_date, t.sold_price, sell_date, qty, bucket)
+            if ev is None or buy_score is None or sell_score is None:
+                return {**base, "outcome": "no_history",
+                        "verdict": "Not analysed: Finwerse has no stored score history for this stock on the trade's dates"}
+            out = {**base, "outcome": "analyzed", "buy_score": round(float(buy_score), 2), "sell_score": round(float(sell_score), 2),
+                   "is_impulse": bool(ev.get("is_impulse")), "rupee_cost": ev.get("rupee_cost", 0.0), "counterfactual": ev.get("counterfactual"),
+                   "verdict": ("Flagged as an impulse trade: other dates, when the technical score was at its fixed strong or weak level, would have done better"
+                               if ev.get("is_impulse") else "Not flagged as an impulse trade: those better-timed dates would not have done better")}
+            return out
         return self._q(run)

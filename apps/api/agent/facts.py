@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .schema import Fact, ToolResult, gap
+from .text_rules import horizon_days_to_bucket
 
 HORIZONS = ("short", "medium", "long")
 TF_NAMES = {"D": "Daily", "W": "Weekly", "M": "Monthly"}
@@ -161,6 +162,8 @@ def facts_for(res: ToolResult) -> List[Fact]:
                     status="under_review" if h.get("under_review") else None),
             ]
     elif res.tool == "portfolio_health":
+        # A holding under review makes the portfolio-level scores derive from held-back scores: label them so.
+        ur = "under_review" if d.get("under_review_symbols") else None
         for h in HORIZONS:
             row = d[h]
             q = h.capitalize()
@@ -168,12 +171,59 @@ def facts_for(res: ToolResult) -> List[Fact]:
                                ("safety_score", "Portfolio safety score"), ("sentiment_score", "Portfolio sentiment score"),
                                ("green_score", "Portfolio green-part score"), ("red_score", "Portfolio red-part score"),
                                ("diversification_score", "Portfolio diversification score")):
-                out.append(_mk(res, fld, row.get(fld), f"{label} ({q})", "", q))
+                out.append(_mk(res, fld, row.get(fld), f"{label} ({q})", "", q, status=ur))
             sectors = row.get("sectors") or []
             if sectors:
                 top = sectors[0]
                 out.append(_mk(res, "largest_sector", top["sector"], "Largest sector", "", q))
                 out.append(_mk(res, "largest_sector_share", round(top["weight"] * 100, 1), "Largest sector share of the portfolio", "%", q))
+        # Each holding's share of the portfolio (the same on every horizon) and its overall score per horizon.
+        for hold in (d["short"].get("holdings") or []):
+            sym = hold["stock_symbol"]
+            if hold.get("weight") is not None:
+                out.append(_mk(res, "holding_share", round(hold["weight"] * 100, 1), "Share of the portfolio", "%", symbol=sym))
+        for h in HORIZONS:
+            for hold in (d[h].get("holdings") or []):
+                sym = hold["stock_symbol"]
+                out.append(_mk(res, "holding_overall_score", hold.get("overall_score"), f"Holding's overall score ({h.capitalize()})", "", h.capitalize(),
+                               symbol=sym, status="under_review" if sym in (d.get("under_review_symbols") or []) else None))
+        out.append(_mk(res, "holdings_under_review", len(d.get("under_review_symbols") or []), "Holdings under review"))
+    elif res.tool == "market":
+        out.append(_mk(res, "level", d["level"], "Nifty 50 level", display=f"{indian_group(float(d['level']), 2)} points"))
+        out.append(_mk(res, "prev_close", d.get("prev_close"), "Nifty 50 previous close", as_of=None,
+                       display=f"{indian_group(float(d['prev_close']), 2)} points" if d.get("prev_close") is not None else None))
+        out.append(_mk(res, "change_pct", d.get("change_pct"), "Nifty 50 change from the previous close", "%"))
+    elif res.tool == "ranked":
+        for h, rows in d.get("lists", {}).items():
+            q = h.capitalize()
+            for r in rows:
+                out.append(_mk(res, f"overall_score_{h}", r["score"], f"Overall score ({q})", "", q, as_of=r.get("computed_at"), symbol=r["symbol"]))
+    elif res.tool == "impulse":
+        # The analyzer's own cut-offs (under 30 / under 180 days) are an internal detail; the user sees the product's
+        # three buckets from the days held (C10: under 30 days Short, 30 days to 4 months Medium, over 4 months Long).
+        q = horizon_days_to_bucket(d["days_held"]) if isinstance(d.get("days_held"), (int, float)) else None
+        out.append(_mk(res, "holding_bucket", q.capitalize() if q else None, "Holding period of this trade"))
+        out.append(_mk(res, "days_held", d.get("days_held"), "Days the trade was held", "days"))
+        out.append(_mk(res, "purchase_date", d.get("buy_date"), "Purchase date", as_of=None))
+        out.append(_mk(res, "sale_date", d.get("sell_date"), "Sale date", as_of=None))
+        out.append(_mk(res, "purchase_price", d.get("buy_price"), "Purchase price", "Rs", as_of=None))
+        out.append(_mk(res, "sale_price", d.get("sell_price"), "Sale price", "Rs", as_of=None))
+        out.append(_mk(res, "quantity", d.get("quantity"), "Quantity", as_of=None))
+        out.append(_mk(res, "profit", d.get("actual_profit"), "Profit or loss on the trade", "Rs", as_of=None))
+        out.append(_mk(res, "verdict", d.get("verdict"), "Impulse Analyzer result", as_of=None))
+        if d.get("outcome") == "analyzed":
+            out.append(_mk(res, "good_purchase_level", d.get("right_buy_level"), "Technical score level counted as a well-timed purchase", as_of=None))
+            out.append(_mk(res, "good_sale_level", d.get("right_sell_level"), "Technical score level counted as a well-timed sale", as_of=None))
+            out.append(_mk(res, "purchase_score", d.get("buy_score"), "Technical score on the purchase date", as_of=d.get("buy_score_date") or None))
+            out.append(_mk(res, "sale_score", d.get("sell_score"), "Technical score on the sale date", as_of=d.get("sell_score_date") or None))
+            out.append(_mk(res, "avoidable_cost", d.get("rupee_cost"), "Avoidable cost of the timing", "Rs", as_of=None))
+            cf = d.get("counterfactual")
+            if cf:
+                out.append(_mk(res, "cf_purchase_date", cf.get("buy_date"), "Better-timed purchase date", as_of=None))
+                out.append(_mk(res, "cf_purchase_price", cf.get("buy_price"), "Price on that purchase date", "Rs", as_of=None))
+                out.append(_mk(res, "cf_sale_date", cf.get("sell_date"), "Better-timed sale date", as_of=None))
+                out.append(_mk(res, "cf_sale_price", cf.get("sell_price"), "Price on that sale date", "Rs", as_of=None))
+                out.append(_mk(res, "cf_profit", cf.get("profit"), "Profit or loss with that timing, same amount of money", "Rs", as_of=None))
     return out
 
 
@@ -182,7 +232,9 @@ def build_facts(results: Sequence[Dict[str, Any]]) -> Tuple[List[Fact], List[Dic
     gaps: List[Dict[str, Any]] = []
     for raw in results:
         res = ToolResult(**raw) if isinstance(raw, dict) else raw
-        if res.status == "unavailable":
+        if res.status == "under_review" and not res.data:
+            gaps.append(gap(res.reason or "under_review", res.tool, res.symbol))
+        elif res.status == "unavailable":
             gaps.append(gap(f"unavailable:{res.reason}", res.tool, res.symbol))
         elif res.status == "error":
             gaps.append(gap(f"tool_error:{res.reason}", res.tool, res.symbol))
@@ -190,6 +242,8 @@ def build_facts(results: Sequence[Dict[str, Any]]) -> Tuple[List[Fact], List[Dic
             gaps.append(gap(res.reason or "missing", res.tool, res.symbol))
         else:
             facts.extend(facts_for(res))
+            if res.tool == "market":
+                gaps.append(gap("nifty_history_not_stored", "market"))
     return facts, gaps
 
 

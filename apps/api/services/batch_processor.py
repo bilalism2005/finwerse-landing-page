@@ -79,19 +79,10 @@ def get_groq_client():
                 _groq_client = Groq(api_key=api_key)
     return _groq_client
 
-# IndianAPI's recentNews feed mixes in generic market-wide wraps (index-level
-# commentary, multi-stock listicles) alongside genuine company-specific
-# articles. These aren't wrong-company the way EODHD's ticker-collision
-# articles were, but they're not about THIS stock specifically either, so
-# they're excluded before spending a sentiment-service call on them.
-MARKET_WRAP_PREFIXES = (
-    "sensex", "nifty", "gift nifty", "stock market today",
-    "breakout stocks to buy or sell", "stocks to buy today",
-)
-
-def _is_generic_market_wrap(headline: str) -> bool:
-    h = (headline or "").strip().lower()
-    return any(h.startswith(p) for p in MARKET_WRAP_PREFIXES)
+# The market-wrap exclusion and the article URL rule live in services/news_rules.py so the queue drain and the
+# Ask AI live news client apply exactly the same definition (names kept here for existing callers).
+from services.news_rules import MARKET_WRAP_PREFIXES, is_generic_market_wrap as _is_generic_market_wrap  # noqa: E402,F401
+from services.news_rules import resolve_article_url  # noqa: E402
 
 def parse_date(date_str):
     try:
@@ -201,8 +192,35 @@ def batch_workers() -> int:
 IST = timezone(timedelta(hours=5, minutes=30))
 
 INDIANAPI_PROVIDER = "indianapi"
-# Developer plan = 10,000 requests per billing cycle; hard-stop below that.
-INDIANAPI_MONTHLY_CAP = 9500
+# Developer plan = 10,000 requests per billing cycle; hard-stop below that. The hard stop is the setting
+# BATCH_INDIANAPI_CYCLE_CAP (default 9,500: no real users yet). Launch checklist: when the Ask AI chat opens to real
+# users, set it to 8,550 so the batch plus the chat lane's own 950 calls (api_usage row `indianapi_chat`) stay inside the
+# plan (spec/architecture.md, ask-ai-chatbot.md C1). Read once at import, like the other module constants.
+INDIANAPI_CYCLE_CAP_DEFAULT = 9500
+
+
+def batch_indianapi_cycle_cap() -> int:
+    """BATCH_INDIANAPI_CYCLE_CAP env knob. Unset, empty, non-numeric, non-positive or above the 10,000-call plan -> default."""
+    raw = os.getenv("BATCH_INDIANAPI_CYCLE_CAP")
+    if raw is None or not str(raw).strip():
+        return INDIANAPI_CYCLE_CAP_DEFAULT
+    try:
+        val = int(str(raw).strip())
+        if 0 < val <= 10000:
+            return val
+    except ValueError:
+        pass
+    logger.warning(f"Invalid BATCH_INDIANAPI_CYCLE_CAP={raw!r}; using default {INDIANAPI_CYCLE_CAP_DEFAULT}")
+    return INDIANAPI_CYCLE_CAP_DEFAULT
+
+
+INDIANAPI_MONTHLY_CAP = batch_indianapi_cycle_cap()
+
+# Write-back queue drain (ask-ai-chatbot.md C17: the daily job drains ingest_queue; no separate worker). Bounded per run
+# so it can never delay scoring: at most this many rows and this many seconds, whichever comes first.
+QUEUE_DRAIN_MAX_ROWS = 200
+QUEUE_DRAIN_TIME_BUDGET_SECONDS = 120.0
+QUEUE_DRAIN_MAX_ATTEMPTS = 3
 # A billing cycle runs from the day the plan was (re)newed, NOT the calendar month.
 INDIANAPI_CYCLE_DAYS = 30
 # No single day may spend more than this, whatever the arithmetic says. A
@@ -530,9 +548,11 @@ def remaining_trading_days(today: date, cycle_start: date) -> int:
 
 
 def compute_daily_allowance(calls_used: int, today: date, cycle_start: date,
-                            cap: int = INDIANAPI_MONTHLY_CAP) -> int:
+                            cap: int = None) -> int:
     """(cap - used) / trading days left in the cycle, never negative and never
-    more than INDIANAPI_DAILY_CAP."""
+    more than INDIANAPI_DAILY_CAP. `cap` defaults to the module setting
+    INDIANAPI_MONTHLY_CAP (BATCH_INDIANAPI_CYCLE_CAP), read at call time."""
+    cap = INDIANAPI_MONTHLY_CAP if cap is None else cap
     share = max(0, (cap - calls_used) // remaining_trading_days(today, cycle_start))
     return min(share, INDIANAPI_DAILY_CAP)
 
@@ -1688,6 +1708,175 @@ class BatchProcessor:
             return None
         return pd.DataFrame([tuple(r) for r in reversed(rows)], columns=tail_mode.CANDLE_COLUMNS)
 
+    # ---- ingest_queue drain (Ask AI write-back queue) ---------------------------------------
+    def drain_ingest_queue(self, max_rows: int = None, time_budget_seconds: float = None, clock=time.monotonic) -> dict:
+        """Apply pending `news_article` rows of ingest_queue to stock_news through _ingest_news_item, the same
+        dedupe/validation/scoring path as the batch's own IndianAPI articles, so a row is idempotent (a duplicate url
+        is skipped, never stored twice). Called by the entry points
+        (services/batch_jobs.run_news_safety_job and scripts/run_daily_batch.py) on the main session BEFORE
+        processor.run(), so new articles are already in stock_news when each stock's sentiment is recomputed from its
+        cached rows the same day. run() itself is unchanged.
+
+        Per row, in its own transaction: done (article stored) | skipped (duplicate, not relevant, market wrap,
+        unknown symbol, malformed) | still pending with attempts + 1 and last_error (a transient failure), turning
+        failed after QUEUE_DRAIN_MAX_ATTEMPTS. Bounded by rows and seconds. Never raises: any failure leaves the rows
+        pending and the batch unchanged. Only ingest_queue and stock_news are written."""
+        stats = {"examined": 0, "done": 0, "skipped": 0, "retry": 0, "failed": 0, "stopped": None}
+        max_rows = QUEUE_DRAIN_MAX_ROWS if max_rows is None else max_rows
+        budget = QUEUE_DRAIN_TIME_BUDGET_SECONDS if time_budget_seconds is None else time_budget_seconds
+        t0 = clock()
+        IQ = models.IngestQueue
+        try:
+            rows = [(r.id, r.stock_symbol, dict(r.payload or {}), int(r.attempts or 0), r.idempotency_key)
+                    for r in self.db.query(IQ).filter(IQ.kind == "news_article", IQ.status == "pending")
+                    .order_by(IQ.created_at.asc(), IQ.id.asc()).limit(max_rows).all()]
+            self.db.commit()       # close the read transaction
+        except Exception as e:
+            logger.error(f"ingest_queue drain: read failed, queue left as it is: {type(e).__name__}")
+            try:
+                self.db.rollback()
+            except Exception:
+                pass
+            stats["stopped"] = "read_failed"
+            return stats
+        if not rows:
+            return stats
+        now = datetime.now(IST)
+        for row_id, row_symbol, payload, attempts, key in rows:
+            if clock() - t0 >= budget:
+                stats["stopped"] = "time_budget"
+                break
+            symbol = (row_symbol or payload.get("symbol") or "").strip()
+            try:
+                # Claim the row for this transaction: FOR UPDATE SKIP LOCKED, re-read under the lock. A row another run holds
+                # is left alone, and one it already finished is not counted again (no double-counted attempts).
+                locked = self.db.query(IQ.status, IQ.attempts).filter(IQ.id == row_id).with_for_update(skip_locked=True).first()
+                if locked is None or locked[0] != "pending":
+                    self.db.rollback()
+                    stats["claimed_elsewhere"] = stats.get("claimed_elsewhere", 0) + 1
+                    continue
+                attempts = int(locked[1] or 0)
+                stats["examined"] += 1
+                mapping = (self.db.query(models.SymbolMapping.stock_symbol, models.SymbolMapping.company_name)
+                           .filter(models.SymbolMapping.stock_symbol == symbol).first()) if symbol else None
+                if mapping is None:
+                    status, reason = "skipped", "unknown_symbol"
+                else:
+                    item = {"headline": payload.get("headline"), "url": payload.get("url") or key, "summary": payload.get("summary") or "",
+                            "date": payload.get("date") or ""}
+                    code = self._ingest_news_item(symbol, (payload.get("company_name") or mapping[1] or ""), item, now)
+                    if code == "inserted":
+                        status, reason = "done", None
+                    elif code == "sentiment_failed":
+                        status, reason = ("failed" if attempts + 1 >= QUEUE_DRAIN_MAX_ATTEMPTS else "pending"), "sentiment_failed"
+                    else:
+                        status, reason = "skipped", code
+                self.db.query(IQ).filter(IQ.id == row_id).update({
+                    "status": status, "attempts": attempts + 1, "last_error": reason,
+                    "processed_at": (datetime.now(timezone.utc) if status != "pending" else None)}, synchronize_session=False)
+                self.db.commit()
+                stats["retry" if status == "pending" else status] += 1
+            except Exception as e:
+                reason = f"error:{type(e).__name__}"[:200]
+                logger.error(f"ingest_queue drain: row {row_id} failed: {type(e).__name__}")
+                try:
+                    self.db.rollback()
+                    failed = attempts + 1 >= QUEUE_DRAIN_MAX_ATTEMPTS
+                    self.db.query(IQ).filter(IQ.id == row_id).update({
+                        "status": "failed" if failed else "pending", "attempts": attempts + 1, "last_error": reason,
+                        "processed_at": datetime.now(timezone.utc) if failed else None}, synchronize_session=False)
+                    self.db.commit()
+                    stats["failed" if failed else "retry"] += 1
+                except Exception:
+                    try:
+                        self.db.rollback()
+                    except Exception:
+                        pass
+        logger.info("INGEST_QUEUE_DRAIN " + " ".join(f"{k}={v}" for k, v in stats.items()))
+        return stats
+
+    def _ingest_news_item(self, symbol: str, company_name: str, item: dict, now: datetime) -> str:
+        """The ONE path an IndianAPI article takes into stock_news: used by the per-stock news stage and by the
+        ingest_queue drain, so both dedupe and validate identically. Executes on this thread's session and does NOT
+        commit (the caller commits). Returns a status code:
+        inserted | invalid | duplicate | market_wrap | not_relevant | sentiment_failed | groq_not_relevant.
+        `item` has IndianAPI's shape: headline, url (relative or absolute), summary, date."""
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+        headline = (item.get("headline") or "").strip()
+        rel_url = (item.get("url") or "").strip()
+        if not headline or not rel_url:
+            return "invalid"
+
+        # IndianAPI only ever returns a relative path; every sample observed during
+        # investigation resolved against Livemint.
+        url = resolve_article_url(rel_url)
+
+        existing = self.db.query(models.StockNews.id).filter(models.StockNews.source_url == url).first()
+        if existing:
+            return "duplicate"
+
+        if _is_generic_market_wrap(headline):
+            return "market_wrap"
+
+        pseudo_article = {"title": headline, "content": item.get("summary", ""), "symbols": []}
+        if not validate_article_for_stock(pseudo_article, symbol, company_name):
+            logger.info(f"Article skipped (not relevant): {headline} | url: {url}")
+            return "not_relevant"
+
+        # Prefer full article text for a better-informed sentiment
+        # call; fall back to headline+summary if the fetch/extraction
+        # fails, rather than dropping the article entirely.
+        text_for_scoring = f"{headline}. {item.get('summary', '')}".strip()
+        # Persisted to StockNews.full_text only when extraction genuinely
+        # succeeded this run (spec/data.md) -- stays None on any failure
+        # path (fetch error, non-200, short/empty extraction).
+        full_text_to_persist = None
+        try:
+            page = httpx.get(url, timeout=15.0, headers={"User-Agent": "Mozilla/5.0"}, follow_redirects=True)
+            if page.status_code == 200:
+                extracted = trafilatura.extract(page.text)
+                if extracted and len(extracted.strip()) > 50:
+                    text_for_scoring = extracted
+                    full_text_to_persist = extracted
+        except Exception as e:
+            logger.warning(f"Full-text fetch failed for {url}, scoring headline+summary only: {e}")
+
+        # StockNews.summary is populated independently of full_text
+        # extraction success, whenever IndianAPI supplied one.
+        summary_to_persist = (item.get("summary") or "").strip() or None
+
+        try:
+            polarity = self.score_sentiment(symbol, company_name, text_for_scoring)
+        except Exception as e:
+            logger.error(f"Sentiment scoring failed for {symbol} ({url}): {e}")
+            return "sentiment_failed"
+
+        if polarity is None:
+            # Groq's own relevance check caught something our
+            # pre-filter didn't -- skip storing this article entirely
+            # rather than counting it as a neutral 0.
+            logger.info(f"Article skipped (Groq flagged not relevant): {headline} | url: {url}")
+            return "groq_not_relevant"
+
+        date_str = item.get("date", "")
+        try:
+            article_dt = datetime.fromisoformat(date_str.replace("Z", "+00:00")) if date_str else now
+        except Exception:
+            article_dt = now
+
+        # Use PostgreSQL ON CONFLICT DO NOTHING to guarantee idempotency and no crashes
+        stmt = pg_insert(models.StockNews).values(
+            stock_symbol=symbol,
+            article_date=article_dt,
+            polarity=polarity,
+            source_url=url,
+            headline=headline,
+            full_text=full_text_to_persist,
+            summary=summary_to_persist,
+        ).on_conflict_do_nothing(index_elements=['source_url'])
+        self.db.execute(stmt)
+        return "inserted"
+
     def _stage_news_safety(self, mapping, action: "StockAction", timer: "StockTimer"):
         """IndianAPI fundamentals/news (Part 1 plan), sentiment, Safety
         recombination, Overall, data_status merge (rule 27) and the explicit
@@ -1820,81 +2009,8 @@ class BatchProcessor:
         recent_news = (news_stock_data or {}).get("recentNews") or []
 
         if recent_news:
-            from sqlalchemy.dialects.postgresql import insert as pg_insert
             for item in recent_news:
-                headline = (item.get("headline") or "").strip()
-                rel_url = (item.get("url") or "").strip()
-                if not headline or not rel_url:
-                    continue
-
-                # IndianAPI only ever returns a relative path; every sample
-                # observed during investigation resolved against Livemint.
-                url = rel_url if rel_url.startswith("http") else f"https://www.livemint.com{rel_url}"
-
-                existing = self.db.query(models.StockNews.id).filter(models.StockNews.source_url == url).first()
-                if existing:
-                    continue
-
-                if _is_generic_market_wrap(headline):
-                    continue
-
-                pseudo_article = {"title": headline, "content": item.get("summary", ""), "symbols": []}
-                if not validate_article_for_stock(pseudo_article, mapping.stock_symbol, company_name):
-                    logger.info(f"Article skipped (not relevant): {headline} | url: {url}")
-                    continue
-
-                # Prefer full article text for a better-informed sentiment
-                # call; fall back to headline+summary if the fetch/extraction
-                # fails, rather than dropping the article entirely.
-                text_for_scoring = f"{headline}. {item.get('summary', '')}".strip()
-                # Persisted to StockNews.full_text only when extraction genuinely
-                # succeeded this run (spec/data.md) -- stays None on any failure
-                # path (fetch error, non-200, short/empty extraction).
-                full_text_to_persist = None
-                try:
-                    page = httpx.get(url, timeout=15.0, headers={"User-Agent": "Mozilla/5.0"}, follow_redirects=True)
-                    if page.status_code == 200:
-                        extracted = trafilatura.extract(page.text)
-                        if extracted and len(extracted.strip()) > 50:
-                            text_for_scoring = extracted
-                            full_text_to_persist = extracted
-                except Exception as e:
-                    logger.warning(f"Full-text fetch failed for {url}, scoring headline+summary only: {e}")
-
-                # StockNews.summary is populated independently of full_text
-                # extraction success, whenever IndianAPI supplied one.
-                summary_to_persist = (item.get("summary") or "").strip() or None
-
-                try:
-                    polarity = self.score_sentiment(mapping.stock_symbol, company_name, text_for_scoring)
-                except Exception as e:
-                    logger.error(f"Sentiment scoring failed for {mapping.stock_symbol} ({url}): {e}")
-                    continue
-
-                if polarity is None:
-                    # Groq's own relevance check caught something our
-                    # pre-filter didn't -- skip storing this article entirely
-                    # rather than counting it as a neutral 0.
-                    logger.info(f"Article skipped (Groq flagged not relevant): {headline} | url: {url}")
-                    continue
-
-                date_str = item.get("date", "")
-                try:
-                    article_dt = datetime.fromisoformat(date_str.replace("Z", "+00:00")) if date_str else now
-                except Exception:
-                    article_dt = now
-
-                # Use PostgreSQL ON CONFLICT DO NOTHING to guarantee idempotency and no crashes
-                stmt = pg_insert(models.StockNews).values(
-                    stock_symbol=mapping.stock_symbol,
-                    article_date=article_dt,
-                    polarity=polarity,
-                    source_url=url,
-                    headline=headline,
-                    full_text=full_text_to_persist,
-                    summary=summary_to_persist,
-                ).on_conflict_do_nothing(index_elements=['source_url'])
-                self.db.execute(stmt)
+                self._ingest_news_item(mapping.stock_symbol, company_name, item, now)
             self.db.commit()
 
         # Read cached articles for this stock from DB for the rolling 30-day window

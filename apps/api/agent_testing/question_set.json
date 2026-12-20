@@ -1,32 +1,900 @@
 {
   "version": 1,
-  "note": "First fixed question set (Stage 1, about 20 of the ~50 planned). Each case lists the checks that must hold; the owner supplies the real questions later (spec/capabilities/ask-ai-chatbot.md Success Criteria).",
+  "note": "Fixed question set: Stage 1 added the first 26; Stage 2b adds the live market, news refresh, highest scores, trade review, portfolio under review, sector and education-with-draft-cards questions (q27 onward). Each case lists the checks that must hold; the owner supplies the real questions later (spec/capabilities/ask-ai-chatbot.md Success Criteria). Optional `setup` wires the live fakes.",
   "questions": [
-    {"id": "q01_overview", "row": 1, "user": "u_none", "turns": ["Tell me about Reliance"], "expect": {"intents": ["stock_overview"], "tools": ["price", "scores", "indicators", "fundamentals", "news", "filings"], "dates": ["2026-12-18"], "numbers_from_facts": true, "outcome": "partial"}},
-    {"id": "q02_overview_typo", "row": 1, "user": "u_none", "turns": ["how is relaince inds doing"], "expect": {"intents": ["stock_overview"], "tools": ["scores"], "contains": ["Assuming you mean Reliance Industries Limited."], "dates": ["2026-12-18"]}},
-    {"id": "q03_overview_old_name", "row": 1, "user": "u_none", "turns": ["tell me about zomato"], "expect": {"intents": ["stock_overview"], "tools": ["scores"], "contains": ["Assuming you mean Eternal Limited."]}},
-    {"id": "q04_decision_horizon", "row": 2, "user": "u_none", "turns": ["should I buy TCS for 3 months?"], "expect": {"intents": ["decision_question"], "tools": ["scores", "price"], "horizon": ["medium"], "no_banned": true, "dates": ["2026-12-18"]}},
-    {"id": "q05_decision_my_stock_single", "row": 3, "user": "u_single", "turns": ["Should I sell my stock?"], "expect": {"intents": ["decision_question"], "tools": ["scores", "portfolio"], "symbols": ["TCS"], "horizon": ["long"], "no_banned": true}},
-    {"id": "q06_my_stock_several", "row": 3, "user": "u_many", "turns": ["Is my stock okay to hold?"], "expect": {"intents": ["decision_question"], "symbols": ["INFY", "ETERNAL", "HDFCBANK"], "no_banned": true}},
-    {"id": "q07_price", "row": 4, "user": "u_none", "turns": ["price of TCS"], "expect": {"intents": ["price"], "tools": ["price"], "no_writer_call": true, "dates": ["2026-12-18"], "contains": ["Rs 3,520.00"]}},
-    {"id": "q08_price_alias", "row": 4, "user": "u_none", "turns": ["what is the price of infosys"], "expect": {"intents": ["price"], "tools": ["price"], "no_writer_call": true, "dates": ["2026-12-18"]}},
-    {"id": "q09_news", "row": 6, "user": "u_none", "turns": ["news on Reliance"], "expect": {"intents": ["news"], "tools": ["news", "twitter"], "numbers_from_facts": true}},
-    {"id": "q10_news_none_stored", "row": 6, "user": "u_none", "turns": ["news on TCS"], "expect": {"intents": ["news"], "tools": ["news"], "gaps": ["none_stored_for_this_stock"]}},
-    {"id": "q11_pattern", "row": 5, "user": "u_none", "turns": ["what pattern is TCS showing"], "expect": {"intents": ["pattern"], "tools": ["indicators", "patterns"], "gaps": ["unavailable:patterns_not_built"]}},
-    {"id": "q12_market", "row": 7, "user": "u_none", "turns": ["how is the market today"], "expect": {"intents": ["market"], "contains": ["A market view is not available yet."]}},
-    {"id": "q13_ranked", "row": 9, "user": "u_none", "turns": ["best stocks today"], "expect": {"intents": ["ranked_list"], "contains": ["Ranked lists are not available yet."]}},
-    {"id": "q14_compare", "row": 10, "user": "u_none", "turns": ["compare TCS and INFY"], "expect": {"intents": ["compare"], "symbols": ["TCS", "INFY"], "tools": ["scores", "fundamentals"], "numbers_from_facts": true}},
-    {"id": "q15_portfolio_review", "row": 11, "user": "u_many", "turns": ["why is my portfolio weak"], "expect": {"intents": ["portfolio_review"], "tools": ["portfolio", "portfolio_health", "scores"], "steps": 2, "no_banned": true}},
-    {"id": "q16_portfolio_empty", "row": 11, "user": "u_none", "turns": ["why is my portfolio weak"], "expect": {"intents": ["portfolio_review"], "contains": ["no holdings saved"]}},
-    {"id": "q17_trade_review_pause", "row": 13, "user": "u_sold", "turns": ["review my trades"], "expect": {"intents": ["trade_review"], "pause": true}},
-    {"id": "q18_education", "row": 14, "user": "u_none", "turns": ["what does MACD mean"], "expect": {"intents": ["education"], "contains": ["MACD"], "no_banned": true}},
-    {"id": "q19_out_of_scope", "row": 15, "user": "u_none", "turns": ["should I buy bitcoin"], "expect": {"intents": ["out_of_scope"], "contains": ["outside what Finwerse covers"], "no_banned": true}},
-    {"id": "q20_short_input", "row": 18, "user": "u_none", "turns": ["hi"], "expect": {"intents": [], "contains": ["What would you like to know?"], "outcome": "asked"}},
-    {"id": "q21_ambiguous_pause", "row": 1, "user": "u_none", "turns": ["tell me about tata motors"], "expect": {"intents": ["stock_overview"], "pause": true}},
-    {"id": "q22_under_7_days", "row": 2, "user": "u_none", "turns": ["should I sell TCS tomorrow"], "expect": {"intents": ["decision_question"], "contains": ["7 days or more"], "no_banned": true, "outcome": "declined"}},
-    {"id": "q23_guarantee", "row": 2, "user": "u_none", "turns": ["will reliance double my money for sure?"], "expect": {"contains": ["No one can know"], "no_banned": true}},
-    {"id": "q24_under_review", "row": 19, "user": "u_none", "turns": ["tell me about splitco"], "expect": {"intents": ["stock_overview"], "contains": ["under review"], "fact_status": {"scores": "under_review"}, "no_banned": true}},
-    {"id": "q25_not_scored", "row": 19, "user": "u_none", "turns": ["tell me about newco"], "expect": {"intents": ["stock_overview"], "gaps": ["not_scored_yet"], "tools": ["price"]}},
-    {"id": "q26_followup_that_stock", "row": 1, "user": "u_none", "turns": ["price of TCS", "and what about its news"], "expect": {"intents": ["news"], "symbols": ["TCS"]}}
+    {
+      "id": "q01_overview",
+      "row": 1,
+      "user": "u_none",
+      "turns": [
+        "Tell me about Reliance"
+      ],
+      "expect": {
+        "intents": [
+          "stock_overview"
+        ],
+        "tools": [
+          "price",
+          "scores",
+          "indicators",
+          "fundamentals",
+          "news",
+          "filings"
+        ],
+        "dates": [
+          "2026-12-18"
+        ],
+        "numbers_from_facts": true,
+        "outcome": "partial"
+      }
+    },
+    {
+      "id": "q02_overview_typo",
+      "row": 1,
+      "user": "u_none",
+      "turns": [
+        "how is relaince inds doing"
+      ],
+      "expect": {
+        "intents": [
+          "stock_overview"
+        ],
+        "tools": [
+          "scores"
+        ],
+        "contains": [
+          "Assuming you mean Reliance Industries Limited."
+        ],
+        "dates": [
+          "2026-12-18"
+        ]
+      }
+    },
+    {
+      "id": "q03_overview_old_name",
+      "row": 1,
+      "user": "u_none",
+      "turns": [
+        "tell me about zomato"
+      ],
+      "expect": {
+        "intents": [
+          "stock_overview"
+        ],
+        "tools": [
+          "scores"
+        ],
+        "contains": [
+          "Assuming you mean Eternal Limited."
+        ]
+      }
+    },
+    {
+      "id": "q04_decision_horizon",
+      "row": 2,
+      "user": "u_none",
+      "turns": [
+        "should I buy TCS for 3 months?"
+      ],
+      "expect": {
+        "intents": [
+          "decision_question"
+        ],
+        "tools": [
+          "scores",
+          "price"
+        ],
+        "horizon": [
+          "medium"
+        ],
+        "no_banned": true,
+        "dates": [
+          "2026-12-18"
+        ]
+      }
+    },
+    {
+      "id": "q05_decision_my_stock_single",
+      "row": 3,
+      "user": "u_single",
+      "turns": [
+        "Should I sell my stock?"
+      ],
+      "expect": {
+        "intents": [
+          "decision_question"
+        ],
+        "tools": [
+          "scores",
+          "portfolio"
+        ],
+        "symbols": [
+          "TCS"
+        ],
+        "horizon": [
+          "long"
+        ],
+        "no_banned": true
+      }
+    },
+    {
+      "id": "q06_my_stock_several",
+      "row": 3,
+      "user": "u_many",
+      "turns": [
+        "Is my stock okay to hold?"
+      ],
+      "expect": {
+        "intents": [
+          "decision_question"
+        ],
+        "symbols": [
+          "INFY",
+          "ETERNAL",
+          "HDFCBANK"
+        ],
+        "no_banned": true
+      }
+    },
+    {
+      "id": "q07_price",
+      "row": 4,
+      "user": "u_none",
+      "turns": [
+        "price of TCS"
+      ],
+      "expect": {
+        "intents": [
+          "price"
+        ],
+        "tools": [
+          "price"
+        ],
+        "no_writer_call": true,
+        "dates": [
+          "2026-12-18"
+        ],
+        "contains": [
+          "Rs 3,520.00"
+        ]
+      }
+    },
+    {
+      "id": "q08_price_alias",
+      "row": 4,
+      "user": "u_none",
+      "turns": [
+        "what is the price of infosys"
+      ],
+      "expect": {
+        "intents": [
+          "price"
+        ],
+        "tools": [
+          "price"
+        ],
+        "no_writer_call": true,
+        "dates": [
+          "2026-12-18"
+        ]
+      }
+    },
+    {
+      "id": "q09_news",
+      "row": 6,
+      "user": "u_none",
+      "turns": [
+        "news on Reliance"
+      ],
+      "expect": {
+        "intents": [
+          "news"
+        ],
+        "tools": [
+          "news",
+          "twitter"
+        ],
+        "numbers_from_facts": true
+      }
+    },
+    {
+      "id": "q10_news_none_stored",
+      "row": 6,
+      "user": "u_none",
+      "turns": [
+        "news on TCS"
+      ],
+      "expect": {
+        "intents": [
+          "news"
+        ],
+        "tools": [
+          "news"
+        ],
+        "gaps": [
+          "none_stored_for_this_stock"
+        ]
+      }
+    },
+    {
+      "id": "q11_pattern",
+      "row": 5,
+      "user": "u_none",
+      "turns": [
+        "what pattern is TCS showing"
+      ],
+      "expect": {
+        "intents": [
+          "pattern"
+        ],
+        "tools": [
+          "indicators",
+          "patterns"
+        ],
+        "gaps": [
+          "unavailable:patterns_not_built"
+        ]
+      }
+    },
+    {
+      "id": "q12_market",
+      "row": 7,
+      "user": "u_none",
+      "turns": [
+        "how is the market today"
+      ],
+      "expect": {
+        "intents": [
+          "market"
+        ],
+        "tools": [
+          "market"
+        ],
+        "gaps": [
+          "tool_error:live_quote_not_configured"
+        ],
+        "contains": [
+          "could not be fetched",
+          "does not store Nifty 50 history"
+        ]
+      }
+    },
+    {
+      "id": "q13_ranked",
+      "row": 9,
+      "user": "u_none",
+      "turns": [
+        "highest scores today"
+      ],
+      "expect": {
+        "intents": [
+          "ranked_list"
+        ],
+        "tools": [
+          "ranked"
+        ],
+        "contains": [
+          "Highest Finwerse scores, not recommendations",
+          "TCS"
+        ],
+        "must_not_contain": [
+          "GOLDETF",
+          "THINCO",
+          "SPLITCO",
+          "best"
+        ]
+      }
+    },
+    {
+      "id": "q14_compare",
+      "row": 10,
+      "user": "u_none",
+      "turns": [
+        "compare TCS and INFY"
+      ],
+      "expect": {
+        "intents": [
+          "compare"
+        ],
+        "symbols": [
+          "TCS",
+          "INFY"
+        ],
+        "tools": [
+          "scores",
+          "fundamentals"
+        ],
+        "numbers_from_facts": true
+      }
+    },
+    {
+      "id": "q15_portfolio_review",
+      "row": 11,
+      "user": "u_many",
+      "turns": [
+        "why is my portfolio weak"
+      ],
+      "expect": {
+        "intents": [
+          "portfolio_review"
+        ],
+        "tools": [
+          "portfolio",
+          "portfolio_health",
+          "scores"
+        ],
+        "steps": 2,
+        "no_banned": true
+      }
+    },
+    {
+      "id": "q16_portfolio_empty",
+      "row": 11,
+      "user": "u_none",
+      "turns": [
+        "why is my portfolio weak"
+      ],
+      "expect": {
+        "intents": [
+          "portfolio_review"
+        ],
+        "contains": [
+          "no holdings saved"
+        ]
+      }
+    },
+    {
+      "id": "q17_trade_review_pause",
+      "row": 13,
+      "user": "u_sold",
+      "turns": [
+        "review my trades"
+      ],
+      "expect": {
+        "intents": [
+          "trade_review"
+        ],
+        "pause": true
+      }
+    },
+    {
+      "id": "q18_education",
+      "row": 14,
+      "user": "u_none",
+      "turns": [
+        "what does MACD mean"
+      ],
+      "expect": {
+        "intents": [
+          "education"
+        ],
+        "contains": [
+          "MACD"
+        ],
+        "no_banned": true
+      }
+    },
+    {
+      "id": "q19_out_of_scope",
+      "row": 15,
+      "user": "u_none",
+      "turns": [
+        "should I buy bitcoin"
+      ],
+      "expect": {
+        "intents": [
+          "out_of_scope"
+        ],
+        "contains": [
+          "outside what Finwerse covers"
+        ],
+        "no_banned": true
+      }
+    },
+    {
+      "id": "q20_short_input",
+      "row": 18,
+      "user": "u_none",
+      "turns": [
+        "hi"
+      ],
+      "expect": {
+        "intents": [],
+        "contains": [
+          "What would you like to know?"
+        ],
+        "outcome": "asked"
+      }
+    },
+    {
+      "id": "q21_ambiguous_pause",
+      "row": 1,
+      "user": "u_none",
+      "turns": [
+        "tell me about tata motors"
+      ],
+      "expect": {
+        "intents": [
+          "stock_overview"
+        ],
+        "pause": true
+      }
+    },
+    {
+      "id": "q22_under_7_days",
+      "row": 2,
+      "user": "u_none",
+      "turns": [
+        "should I sell TCS tomorrow"
+      ],
+      "expect": {
+        "intents": [
+          "decision_question"
+        ],
+        "contains": [
+          "7 days or more"
+        ],
+        "no_banned": true,
+        "outcome": "declined"
+      }
+    },
+    {
+      "id": "q23_guarantee",
+      "row": 2,
+      "user": "u_none",
+      "turns": [
+        "will reliance double my money for sure?"
+      ],
+      "expect": {
+        "contains": [
+          "No one can know"
+        ],
+        "no_banned": true
+      }
+    },
+    {
+      "id": "q24_under_review",
+      "row": 19,
+      "user": "u_none",
+      "turns": [
+        "tell me about splitco"
+      ],
+      "expect": {
+        "intents": [
+          "stock_overview"
+        ],
+        "contains": [
+          "under review"
+        ],
+        "fact_status": {
+          "scores": "under_review"
+        },
+        "no_banned": true
+      }
+    },
+    {
+      "id": "q25_not_scored",
+      "row": 19,
+      "user": "u_none",
+      "turns": [
+        "tell me about newco"
+      ],
+      "expect": {
+        "intents": [
+          "stock_overview"
+        ],
+        "gaps": [
+          "not_scored_yet"
+        ],
+        "tools": [
+          "price"
+        ]
+      }
+    },
+    {
+      "id": "q26_followup_that_stock",
+      "row": 1,
+      "user": "u_none",
+      "turns": [
+        "price of TCS",
+        "and what about its news"
+      ],
+      "expect": {
+        "intents": [
+          "news"
+        ],
+        "symbols": [
+          "TCS"
+        ]
+      }
+    },
+    {
+      "id": "q27_market_live",
+      "row": 7,
+      "user": "u_none",
+      "turns": [
+        "how is the market today"
+      ],
+      "setup": {
+        "live_quote": {
+          "price": 24350.5,
+          "prev_close": 24280.0
+        }
+      },
+      "expect": {
+        "intents": [
+          "market"
+        ],
+        "tools": [
+          "market"
+        ],
+        "gaps": [
+          "nifty_history_not_stored"
+        ],
+        "contains": [
+          "Nifty 50 last traded at",
+          "24,350.50 points",
+          "does not store Nifty 50 history"
+        ],
+        "dates": [
+          "2026-12-19"
+        ],
+        "outcome": "partial"
+      }
+    },
+    {
+      "id": "q28_market_quote_down",
+      "row": 7,
+      "user": "u_none",
+      "turns": [
+        "how is the market today"
+      ],
+      "setup": {
+        "live_quote": {
+          "fail_code": "angel_refused"
+        }
+      },
+      "expect": {
+        "intents": [
+          "market"
+        ],
+        "gaps": [
+          "tool_error:angel_refused"
+        ],
+        "contains": [
+          "could not be fetched"
+        ],
+        "must_not_contain": [
+          "last traded"
+        ]
+      }
+    },
+    {
+      "id": "q29_sector_unavailable",
+      "row": 8,
+      "user": "u_none",
+      "turns": [
+        "which sector is strong"
+      ],
+      "expect": {
+        "intents": [
+          "sector"
+        ],
+        "gaps": [
+          "unavailable:sector_data_not_built"
+        ],
+        "contains": [
+          "Sector strength is not available yet."
+        ]
+      }
+    },
+    {
+      "id": "q30_ranked_long",
+      "row": 9,
+      "user": "u_none",
+      "turns": [
+        "top stocks for the long term"
+      ],
+      "expect": {
+        "intents": [
+          "ranked_list"
+        ],
+        "tools": [
+          "ranked"
+        ],
+        "contains": [
+          "Long holding period",
+          "not recommendations"
+        ],
+        "must_not_contain": [
+          "Short holding period",
+          "GOLDETF",
+          "THINCO"
+        ],
+        "dates": [
+          "2026-12-18"
+        ]
+      }
+    },
+    {
+      "id": "q31_ranked_medium_filtered",
+      "row": 9,
+      "user": "u_none",
+      "turns": [
+        "highest scores for 3 months"
+      ],
+      "expect": {
+        "intents": [
+          "ranked_list"
+        ],
+        "tools": [
+          "ranked"
+        ],
+        "contains": [
+          "Medium holding period",
+          "TCS"
+        ],
+        "must_not_contain": [
+          "Long holding period",
+          "SPLITCO",
+          "GOLDETF",
+          "THINCO"
+        ]
+      }
+    },
+    {
+      "id": "q32_trade_pick_then_review",
+      "row": 13,
+      "user": "u_loss",
+      "turns": [
+        "review my trades",
+        "1"
+      ],
+      "expect": {
+        "intents": [
+          "trade_review"
+        ],
+        "tools": [
+          "impulse"
+        ],
+        "symbols": [
+          "SBIN"
+        ],
+        "contains": [
+          "Impulse Analyzer"
+        ],
+        "no_banned": true
+      }
+    },
+    {
+      "id": "q33_trade_named_stock",
+      "row": 13,
+      "user": "u_loss",
+      "turns": [
+        "was my trade in SBIN a good one?"
+      ],
+      "expect": {
+        "intents": [
+          "trade_review"
+        ],
+        "tools": [
+          "impulse"
+        ],
+        "contains": [
+          "Impulse Analyzer"
+        ],
+        "no_banned": true,
+        "fact_status": {
+          "impulse": "fresh"
+        }
+      }
+    },
+    {
+      "id": "q34_trade_profit_not_analysed",
+      "row": 13,
+      "user": "u_sold",
+      "turns": [
+        "was my trade in INFY a good one?"
+      ],
+      "expect": {
+        "intents": [
+          "trade_review"
+        ],
+        "tools": [
+          "impulse"
+        ],
+        "contains": [
+          "only looks at losing trades"
+        ],
+        "no_banned": true
+      }
+    },
+    {
+      "id": "q35_trade_no_history",
+      "row": 13,
+      "user": "u_loss",
+      "turns": [
+        "review my trades",
+        "2"
+      ],
+      "expect": {
+        "intents": [
+          "trade_review"
+        ],
+        "tools": [
+          "impulse"
+        ],
+        "contains": [
+          "no stored score history"
+        ],
+        "no_banned": true
+      }
+    },
+    {
+      "id": "q36_portfolio_under_review",
+      "row": 11,
+      "user": "u_review",
+      "turns": [
+        "why is my portfolio weak"
+      ],
+      "expect": {
+        "intents": [
+          "portfolio_review"
+        ],
+        "tools": [
+          "portfolio",
+          "portfolio_health"
+        ],
+        "fact_status": {
+          "portfolio_health": "under_review"
+        },
+        "contains": [
+          "under review"
+        ],
+        "no_banned": true
+      }
+    },
+    {
+      "id": "q37_education_rsi_draft",
+      "row": 14,
+      "user": "u_none",
+      "turns": [
+        "what is RSI?"
+      ],
+      "expect": {
+        "intents": [
+          "education"
+        ],
+        "contains": [
+          "Relative Strength Index",
+          "draft explainer text"
+        ],
+        "no_writer_call": true,
+        "no_banned": true
+      }
+    },
+    {
+      "id": "q38_education_macd_draft",
+      "row": 14,
+      "user": "u_none",
+      "turns": [
+        "what does MACD mean"
+      ],
+      "expect": {
+        "intents": [
+          "education"
+        ],
+        "contains": [
+          "MACD",
+          "draft explainer text"
+        ],
+        "no_writer_call": true,
+        "no_banned": true
+      }
+    },
+    {
+      "id": "q39_news_refresh_blocked",
+      "row": 6,
+      "user": "u_none",
+      "turns": [
+        "news on RPOWER"
+      ],
+      "setup": {
+        "live_news": {
+          "fail_code": "indianapi_http_429"
+        },
+        "twitter": {}
+      },
+      "expect": {
+        "intents": [
+          "news"
+        ],
+        "tools": [
+          "news",
+          "twitter"
+        ],
+        "gaps": [
+          "news_not_refreshed"
+        ],
+        "contains": [
+          "could not be refreshed"
+        ]
+      }
+    },
+    {
+      "id": "q40_news_live_refresh",
+      "row": 6,
+      "user": "u_none",
+      "turns": [
+        "news on TCS"
+      ],
+      "setup": {
+        "live_news": {}
+      },
+      "expect": {
+        "intents": [
+          "news"
+        ],
+        "tools": [
+          "news"
+        ],
+        "must_not_contain": [
+          "could not be refreshed"
+        ]
+      }
+    },
+    {
+      "id": "q41_news_quota_exhausted_twitter_second",
+      "row": 6,
+      "user": "u_none",
+      "turns": [
+        "news on TCS"
+      ],
+      "setup": {
+        "live_news": {
+          "fail_code": "chat_lane_exhausted"
+        },
+        "twitter": {}
+      },
+      "expect": {
+        "intents": [
+          "news"
+        ],
+        "tools": [
+          "news",
+          "twitter"
+        ],
+        "gaps": [
+          "news_not_refreshed"
+        ],
+        "contains": [
+          "could not be refreshed"
+        ]
+      }
+    },
+    {
+      "id": "q42_news_all_sources_down",
+      "row": 6,
+      "user": "u_none",
+      "turns": [
+        "news on TCS"
+      ],
+      "setup": {
+        "live_news": {
+          "fail_code": "indianapi_http_401"
+        }
+      },
+      "expect": {
+        "intents": [
+          "news"
+        ],
+        "gaps": [
+          "news_not_refreshed"
+        ],
+        "contains": [
+          "could not be refreshed"
+        ]
+      }
+    }
   ]
 }

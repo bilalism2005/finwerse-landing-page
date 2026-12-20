@@ -1,19 +1,27 @@
 """Interfaces for request-time live data and the write-back queue (spec/architecture.md "Request-time
-work policy"). Stage 1 ships the interfaces, a real twitterapi.io client (key from the environment
-only) and null implementations; no test ever calls a real provider.
+work policy"): the live quote and live news client interfaces, a real twitterapi.io client (key from the
+environment only), null implementations, and the write-back queue interface.
 
-Extension points for later stages: a real Angel One quote client (LiveQuoteClient), a live
-IndianAPI news client (LiveNewsClient) with its chat-lane budget, and the Postgres ingest_queue
-behind WriteBackQueue. Request code only ever appends to the queue.
+Stage 2b implementations of the two interfaces: agent/live_quote.py (Angel One quote client, cache,
+circuit breaker, chat-lane limiter) and agent/live_news.py (IndianAPI news client with its own capped
+api_usage counter). The Postgres ingest_queue sits behind WriteBackQueue (agent/pg_store.py). Request
+code only ever appends to the queue; the daily job drains it (services/batch_processor.py).
 """
 from __future__ import annotations
 
+import contextvars
 import logging
 import os
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Protocol
 
 logger = logging.getLogger(__name__)
+
+
+# The verified user of the running turn. Live clients with a per-user cap (the IndianAPI chat lane: 3 live fetches a
+# day per user, C2) read it here, so the LiveNewsClient interface stays `news(symbol)`. Set by the graph around the
+# fallbacks node; never taken from a message or a model.
+CURRENT_USER: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("ask_ai_current_user", default=None)
 
 
 class ProviderUnavailable(Exception):
@@ -48,6 +56,8 @@ class LiveNewsItem:
     headline: str
     url: str
     polarity: Optional[float] = None
+    summary: str = ""            # the provider's short text; used when the batch scores the article later
+    company_name: str = ""       # the provider's company name for the stock (relevance check at drain time)
 
 
 class LiveNewsClient(Protocol):

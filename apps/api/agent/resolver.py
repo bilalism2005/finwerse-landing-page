@@ -413,6 +413,11 @@ class EntityResolver:
         mention.phrase = phrase
         return mention
 
+    def resolve_phrase_symbol(self, phrase: str) -> Optional[str]:
+        """The one symbol a phrase clearly names, or None (no match or a tie). Used for the watchlist, where a guess is not allowed."""
+        m = self.resolve_phrase(phrase)
+        return m.chosen.symbol if m.kind == "clear" and m.chosen else None
+
     def scan_message(self, message: str) -> List[Mention]:
         """Pre-match (node 3b): find stock mentions in a message without any model. Longest phrases
         first, tokens used once. A single common word never matches by prefix; it needs an exact

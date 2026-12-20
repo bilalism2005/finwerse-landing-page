@@ -206,15 +206,26 @@ def get_runtime() -> ChatRuntime:
         from .graph import AgentDeps, ResolverProvider
         from .limiter import build_limiter
         from .live import TwitterApiClient
+        from .live_news import IndianApiNewsClient, SqlChatLaneStore
+        from .live_quote import AngelQuoteClient
+        from .live_support import CircuitBreaker, build_value_cache
         from .llm import default_models
         from .pg_store import PostgresContextStore, PostgresPersister, PostgresWriteBackQueue
         from .repo import SqlRepository
+        from .summary import Summarizer
 
         repo = SqlRepository()
         persister = PostgresPersister()
-        deps = AgentDeps(repo=repo, models=default_models(), cards=CardLibrary.load(), resolver=ResolverProvider(repo=repo),
-                         store=PostgresContextStore(), persister=persister, queue=PostgresWriteBackQueue(), twitter=TwitterApiClient())
+        limiter = build_limiter()                       # one limiter: the gate's counters and the live lanes' buckets share Key Value
+        cache = build_value_cache(limiter)              # quote and news caches, breaker state: Key Value, else in this process
+        models = default_models()
+        store = PostgresContextStore()
+        deps = AgentDeps(repo=repo, models=models, cards=CardLibrary.load(), resolver=ResolverProvider(repo=repo),
+                         store=store, persister=persister, queue=PostgresWriteBackQueue(), twitter=TwitterApiClient(),
+                         live_quote=AngelQuoteClient(repo.angel_token, cache, limiter, CircuitBreaker("angel_one", cache), batch_running=repo.batch_running_today),
+                         live_news=IndianApiNewsClient(SqlChatLaneStore(), cache, limiter, CircuitBreaker("indianapi", cache)),
+                         summarizer=Summarizer(models.summary, store))
         agent = Agent(deps, make_lazy_saver(LazyPostgresCheckpointer()))
-        gate = ChatGate(DataAdapter(ChatService()), build_limiter(), peek=agent.peek)
+        gate = ChatGate(DataAdapter(ChatService()), limiter, peek=agent.peek)
         _runtime = ChatRuntime(agent, gate, persister)
     return _runtime

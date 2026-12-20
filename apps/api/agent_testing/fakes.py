@@ -97,6 +97,9 @@ class StockData:
     macd_signal: float = 0.95
     crossover_days: float = 3.0
     review: Dict[str, int] = field(default_factory=lambda: {"quarantined": 0, "pending_rescore": 0})
+    training_eligible: bool = True      # False: an ETF or an override (symbol_mapping.training_eligible)
+    liquidity: float = 5.0e7            # median daily traded value, Rs (the floor is config.LIQUIDITY_FLOOR_RS)
+    angel_token: Optional[str] = "1000"
 
 
 def _news(items: Sequence[Tuple[date, str, float]]) -> List[Dict[str, Any]]:
@@ -123,6 +126,15 @@ WORLD: Dict[str, StockData] = {
     "MRF": StockData(120000.0, 119400.0, overall=(63.0, 61.0, 59.0)),
     "SPLITCO": StockData(500.0, 505.0, overall=(88.0, 87.0, 86.0), review={"quarantined": 1, "pending_rescore": 0}),
     "NEWCO": StockData(75.0, 74.0, scored=False),
+    "GOLDETF": StockData(60.0, 59.5, overall=(99.0, 98.0, 97.0), training_eligible=False),      # an ETF: never in a ranked list
+    "THINCO": StockData(20.0, 19.5, overall=(97.0, 96.0, 95.0), liquidity=1.0e5),               # barely traded: below the liquidity floor
+}
+
+# Impulse Analyzer results the fake repository returns for the closed trades above (what routers/analyzer.py would say).
+IMPULSE_FIXTURES: Dict[str, Dict[str, Any]] = {
+    "l1": {"outcome": "analyzed", "buy_score": 35.5, "sell_score": -20.0, "is_impulse": True, "rupee_cost": 1450.0,
+           "counterfactual": {"buy_date": "2026-06-10", "buy_price": 870.0, "sell_date": "2026-08-20", "sell_price": 905.0, "profit": 402.3}},
+    "l2": {"outcome": "no_history"},
 }
 
 HOLDINGS: Dict[str, List[Dict[str, Any]]] = {
@@ -134,6 +146,16 @@ HOLDINGS: Dict[str, List[Dict[str, Any]]] = {
         {"id": "m4", "symbol": "ETERNAL", "quantity": 100, "avg_price": 250.0, "purchase_date": date(2026, 2, 1), "period": "medium", "status": "held"},
     ],
     "u_none": [],
+    # a portfolio holding a stock under a corporate-action review (SPLITCO) next to an ordinary one
+    "u_review": [
+        {"id": "r1", "symbol": "SPLITCO", "quantity": 30, "avg_price": 480.0, "purchase_date": date(2026, 5, 1), "period": "medium", "status": "held"},
+        {"id": "r2", "symbol": "TCS", "quantity": 5, "avg_price": 3300.0, "purchase_date": date(2026, 6, 1), "period": "long", "status": "held"},
+    ],
+    # two closed trades that LOST money: one the Impulse Analyzer can evaluate, one with no stored score history
+    "u_loss": [
+        {"id": "l1", "symbol": "SBIN", "quantity": 10, "avg_price": 900.0, "purchase_date": date(2026, 6, 1), "period": "medium", "status": "sold", "sold_quantity": 10, "sold_date": date(2026, 9, 1), "sold_price": 820.0},
+        {"id": "l2", "symbol": "MRF", "quantity": 1, "avg_price": 125000.0, "purchase_date": date(2026, 7, 1), "period": "short", "status": "sold", "sold_quantity": 1, "sold_date": date(2026, 7, 20), "sold_price": 118000.0},
+    ],
     "u_sold": [
         {"id": "s1", "symbol": "INFY", "quantity": 5, "avg_price": 1500.0, "purchase_date": date(2026, 8, 1), "period": "medium", "status": "sold", "sold_quantity": 5, "sold_date": date(2026, 11, 20), "sold_price": 1650.0},
         {"id": "s2", "symbol": "TCS", "quantity": 3, "avg_price": 3000.0, "purchase_date": date(2026, 7, 1), "period": "long", "status": "sold", "sold_quantity": 3, "sold_date": date(2026, 10, 5), "sold_price": 3400.0},
@@ -265,8 +287,46 @@ class FakeRepository:
             return {"health": {"overall_score": base, "technical_score": base + 3, "safety_score": base + 10, "sentiment_score": None,
                                "green_score": 70, "red_score": -20, "diversification_score": 64,
                                "sectors": [{"sector": "IT", "invested_value": 50000.0, "weight": 0.45}, {"sector": "Banks", "invested_value": 30000.0, "weight": 0.3}],
-                               "holdings": [{"stock_symbol": h["symbol"]} for h in held]}, "as_of": ist_midnight_utc(LAST_TRADING_DAY) + timedelta(hours=10)}
+                               "holdings": [{"stock_symbol": h["symbol"], "weight": round(1 / len(held), 4), "overall_score": base} for h in held]}, "as_of": ist_midnight_utc(LAST_TRADING_DAY) + timedelta(hours=10)}
         return self._run("portfolio_health", go)
+
+    def top_scores(self, horizon, limit, pool):
+        def go():
+            from agent import config as cfg
+            rows = []
+            for sym, d in self.world.items():
+                v = getattr(d, "overall")[("short", "medium", "long").index(horizon)]
+                if not d.scored or v is None or not d.training_eligible or d.liquidity < cfg.LIQUIDITY_FLOOR_RS or any(d.review.values()):
+                    continue
+                rows.append({"symbol": sym, "score": float(v), "computed_at": ist_midnight_utc(LAST_TRADING_DAY) + timedelta(hours=10)})
+            rows.sort(key=lambda r: (-r["score"], r["symbol"]))
+            return rows[:limit]
+        return self._run("top_scores", go)
+
+    def impulse_trade(self, user_id, trade_id):
+        def go():
+            t = next((h for h in self._holdings.get(user_id, []) if h["id"] == trade_id and h["status"] == "sold"), None)
+            if t is None:
+                return None
+            qty = t.get("sold_quantity") or t["quantity"]
+            profit = (t["sold_price"] - t["avg_price"]) * qty
+            days = (t["sold_date"] - t["purchase_date"]).days
+            bucket = "short" if days < 30 else "medium" if days < 180 else "long"
+            base = {"symbol": t["symbol"], "quantity": qty, "buy_date": str(t["purchase_date"]), "sell_date": str(t["sold_date"]), "buy_price": t["avg_price"],
+                    "sell_price": t["sold_price"], "days_held": days, "holding_bucket": bucket, "actual_profit": round(profit, 2), "right_buy_level": 80, "right_sell_level": -80}
+            if profit >= 0:
+                return {**base, "outcome": "profit_not_analyzed", "verdict": "Not analysed: the trade made a profit, and the Impulse Analyzer only looks at losing trades"}
+            fx = IMPULSE_FIXTURES.get(t["id"], {"outcome": "no_history"})
+            if fx["outcome"] == "no_history":
+                return {**base, "outcome": "no_history", "verdict": "Not analysed: Finwerse has no stored score history for this stock on the trade's dates"}
+            return {**base, **fx, "verdict": "Flagged as an impulse trade: other dates, when the technical score was at its fixed strong or weak level, would have done better"}
+        return self._run("impulse_trade", go)
+
+    def angel_token(self, symbol):
+        return self._run("angel_token", lambda: self.world[symbol].angel_token if symbol in self.world else None)
+
+    def batch_running_today(self):
+        return self._run("batch_running_today", lambda: False)
 
 
 # ====================================================================== fake models
@@ -357,6 +417,14 @@ def grounded_draft(meta: Dict[str, Any], style: str = "plain") -> str:
         port = _f(facts, "portfolio", "gain_loss_pct", s)
         if port and port["value"] is not None:
             lines.append(f"Your holding in {s} shows {_num(port, style)} against your average price.")
+    for s in symbols:
+        verdict = _f(facts, "impulse", "verdict", s)
+        if verdict:
+            profit = _f(facts, "impulse", "profit", s)
+            lines.append(f"Your closed trade in {s}: the Impulse Analyzer result reads: {verdict['value']}. The trade's profit or loss was {_num(profit, style)}.")
+            cost = _f(facts, "impulse", "avoidable_cost", s)
+            if cost and cost["value"] is not None:
+                lines.append(f"The analyzer puts the avoidable cost of the timing at {_num(cost, style)}.")
     health = _f(facts, "portfolio_health", "overall_score", None, "Short")
     if health:
         lines.append(f"Your portfolio's overall score reads {_num(health, style)} for Short.")
@@ -366,6 +434,8 @@ def grounded_draft(meta: Dict[str, Any], style: str = "plain") -> str:
         if g["code"].startswith("unavailable:"):
             lines.append("Some data products are not available yet.")
             break
+    if any(g["code"] == "news_not_refreshed" for g in gaps):
+        lines.append("Live news could not be refreshed right now, so this may not include the latest articles.")
     first = lines[0] if lines else "Here is what the data shows."
     parts.append(first)
     parts.extend(lines[1:])
@@ -407,6 +477,22 @@ class FakeLiveQuote:
             raise ProviderUnavailable(self.fail_code)
         now = (self.clock() if self.clock else TODAY).isoformat()
         return LiveQuote(symbol, self.price, self.prev_close, now)
+
+
+class FakeLiveNews:
+    """A LiveNewsClient fake: returns `items`, or raises ProviderUnavailable(fail_code)."""
+
+    def __init__(self, items: Optional[List[Any]] = None, fail_code: Optional[str] = None):
+        from agent.live import LiveNewsItem
+        self.items = items if items is not None else [LiveNewsItem("2026-12-19", "TCS wins a contract", "https://example.invalid/tcs-contract", None, "A contract.", "Tata Consultancy Services Limited")]
+        self.fail_code = fail_code
+        self.calls = 0
+
+    async def news(self, symbol: str):
+        self.calls += 1
+        if self.fail_code:
+            raise ProviderUnavailable(self.fail_code)
+        return list(self.items)
 
 
 # ====================================================================== wiring

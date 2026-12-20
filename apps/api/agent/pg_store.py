@@ -28,6 +28,7 @@ from .store import ThreadContext, assistant_message_id
 
 logger = logging.getLogger(__name__)
 
+SUMMARY_SCAN_LIMIT = 400            # newest text messages read to find the ones outside the writer's window
 CONTEXT_MESSAGE_LIMIT = 12          # the router reads at most 10, the writer 4; a little headroom
 TITLE_MAX_CHARS = 60
 OUTCOMES = {"answered", "partial", "asked", "declined", "refused", "error", "cancelled", "expired"}
@@ -104,7 +105,77 @@ class PostgresContextStore(_Base):
                         mem = {}
                 except ValueError:
                     mem = {}
-            return ThreadContext(thread.summary or "", profile, messages, mem)
+            return ThreadContext(thread.summary or "", profile, messages, mem, str(thread.summary_through_message_id) if thread.summary_through_message_id else None)
+        finally:
+            db.close()
+
+    # ---- rolling summary (agent/summary.py SummaryStore). Only this user's own thread, only text messages.
+    async def summary_state(self, user_id: str, thread_id: str):
+        return await asyncio.to_thread(self._summary_state, user_id, thread_id)
+
+    def _summary_state(self, user_id: str, thread_id: str):
+        import models
+        from .summary import SummaryState
+        tid = _uuid_or_none(thread_id)
+        if tid is None:
+            return None
+        db = self._session()
+        try:
+            thread = db.execute(select(models.ChatThread).where(models.ChatThread.id == tid, models.ChatThread.user_id == user_id)).scalar_one_or_none()
+            if thread is None:
+                return None
+            turns = db.execute(select(func.count()).select_from(models.ChatMessage).where(
+                models.ChatMessage.thread_id == tid, models.ChatMessage.user_id == user_id,
+                models.ChatMessage.role == "user", models.ChatMessage.kind == "text")).scalar_one()
+            rows = db.execute(
+                select(models.ChatMessage.id, models.ChatMessage.role, models.ChatMessage.content)
+                .where(models.ChatMessage.thread_id == tid, models.ChatMessage.user_id == user_id, models.ChatMessage.kind == "text")
+                .order_by(models.ChatMessage.created_at.desc(), models.ChatMessage.id.desc()).limit(SUMMARY_SCAN_LIMIT)).all()
+            ordered = [{"id": str(i), "role": r, "text": c} for i, r, c in reversed(rows)]
+            older = ordered[:-config.WRITER_WINDOW_MESSAGES]
+            through = str(thread.summary_through_message_id) if thread.summary_through_message_id else None
+            if through:
+                ids = [m["id"] for m in older]
+                older = older[ids.index(through) + 1:] if through in ids else older
+            return SummaryState(thread.summary or "", int(turns), older)
+        finally:
+            db.close()
+
+    async def save_summary(self, user_id: str, thread_id: str, summary: str, through_message_id: str) -> None:
+        await asyncio.to_thread(self._save_summary, user_id, thread_id, summary, through_message_id)
+
+    def _save_summary(self, user_id: str, thread_id: str, summary: str, through_message_id: str) -> None:
+        import models
+        tid, mid = _uuid_or_none(thread_id), _uuid_or_none(through_message_id)
+        if tid is None or mid is None:
+            return
+        db = self._session()
+        try:
+            with db.begin():
+                db.execute(models.ChatThread.__table__.update()
+                           .where(models.ChatThread.id == tid, models.ChatThread.user_id == user_id)
+                           .values(summary=summary, summary_through_message_id=mid))
+        finally:
+            db.close()
+
+    # ---- profile writes from the conversation (agent/profile.py): only what the user stated, source recorded
+    async def apply_profile(self, user_id: str, updates: Dict[str, Any]) -> None:
+        await asyncio.to_thread(self._apply_profile, user_id, dict(updates))
+
+    def _apply_profile(self, user_id: str, updates: Dict[str, Any]) -> None:
+        import models
+        allowed = {k: v for k, v in updates.items() if k in ("usual_horizon", "risk_comfort", "watchlist", "language")}
+        if not allowed or not user_id:
+            return
+        now = self._clock()
+        db = self._session()
+        try:
+            with db.begin():
+                existing = db.execute(select(models.UserProfile.setting_sources).where(models.UserProfile.user_id == user_id)).scalar_one_or_none() or {}
+                sources = {**existing, **{k: "stated_in_chat" for k in allowed}}
+                stmt = pg_insert(models.UserProfile).values(user_id=user_id, setting_sources=sources, created_at=now, updated_at=now, **allowed)
+                db.execute(stmt.on_conflict_do_update(index_elements=[models.UserProfile.user_id],
+                                                      set_={**{k: stmt.excluded[k] for k in allowed}, "setting_sources": sources, "updated_at": now}))
         finally:
             db.close()
 

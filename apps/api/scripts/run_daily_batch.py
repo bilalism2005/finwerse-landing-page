@@ -46,6 +46,9 @@ def run():
         from services.adjustment_stage import prepare_run
         adjustment = prepare_run(db)
         processor.adjustment = adjustment
+        # Ask AI write-back queue (C17): apply the chat's queued news before any stock is scored.
+        from services.batch_jobs import drain_ask_ai_queue
+        drain_ask_ai_queue(processor)
         processor.run()
         adjustment.finish()
         
