@@ -281,7 +281,10 @@ def find_banned_wording(text: str, protected_phrases: Sequence[str] = (), user_m
         a, b = span(m)
         hits.append(WordingHit(m.group(0).lower(), a, b))
     for m in _SOFT_FORM_RE.finditer(body):
-        before = body[max(0, m.start() - 40):m.start()]
+        lo = max(0, m.start() - 40)
+        before = body[lo:m.start()]
+        if lo > 0 and body[lo - 1].isalnum():          # the window must not start inside a word ("b|ought" would read as the cue "ought")
+            before = re.sub(r"^\w+", "", before)
         after = body[m.end():m.end() + 12]
         if _RECOMMENDATION_CUE_RE.search(before) and not _DESCRIPTIVE_AFTER_RE.match(after):
             a, b = span(m)

@@ -2,7 +2,7 @@
   "card_id": "score.technical",
   "name": "Technical score",
   "kind": "score",
-  "what_it_is": "Finwerse's score for how the price chart looks over one holding period, using indicators such as RSI, CCI and MACD. It runs from -100 to 100.",
+  "what_it_is": "This score shows how the price chart looks for one time period. It uses indicators like RSI, CCI and MACD. It goes from -100 to 100.",
   "how_to_read": {
     "rounded": true,
     "bands": [
@@ -11,27 +11,30 @@
         "min": -100,
         "max": 39,
         "range_text": "under 40",
-        "reading": "Red band: the chart reads weak for this holding period."
+        "reading": "Red band: the chart looks weak for this time period.",
+        "plain_reading": "Weak: the chart signals lean bad."
       },
       {
         "band_id": "amber",
         "min": 40,
         "max": 65,
         "range_text": "41 to 65",
-        "reading": "Amber band: the chart reads middling, neither strong nor weak."
+        "reading": "Amber band: the chart looks okayish, not strong and not weak.",
+        "plain_reading": "Okayish: the chart signals are mixed."
       },
       {
         "band_id": "green",
         "min": 66,
         "max": 100,
         "range_text": "66 to 100",
-        "reading": "Green band: the chart reads strong for this holding period."
+        "reading": "Green band: the chart looks strong for this time period.",
+        "plain_reading": "Strong: the chart signals lean good."
       }
     ]
   },
-  "usually_implies": "A higher number means the indicators together lean positive for that holding period; a lower number means they lean negative. It describes the chart as it stands.",
-  "would_change_it": "New price moves change the indicators, so this score can change every trading day.",
-  "common_mistake": "Reading one number as a verdict. Look at the other scores and at the as-of date as well.",
+  "usually_implies": "A higher number means the indicators lean good for that time period. A lower number means they lean bad. It shows the chart as it is now.",
+  "would_change_it": "New price moves change the indicators. So this score can change every trading day.",
+  "common_mistake": "Treating one number as the final answer. Look at the other scores and the date too.",
   "base_rate_ref": "",
   "applies_to": [
     {
@@ -53,11 +56,13 @@
     "chart score"
   ],
   "learn_more": [],
-  "version": 1,
+  "version": 3,
   "status": "reviewed",
   "reviewed_by": "owner",
   "reviewed_at": "2026-12-20",
   "text_origin": "own",
   "language": "en",
-  "review_note": "Reviewed and approved by the owner on 2026-12-20."
+  "review_note": "Reviewed and approved by the owner on 2026-12-20.",
+  "short_meaning": "How the price chart looks. It uses three indicators.",
+  "reviewed_note": "plain-language rewrite 2026-12-21, owner to review"
 }

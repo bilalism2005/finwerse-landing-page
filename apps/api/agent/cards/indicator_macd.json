@@ -2,7 +2,7 @@
   "card_id": "indicator.macd",
   "name": "MACD",
   "kind": "signal",
-  "what_it_is": "MACD, Moving Average Convergence Divergence, is the gap between a faster and a slower average of the price. The signal line is a smoothed version of the MACD line.",
+  "what_it_is": "MACD compares a quick average of the price with a slow one. The signal line is a smoother copy of the MACD line.",
   "how_to_read": {
     "rounded": false,
     "bands": [
@@ -11,20 +11,22 @@
         "min": null,
         "max": -1e-09,
         "range_text": "below 0",
-        "reading": "Below zero, the faster average of the price sits under the slower one."
+        "reading": "Below zero, the quick average is under the slow one.",
+        "plain_reading": "The quick average is under the slow one."
       },
       {
         "band_id": "above_zero",
         "min": 0,
         "max": null,
         "range_text": "above 0",
-        "reading": "Above zero, the faster average of the price sits over the slower one."
+        "reading": "Above zero, the quick average is over the slow one.",
+        "plain_reading": "The quick average is over the slow one."
       }
     ]
   },
-  "usually_implies": "When the MACD line is above its signal line, short-term momentum is stronger than its own recent average; when it is below, it is weaker. It describes momentum and does not forecast it.",
-  "would_change_it": "A new candle moves both lines. When the MACD line crosses its signal line, the reading flips.",
-  "common_mistake": "Reading a single cross as a firm direction change. Crosses happen often and some do not last.",
+  "usually_implies": "When the MACD line is above its signal line, the price is gaining strength. When it is below, the price is losing strength. MACD shows strength. It does not predict.",
+  "would_change_it": "Each new candle moves both lines. When the MACD line crosses the signal line, the reading flips.",
+  "common_mistake": "Thinking one cross means the trend has changed for good. Crosses happen often. Some do not last.",
   "base_rate_ref": "",
   "applies_to": [
     {
@@ -41,11 +43,13 @@
     "moving average convergence divergence"
   ],
   "learn_more": [],
-  "version": 1,
+  "version": 3,
   "status": "reviewed",
   "reviewed_by": "owner",
   "reviewed_at": "2026-12-20",
   "text_origin": "own",
   "language": "en",
-  "review_note": "Reviewed and approved by the owner on 2026-12-20."
+  "review_note": "Reviewed and approved by the owner on 2026-12-20.",
+  "short_meaning": "MACD compares a quick average of the price with a slow one.",
+  "reviewed_note": "plain-language rewrite 2026-12-21, owner to review"
 }

@@ -155,7 +155,7 @@
           "2026-12-18"
         ],
         "contains": [
-          "Rs 3,520.00"
+          "3,520.00 rupees"
         ]
       }
     },
@@ -535,7 +535,7 @@
           "nifty_history_not_stored"
         ],
         "contains": [
-          "Nifty 50 last traded at",
+          "Nifty 50 is up on the day",
           "24,350.50 points",
           "does not store Nifty 50 history"
         ],
@@ -710,7 +710,7 @@
           "trade_facts"
         ],
         "contains": [
-          "gain or loss of 10%"
+          "gain of 750.00 rupees (10.0 percent)"
         ],
         "no_banned": true
       }

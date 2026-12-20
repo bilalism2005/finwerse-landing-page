@@ -16,8 +16,17 @@ def tool_status(step: int, label: str, state: str) -> Dict[str, Any]:
     return {"event": "tool_status", "data": {"step": step, "label": label, "state": state}}
 
 
-def token(text: str) -> Dict[str, Any]:
-    return {"event": "token", "data": {"text": text}}
+def token(text: str, part: Optional[str] = None) -> Dict[str, Any]:
+    """`part` ("summary" or "meaning") is optional and harmless to every client (spec/api.md, Answer experience v3)."""
+    return {"event": "token", "data": {"text": text, **({"part": part} if part else {})}}
+
+
+def blocks(items: List[Dict[str, Any]]) -> Dict[str, Any]:
+    return {"event": "blocks", "data": {"blocks": items}}
+
+
+def chips(items: List[Dict[str, Any]]) -> Dict[str, Any]:
+    return {"event": "chips", "data": {"chips": items}}
 
 
 def choices(pending: Dict[str, Any]) -> Dict[str, Any]:
@@ -76,9 +85,22 @@ def validate_order(events: Iterable[ChatEvent]) -> Optional[str]:
         i += 1
     rest = body[i:]
     if evs[-1].event == "error":
-        return None if all(r in ("token", "choices", "confirm") for r in rest) else "bad order before error"
+        return None if all(r in ("token", "choices", "confirm", "blocks", "chips") for r in rest) else "bad order before error"
     if rest and all(r == "token" for r in rest):
         return None
+    # v3: token(part=summary)+ blocks? token(part=meaning)* chips?   (blocks and chips never follow done)
+    if rest and rest[0] == "token":
+        k = 0
+        while k < len(rest) and rest[k] == "token":
+            k += 1
+        if k < len(rest) and rest[k] == "blocks":
+            k += 1
+        while k < len(rest) and rest[k] == "token":
+            k += 1
+        if k < len(rest) and rest[k] == "chips":
+            k += 1
+        if k == len(rest):
+            return None
     if rest in (["choices"], ["confirm"]):
         return None
     return f"bad order: {rest}"

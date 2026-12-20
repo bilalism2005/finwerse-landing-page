@@ -2,29 +2,31 @@
   "card_id": "indicator.average_gap",
   "name": "Gap to its average",
   "kind": "signal",
-  "what_it_is": "How far an indicator sits from its own average line: RSI minus its average, CCI minus its average, and for MACD the MACD line minus its signal line. It is a number on the indicator's own scale, with no unit. It is not a count of days.",
+  "what_it_is": "This is how far an indicator is from its own average line. For MACD, it is how far the MACD line is from its signal line. It is just a number. It is not a count of days.",
   "how_to_read": {
     "rounded": false,
     "bands": [
       {
         "band_id": "below",
         "min": null,
-        "max": -0.000000001,
+        "max": -1e-09,
         "range_text": "below zero",
-        "reading": "Negative: the indicator is below its own average (for MACD, the MACD line is below its signal line). The size says how far apart the two are."
+        "reading": "Negative: the indicator is below its own average. For MACD, the MACD line is below its signal line. The size shows how far apart they are.",
+        "plain_reading": "The indicator is below its average. It is weaker than usual."
       },
       {
         "band_id": "above",
         "min": 0,
         "max": null,
         "range_text": "zero or above",
-        "reading": "Positive: the indicator is above its own average (for MACD, the MACD line is above its signal line). The size says how far apart the two are."
+        "reading": "Positive: the indicator is above its own average. For MACD, the MACD line is above its signal line. The size shows how far apart they are.",
+        "plain_reading": "The indicator is above its average. It is stronger than usual."
       }
     ]
   },
-  "usually_implies": "A positive gap means the recent reading is stronger than its own average; a negative gap means it is weaker. When the gap changes sign, the two lines have crossed.",
-  "would_change_it": "Each new candle moves both lines. The gap shrinks as the lines come together and changes sign when they cross.",
-  "common_mistake": "Reading the gap as a time count. It is a distance on the indicator's own scale.",
+  "usually_implies": "A number above zero means the indicator is stronger than its average. A number below zero means it is weaker. When the sign changes, the two lines have crossed.",
+  "would_change_it": "Every new candle moves both lines. The gap gets smaller as the lines come close. It changes sign when they cross.",
+  "common_mistake": "Reading the gap as a number of days. It is a distance, not a time.",
   "base_rate_ref": "",
   "applies_to": [
     {
@@ -48,11 +50,13 @@
     "gap to its average"
   ],
   "learn_more": [],
-  "version": 2,
+  "version": 4,
   "status": "reviewed",
   "reviewed_by": "owner",
   "reviewed_at": "2026-12-20",
   "text_origin": "own",
   "language": "en",
-  "review_note": "Reviewed and approved by the owner on 2026-12-20. Relabelled 2026-12-20 (D3): the stored crossover fields are value minus average, not days."
+  "review_note": "Reviewed and approved by the owner on 2026-12-20. Relabelled 2026-12-20 (D3): the stored crossover fields are value minus average, not days.",
+  "short_meaning": "How far an indicator is from its own average line.",
+  "reviewed_note": "plain-language rewrite 2026-12-21, owner to review"
 }

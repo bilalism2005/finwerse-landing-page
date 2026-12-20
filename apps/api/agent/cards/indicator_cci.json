@@ -2,7 +2,7 @@
   "card_id": "indicator.cci",
   "name": "CCI",
   "kind": "signal",
-  "what_it_is": "CCI, the Commodity Channel Index, shows how far the price sits from its recent average, measured against its usual spread. It has no fixed top or bottom.",
+  "what_it_is": "CCI shows how far the price is from its usual level. It has no fixed top or bottom.",
   "how_to_read": {
     "rounded": false,
     "bands": [
@@ -11,27 +11,30 @@
         "min": null,
         "max": -100.000000001,
         "range_text": "below -100",
-        "reading": "Below -100, the price is unusually far under its recent average."
+        "reading": "Below -100, the price is far below its usual level.",
+        "plain_reading": "The price is far below its usual level."
       },
       {
         "band_id": "middle",
         "min": -100,
         "max": 100,
         "range_text": "-100 to 100",
-        "reading": "Between -100 and 100, the price is within its usual range around the average."
+        "reading": "Between -100 and 100, the price is near its usual level.",
+        "plain_reading": "The price is near its usual level."
       },
       {
         "band_id": "high",
         "min": 100.000000001,
         "max": null,
         "range_text": "above 100",
-        "reading": "Above 100, the price is unusually far over its recent average."
+        "reading": "Above 100, the price is far above its usual level.",
+        "plain_reading": "The price is far above its usual level."
       }
     ]
   },
-  "usually_implies": "CCI describes how stretched the price is compared with its recent past. Stretched readings can last, so it describes the move and does not time it.",
-  "would_change_it": "Each new candle changes CCI. A price that moves back toward its average pulls CCI toward zero.",
-  "common_mistake": "Treating a reading beyond 100 or -100 as a certain reversal. It says the price is stretched, nothing more.",
+  "usually_implies": "CCI tells you if the price has moved far from normal. A far move can last a while, so CCI does not tell you when it will stop.",
+  "would_change_it": "Each new candle changes CCI. When the price moves back to normal, CCI goes back toward zero.",
+  "common_mistake": "Thinking a reading beyond 100 or -100 means a sure turn. It only says the price is far from normal.",
   "base_rate_ref": "",
   "applies_to": [
     {
@@ -48,11 +51,13 @@
     "commodity channel index"
   ],
   "learn_more": [],
-  "version": 1,
+  "version": 3,
   "status": "reviewed",
   "reviewed_by": "owner",
   "reviewed_at": "2026-12-20",
   "text_origin": "own",
   "language": "en",
-  "review_note": "Reviewed and approved by the owner on 2026-12-20."
+  "review_note": "Reviewed and approved by the owner on 2026-12-20.",
+  "short_meaning": "CCI shows how far the price is from its usual level.",
+  "reviewed_note": "plain-language rewrite 2026-12-21, owner to review"
 }

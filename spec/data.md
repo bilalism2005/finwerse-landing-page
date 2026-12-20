@@ -229,6 +229,8 @@ Seven new tables for the rebuilt Ask AI chatbot (`spec/agent.md`, `spec/capabili
 
 **Answer experience v3 and the playbook router (D15-D19; spec'd 2026-12-20, not built).** **`chat_messages` needs no schema change:** an assistant answer stays `kind = 'text'`; `content` holds the complete plain version of the answer (summary, blocks as text, meaning, limits) and the existing `payload` JSONB holds `{v: 3, prose, blocks, chips, workflow, depth, data_as_of}` (`spec/api.md` -> "Answer experience v3"; blocks and chips contain no secrets and are covered by the same delete-my-data removal as the message). **`chat_runs` gains nullable columns** for the router and the answer shape, applied as manual DDL (staging first, before the code that writes them; nothing here is added by startup code):
 
+**V3-1 as built (2026-12-21):** V3-1 does not write these run-log columns (`workflow`, `chip_id`, `answer_depth`, ...); `models.py` and the persister are unchanged, so no DDL is needed for V3-1. They are added together with their DDL in V3-2, when the router outcome exists.
+
 ```sql
 ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS workflow            text         NULL;
 ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS router_confidence   numeric(4,3) NULL;
@@ -253,6 +255,55 @@ WHERE router_outcome IN ('none_matched','planner') AND content_deleted_at IS NUL
 GROUP BY 1, 2, 3;
 ```
 The new columns hold no personal data (a workflow id, a confidence, outcome words); `query_text` is stored only under the existing query-log and consent rules (`ask-ai-query-log.md`), so with the log off the view's example column is empty and only the counts remain. The constraint lines must not be re-run on a database that already has them (check first; `ADD CONSTRAINT` has no `IF NOT EXISTS`). Playbooks are files in the repository (`apps/api/agent/playbooks/`), not a table, for the same reasons as the explainer cards (`explainer-cards.md` E1).
+
+### Entity: NiftyIndexCandle
+Nifty 50 index daily history (price index, dividends excluded), from Angel One (NSE index token `99926000`). Backs the benchmark of the probability programme and, later, the chat's market tool. Spec'd 2026-12-20, not built; DDL below not yet applied. See `spec/capabilities/data-foundations-for-models.md` section 1.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| date | Date | yes | PK. IST trading date as the provider labels the candle |
+| open, high, low, close | Float | yes | All above 0, high not below low |
+| volume | Float | no | NULL when the provider gives 0 or nothing (an index has no volume) |
+| source | Text | yes | `angel_one` |
+| fetched_at | DateTime (tz) | yes | Last time the row was written |
+
+### Entity: StockScoreDaily
+Never-overwritten daily snapshot of all four scores for all three timeframes per stock: what was published after each batch run. Separate from `stock_historical_scores` (candle-keyed, technical only, restated by price adjustment). Spec'd 2026-12-20, not built. Rules, volume and retention: `data-foundations-for-models.md` section 2.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| stock_symbol, score_date | Text, Date | yes | PK together. `score_date` = IST trading date of the batch run; the row holds scores computed from prices up to that day's close, published after it |
+| overall_score_{short,medium,long}, technical_score_{short,medium,long}, safety_score_{short,medium,long}, sentiment_score_{short,medium,long} | Float | no | -100..100. `sentiment_*` NULL = "Not Available" (the live column is text) |
+| data_status, technical_status | Text | no | Copies of the `stock_scores` flags |
+| scores_computed_at, technical_computed_at | DateTime (tz) | no | Copies; a `scores_computed_at` date earlier than `score_date` means the stock was not refreshed in that run (stale carry-over) |
+| safety_as_of | Date | no | Date of `stock_fundamentals.updated_at` at snapshot time |
+| scoring_version | Text | yes | Constant in `services/scoring.py` (initial `scoring-v1`); bumped by hand when any formula, weight, threshold, band or input definition changes |
+| batch_run_id | Text | yes | UUID generated per batch invocation |
+| code_commit | Text | no | `RENDER_GIT_COMMIT` when set |
+| created_at | DateTime (tz) | yes | |
+
+### Entity: SymbolListingEvent
+Append-only record of symbols that disappear from NSE's listing, written by the manual `scripts/sync_listing_status.py`. Starts recording delistings going forward (survivorship bias); nothing is deleted or hidden because of an event. Spec'd 2026-12-20, not built.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| id | BigInteger | yes | Autoincrement PK |
+| stock_symbol | Text | yes | |
+| event_date | Date | yes | First absence from the listing (for `initial_sweep` rows, the run date, not a delisting date) |
+| event_type | Text | yes | `not_in_listing` \| `delisted` \| `suspended` \| `symbol_changed` |
+| source, detail | Text | yes / no | e.g. `nse_equity_l`; `initial_sweep` |
+| detected_at | DateTime (tz) | yes | |
+
+### Probability programme tables (spec'd 2026-12-20; DDL is written and applied at the start of the phase that needs it, staging first, RLS on, no anon/authenticated access; nothing here exists yet)
+Full behaviour: `spec/capabilities/probability-scores.md`. Summary only, so there is one place for each fact:
+
+| Table | One row per | Key columns | Written by | Needed from |
+|---|---|---|---|---|
+| `model_trials` | every training/evaluation attempt (append-only ledger; counted for the tries penalty) | strategy or blend, target (`profit`/`beat_nifty`), timeframe, scope, estimator, parameters, selection method, period, kind (`dev`/`final_exam`/`retrain`), result, counted flag | offline training scripts | Phase 2 |
+| `model_registry` | trained model (append-only) | id, target, timeframe, family/blend, scope, trained-through date, feature-set hash, optional calibration (internal check only), track-record rate, edge and case counts, metrics, `status` (`candidate`\|`passed`\|`live`\|`degraded`\|`retired`\|`failed`\|`leakage_review`), frozen hash, code commit | offline scripts; promotion by a person | Phase 2 |
+| `model_artifacts` | model | model id (PK), serialized model and optional calibrator (bytea), SHA-256 | offline scripts | Phase 2 |
+| `stock_probability_daily` | stock and run date | `stock_symbol`, `score_date` (PK), `profit_{short,medium,long}`, `beat_{short,medium,long}` (0-100, the model's own output, not calibrated); for each of the six scores: track-record rate, number of past cases, edge over plain guessing (percentage points), confidence label (`high`/`medium`/`low`), market condition used, model id used; per row: `limited_history`, `shadow` flag, model version (see `probability-scores.md` section 10 rule 31; updated 2026-12-21, replaces `confidence_tier` high/low/none and `calibration_version`) | the daily batch stage (never request code) | Phase 3 |
+| `model_monitoring` | live model and week | rolling log loss, calibration gap, top-fifth lift, coverage, feature drift, status change | weekly monitoring job | Phase 3 |
 
 ### Relationships
 All entities relate to a stock via `stock_symbol` (no FK constraint — string join, not enforced at the DB level). `PortfolioHolding`, `Alert`, and `UserDevice` relate to a user via `user_id` (Supabase auth UUID, stored as string, also no FK — Supabase auth is a separate system). No entity has a SQLAlchemy `relationship()` — all joins are done at query time in the routers/services.
@@ -372,6 +423,78 @@ ALTER TABLE symbol_mapping
 ```
 
 `historical_score_restatements.date` is `timestamptz`, aligned with `stock_historical_scores.date`. Optional guard: `CHECK (instrument_type IN ('equity','etf','other'))`. No backfill in SQL: the one-time `sync_corporate_actions.py --since 2016-01-01` run (NSE rows, evaluated and scanned over full history) and `classify_instruments.py` populate the tables. Until the code is deployed the tables are inert.
+
+### Data Foundations (2026-12-20, `spec/capabilities/data-foundations-for-models.md`) — manual DDL, **NOT YET APPLIED; spec only**
+
+Same discipline as the blocks above: manual (a Supabase migration), additive only, idempotent, staging first and production before the code reaches production, row-level security on with no policies and nothing granted to the app roles. `create_all()` would create the tables but never the RLS statements, so run it all by hand; `apps/api/models.py` must declare the same columns. Nothing alters an existing table.
+
+```sql
+CREATE TABLE IF NOT EXISTS nifty_index_candles (
+    date        date             PRIMARY KEY,
+    open        double precision NOT NULL,
+    high        double precision NOT NULL,
+    low         double precision NOT NULL,
+    close       double precision NOT NULL,
+    volume      double precision NULL,
+    source      text             NOT NULL DEFAULT 'angel_one',
+    fetched_at  timestamptz      NOT NULL DEFAULT now(),
+    CONSTRAINT nifty_index_candles_chk CHECK (open > 0 AND low > 0 AND close > 0 AND high >= low)
+);
+
+CREATE TABLE IF NOT EXISTS stock_score_daily (
+    stock_symbol            text        NOT NULL,
+    score_date              date        NOT NULL,
+    overall_score_short     double precision NULL,
+    overall_score_medium    double precision NULL,
+    overall_score_long      double precision NULL,
+    technical_score_short   double precision NULL,
+    technical_score_medium  double precision NULL,
+    technical_score_long    double precision NULL,
+    safety_score_short      double precision NULL,
+    safety_score_medium     double precision NULL,
+    safety_score_long       double precision NULL,
+    sentiment_score_short   double precision NULL,
+    sentiment_score_medium  double precision NULL,
+    sentiment_score_long    double precision NULL,
+    data_status             text        NULL,
+    technical_status        text        NULL,
+    scores_computed_at      timestamptz NULL,
+    technical_computed_at   timestamptz NULL,
+    safety_as_of            date        NULL,
+    scoring_version         text        NOT NULL,
+    batch_run_id            text        NOT NULL,
+    code_commit             text        NULL,
+    created_at              timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (stock_symbol, score_date),
+    CONSTRAINT stock_score_daily_range_chk CHECK (
+        COALESCE(overall_score_short, 0)     BETWEEN -100 AND 100 AND COALESCE(overall_score_medium, 0)     BETWEEN -100 AND 100
+    AND COALESCE(overall_score_long, 0)      BETWEEN -100 AND 100 AND COALESCE(technical_score_short, 0)    BETWEEN -100 AND 100
+    AND COALESCE(technical_score_medium, 0)  BETWEEN -100 AND 100 AND COALESCE(technical_score_long, 0)     BETWEEN -100 AND 100
+    AND COALESCE(safety_score_short, 0)      BETWEEN -100 AND 100 AND COALESCE(safety_score_medium, 0)      BETWEEN -100 AND 100
+    AND COALESCE(safety_score_long, 0)       BETWEEN -100 AND 100 AND COALESCE(sentiment_score_short, 0)    BETWEEN -100 AND 100
+    AND COALESCE(sentiment_score_medium, 0)  BETWEEN -100 AND 100 AND COALESCE(sentiment_score_long, 0)     BETWEEN -100 AND 100)
+);
+CREATE INDEX IF NOT EXISTS stock_score_daily_date_idx ON stock_score_daily (score_date);
+
+CREATE TABLE IF NOT EXISTS symbol_listing_events (
+    id            bigserial   PRIMARY KEY,
+    stock_symbol  text        NOT NULL,
+    event_date    date        NOT NULL,
+    event_type    text        NOT NULL,
+    source        text        NOT NULL,
+    detail        text        NULL,
+    detected_at   timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT symbol_listing_events_type_chk CHECK (event_type IN ('not_in_listing','delisted','suspended','symbol_changed')),
+    CONSTRAINT symbol_listing_events_uq UNIQUE (stock_symbol, event_type, event_date)
+);
+
+ALTER TABLE nifty_index_candles    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE stock_score_daily      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE symbol_listing_events  ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON nifty_index_candles, stock_score_daily, symbol_listing_events FROM anon, authenticated;
+```
+
+**Verification after applying:** query `information_schema.role_table_grants` to confirm no grant to `anon`/`authenticated` on the three tables. **Deployment order:** apply on staging, deploy the code to staging, run `scripts/backfill_nifty_index.py` and the verification; production follows the staging-to-main pull request (DDL first). Until the code is deployed the tables are inert. The DDL above for the probability programme tables is deliberately not written yet (see the summary table above).
 
 ### Ask AI rebuild (2026-12-19, `spec/capabilities/ask-ai-chatbot.md`, `ask-ai-query-log.md`) — manual DDL, **NOT YET APPLIED; spec only**
 
@@ -643,8 +766,9 @@ REVOKE ALL ON v_chat_top_stocks, v_chat_unanswered, v_chat_fallback_rate, v_chat
 - `SymbolMapping.company_name`/`aliases` are written only by `scripts/sync_company_names.py` (manual, ~monthly; never by the cron or request-serving code) and are read by `GET /stocks/search-index` and `GET /stocks/search`.
 - **Split batch (Part 2 step 5, spec'd):** Job A (`15 10 * * 1-5` UTC) writes `StockCandle`, `StockHistoricalScore`, `StockIndicatorValue`, `StockScore.technical_*`/`technical_computed_at`/`technical_status`; Job B (`15 11 * * 1-5` UTC) writes `StockScore` safety/sentiment/overall/`data_status`/`computed_at`, `StockFundamental`, `StockNews`, `ApiUsage`, `SymbolMapping.last_news_check`, then alerts/filings. Both write their own `BatchRun` row (retained indefinitely — one row per job per trading day, ~500 rows/year; no pruning planned). Technical computation reads only a warm-up tail of daily candles plus an in-database monthly aggregate (never writes past dates — `StockHistoricalScore` stays append-only).
 - **Price adjustment (spec'd 2026-12-19, not built):** `StockCandle` rows stay as stored and are never rewritten by it. `CorporateAction` rows are written only by the daily batch itself (the NSE sync stage, the per-stock seam evaluation and the unexplained-move detector) and by `scripts/sync_corporate_actions.py` (the same stage, for the one-time 2016 backfill); no human edits or approves rows, nothing in the request path writes them, rows are never deleted, and statuses are re-evaluated every run. For a stock with an applied action whose adjustment changed (`rescored_at IS NULL`) the batch additionally rewrites that stock's `StockIndicatorValue` rows and its `StockHistoricalScore` rows — an audited per-stock exception to append-only, approved by the user 2026-12-19 (Sai Krishna still reviews it in the PR), with the replaced values copied to `HistoricalScoreRestatement` first. `SymbolMapping.instrument_type`/`training_eligible` are written only by `classify_instruments.py`.
+- **Data foundations (spec'd 2026-12-20, not built):** `NiftyIndexCandle` is written by the one-time `scripts/backfill_nifty_index.py` and the daily batch's `nifty_sync` stage (idempotent upsert); `StockScoreDaily` by the batch's last stage `score_snapshot` (a set-based copy of `stock_scores`, once per run date, never touching an earlier date, not written in `rescore_pending` mode); `SymbolListingEvent` by the manual `scripts/sync_listing_status.py`. Retention: none for the first two (revisit at 1 GB); events are append-only. No request-serving code writes them.
 - `PortfolioHolding`, `Alert`, `UserDevice` are written directly by user-facing API requests (`portfolio.py`, `alerts.py`).
-- Nothing in this schema is currently archived or time-boxed — historical tables (`StockHistoricalScore`) grow unbounded.
+- Nothing in this schema is currently archived or time-boxed — historical tables (`StockHistoricalScore`, and from Phase 1 `StockScoreDaily`, about 610,000 rows a year) grow unbounded.
 
 ## Sensitive Data
 

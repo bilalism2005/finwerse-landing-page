@@ -257,10 +257,10 @@ def facts_for_scores(sym, s, m, lo):
 
 v = templates.verdict_line
 check("three Red scores: 'all three periods read weak (Red band)' with the scores", v(facts_for_scores("X", 10, 20, 30), "X", "Xco", ["short", "medium", "long"]) == "Xco: all three periods read weak (Red band): Short 10, Medium 20, Long 30.")
-check("three Amber", v(facts_for_scores("X", 45, 50, 60), "X", "Xco", ["short", "medium", "long"]) == "Xco: all three periods read middling (Amber band): Short 45, Medium 50, Long 60.")
+check("three Amber", v(facts_for_scores("X", 45, 50, 60), "X", "Xco", ["short", "medium", "long"]) == "Xco: all three periods read okayish (Amber band): Short 45, Medium 50, Long 60.")
 check("three Green", v(facts_for_scores("X", 70, 80, 90), "X", "Xco", ["short", "medium", "long"]) == "Xco: all three periods read strong (Green band): Short 70, Medium 80, Long 90.")
 check("mixed bands name each period's band with its score", v(facts_for_scores("X", 10, 50, 60), "X", "Xco", ["short", "medium", "long"]) == "Xco: mixed readings by band: Short Red (10), Medium Amber (50), Long Amber (60).")
-check("one stated period gives that period only", v(facts_for_scores("X", 10, 50, 70), "X", "Xco", ["medium"]) == "Xco: the Medium period reads middling (Amber band): 50.")
+check("one stated period gives that period only", v(facts_for_scores("X", 10, 50, 70), "X", "Xco", ["medium"]) == "Xco: the Medium period reads okayish (Amber band): 50.")
 check("two stated periods, same band: 'both periods'", v(facts_for_scores("X", 10, 20, 70), "X", "Xco", ["short", "medium"]) == "Xco: both periods read weak (Red band): Short 10, Medium 20.")
 check("edges: 40 is Amber, 65 is Amber, 66 is Green, 39.9 is Red", [templates.score_band_word(x) for x in (40, 65, 66, 39.9)] == ["Amber", "Amber", "Green", "Red"])
 check("a missing or under-review score gives no verdict (never a guess)", v([sfact("X", "short", None, status="missing")], "X", "Xco", ["short"]) is None and v([sfact("X", "short", 50, status="under_review")], "X", "Xco", ["short"]) is None)
@@ -272,12 +272,12 @@ check("several stocks: one verdict line each, first", out.split("\n")[0].startsw
 out = templates.safe_template(facts_for_scores("X", 10, 50, 60), {"X": "Xco"}, [])
 lines = out.split("\n")
 check("safe template: the verdict first, then at most 3 short points each with its meaning, then the failure line and the limits", lines[0].startswith("Xco: mixed readings by band")
-      and sum(1 for ln in lines if ln.startswith("- ")) <= 3 and all("band" in ln for ln in lines if ln.startswith("- ")) and templates.prompts.SAFE_TEMPLATE_INTRO in lines and "not a recommendation" in out)
+      and sum(1 for ln in lines if ln.startswith("- ")) <= 3 and all("band" in ln for ln in lines if ln.startswith("- ")) and templates.prompts.SAFE_TEMPLATE_INTRO in lines and "not advice" in out)
 dq = templates.safe_template(facts_for_scores("X", 10, 50, 60), {"X": "Xco"}, [], intents=["decision_question"])
 check("the decision variant keeps its note and failure line as lines 1 and 2, then adds the verdict", dq.split("\n")[0].startswith("Ask AI cannot advise") and dq.split("\n")[1] == prompts.SAFE_TEMPLATE_INTRO and dq.split("\n")[2].startswith("Xco: mixed readings"))
 fc = templates.safe_template(facts_for_scores("X", 10, 50, 60), {"X": "Xco"}, [], horizon={"buckets": ["medium"], "source": "user_words"}, asks_forecast=True)
 check("a chance question: the fixed 'cannot forecast' sentence first, then the stated period's verdict",
-      fc.split("\n")[0] == templates.FORECAST_SENTENCE and fc.split("\n")[1].startswith("Xco: the Medium period reads middling (Amber band): 50.") and "probability scores are not available yet" in fc.split("\n")[0])
+      fc.split("\n")[0] == templates.FORECAST_SENTENCE and fc.split("\n")[1].startswith("Xco: the Medium period reads okayish (Amber band): 50.") and "probability scores" in fc.split("\n")[0])
 busy = templates.safe_template(facts_for_scores("X", 10, 50, 60), {"X": "Xco"}, [], model_busy=True)
 check("a rate-limit failure adds the one busy line; without it the line is absent", templates.BUSY_LINE in busy.split("\n") and templates.BUSY_LINE not in out)
 check("no verdict score, no list of bare numbers: with only a price fact the old first-fact lead is used",
@@ -293,7 +293,7 @@ txt, rec = text_of(evs), last(deps)
 print("   >>", txt.replace("\n", " / ")[:420])
 check("rate-limited writer on a chance question: only RELIANCE, the safe template, opening with the forecast sentence, then the Medium verdict (30 days = Medium) with its score and band",
       rec["stock_symbols"] == ["RELIANCE"] and rec["safe_template_used"] and txt.startswith(templates.FORECAST_SENTENCE)
-      and "Reliance Industries Limited: the Medium period reads middling (Amber band): 60.2." in txt and "Short" not in txt.split("\n\n")[1].split("\n")[0])
+      and "Reliance Industries Limited reads okayish (Amber band) for the Medium period." in txt and "60.2" in txt and "Reliance Industries Limited: mixed" not in txt)
 check("...and one busy line, no bare dump (first lines are sentences), no banned wording", templates.BUSY_LINE in txt and not find_banned_any_form(txt))
 calls = sum(m.calls for m in deps.models.complex_writer.models) + sum(m.calls for m in deps.models.simple_writer.models)
 check("a rate limit is not retried: one writer call, not two", calls == 1)
@@ -309,7 +309,7 @@ check("writer up: the answer still opens with the fixed forecast sentence (added
 agent, deps, clock = make_agent(router_models=[scripted_router({"how is reliance doing": R(["stock_overview"], ["reliance"])})],
                                 writer_chain=[ScriptedModel("w", lambda r: (_ for _ in ()).throw(RateLimitError("429")))], simple_chain=[ScriptedModel("w2", lambda r: (_ for _ in ()).throw(RateLimitError("429")))])
 txt = text_of(turn(agent, "u_none", "how is reliance doing", "t-fc4"))
-check("an overview with the writer rate-limited starts with the verdict for all three periods, not a bare fact", txt.startswith("Reliance Industries Limited: mixed readings by band: Short Green (74.6), Medium Amber (60.2), Long Red (0)."))
+check("an overview with the writer rate-limited starts with the verdict for all three periods, not a bare fact", txt.startswith("Reliance Industries Limited: mixed: Short reads strong (Green band), Medium reads okayish (Amber band), Long reads weak (Red band)."))
 
 # ---------------------------------------------------------------------------------------------------------- D12 resolver
 print("--- D12: the entity scan on a broad corpus of questions that name no stock")
@@ -512,7 +512,7 @@ rec = last(deps)
 txt = text_of(evs)
 check("the twitter lane unavailable: gap 'unavailable:twitter_unavailable', never a tool_error, never the 'some data could not be read' note",
       any(g["code"] == "unavailable:twitter_unavailable" for g in rec["gaps"]) and not any(g["code"].startswith("tool_error:") for g in rec["gaps"]) and "could not be read" not in txt)
-check("...and the answer says plainly that social-media chatter is not available yet", "Recent social-media chatter is not available yet." in txt)
+check("...and the answer says plainly that social-media chatter is not available yet", "Finwerse cannot show social media talk yet." in txt)
 agent, deps, clock = make_agent(twitter=FakeTwitter(fail_code="twitter_http_500"))
 turn(agent, "u_none", "tell me about tcs", "t-tw2")
 check("an ordinary Twitter failure (HTTP 500) is still a tool_error gap (unchanged)", any(g["code"] == "tool_error:twitter_http_500" for g in last(deps)["gaps"]))
@@ -654,9 +654,9 @@ mutate(router_mod, "is_discovery", lambda *a, **k: False, sc_discovery, "the str
 mutate_graph_source([('elif rr.source == "keyword" and not state.get("prior_ask"):', 'elif False:')], sc_menu, "the fallback buttons card removed (generic text again)")
 mutate(templates, "verdict_line", lambda *a, **k: None, sc_verdict, "the code-built verdict line disabled")
 mutate(templates, "with_forecast_sentence", lambda text: text, sc_forecast_graph, "the fixed forecast sentence not added to a written answer")
-mutate_graph_source([('asks_forecast=bool(state.get("flags", {}).get("asks_forecast")), model_busy=(busy == "rate_limited")', 'asks_forecast=False, model_busy=(busy == "rate_limited")')], sc_forecast_safe,
-                    "the forecast sentence not passed to the safe template")
-mutate_graph_source([('model_busy=(busy == "rate_limited")', 'model_busy=False')], sc_busy, "the rate-limit busy line not passed to the safe template")
+mutate_graph_source([('        if flags.get("asks_forecast"):\n            text = templates.with_forecast_sentence(text)\n        return _with_prefix(state, text)', '        return _with_prefix(state, text)')], sc_forecast_safe,
+                    "the forecast sentence not added to the code-built summary")
+mutate_graph_source([('_assemble(state, resolver, summary, busy_reason == "rate_limited")', '_assemble(state, resolver, summary, False)')], sc_busy, "the rate-limit busy line not passed to the answer assembly")
 mutate(resolver_mod, "is_plain_word", lambda w: False, sc_resolver_fp, "the plain-word filter of the entity scan removed")
 mutate(live_mod.TwitterApiClient, "GONE_TTL_SECONDS", 0.0, sc_twitter, "the 410 skip flag has no lifetime (every call goes to the network)")
 mutate_graph_source([('confirms = [] if (gave_up or state.get("prior_ask")) else [m for m in mentions if m["kind"] == "confirm"]', 'confirms = []')], sc_confirm, "the 'Do you mean ...?' card removed (a loose typo runs silently)")

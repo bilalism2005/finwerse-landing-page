@@ -94,9 +94,34 @@ class ChatService:
             if am is None:
                 return None
             return {"thread_id": str(um[0]), "run_id": str(um[1]), "message_id": str(am.id), "kind": am.kind,
-                    "content": am.content, "payload": am.payload, "outcome": "asked" if am.kind in ("choices", "confirm") else "answered"}
+                    "content": am.content, "payload": self.client_payload(am.payload), "outcome": "asked" if am.kind in ("choices", "confirm") else "answered"}
         finally:
             db.close()
+
+    def find_chip(self, user_id: str, thread_id: str, message_id: str, chip_id: str) -> Optional[Dict[str, Any]]:
+        """The stored chip `{label, intent}` on the caller's own assistant message in the caller's own thread, or None. The intent lives in the
+        message payload (`chip_intents`) and is never returned to a client."""
+        import models
+        db = self._session()
+        try:
+            m = db.execute(select(models.ChatMessage).where(
+                models.ChatMessage.id == message_id, models.ChatMessage.user_id == user_id, models.ChatMessage.thread_id == thread_id,
+                models.ChatMessage.role == "assistant")).scalar_one_or_none()
+            pl = m.payload if m is not None and isinstance(m.payload, dict) else None
+            if not pl:
+                return None
+            chip = next((c for c in pl.get("chips") or [] if c.get("id") == chip_id), None)
+            intent = (pl.get("chip_intents") or {}).get(chip_id)
+            return {"label": chip["label"], "intent": intent} if chip and isinstance(intent, dict) else None
+        finally:
+            db.close()
+
+    @staticmethod
+    def client_payload(payload: Any) -> Any:
+        """A stored payload as a client may see it: the server-side chip intents are removed."""
+        if isinstance(payload, dict) and "chip_intents" in payload:
+            return {k: v for k, v in payload.items() if k != "chip_intents"}
+        return payload
 
     # ============================================================== threads
     def list_threads(self, user_id: str, limit: int = 20, cursor: Optional[str] = None) -> Dict[str, Any]:
@@ -157,7 +182,7 @@ class ChatService:
             newest = db.execute(select(models.ChatMessage).where(models.ChatMessage.thread_id == thread_id, models.ChatMessage.user_id == user_id).order_by(
                 models.ChatMessage.created_at.desc(), models.ChatMessage.id.desc()).limit(1)).scalar_one_or_none()
             return {"id": str(t.id), "title": t.title,
-                    "messages": [{"id": str(m.id), "role": m.role, "kind": m.kind, "content": m.content, "payload": m.payload,
+                    "messages": [{"id": str(m.id), "role": m.role, "kind": m.kind, "content": m.content, "payload": self.client_payload(m.payload),
                                   "created_at": m.created_at.isoformat(), "feedback": fb.get(str(m.id))} for m in page],
                     "pending": self._pending(newest, self._clock()),
                     "next_before": _enc(page[0].created_at, str(page[0].id)) if more and page else None}

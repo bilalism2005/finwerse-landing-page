@@ -23,6 +23,14 @@ def assistant_message_id(run_id: str, kind: str = "answer") -> str:
     return str(uuid.uuid5(_MESSAGE_NS, f"{run_id}:{'choices' if kind in ('choices', 'confirm') else 'answer'}"))
 
 
+def context_text(content: Any, payload: Any) -> str:
+    """What the router, the writer window and the rolling summary read of an earlier assistant message: for a v3 answer only its summary prose,
+    never the block texts (they hold numbers and, for news, third-party headlines). Older messages are read as stored."""
+    if isinstance(payload, dict) and payload.get("v") == 3 and isinstance(payload.get("prose"), dict):
+        return str(payload["prose"].get("summary") or "")
+    return content or ""
+
+
 @dataclass
 class ThreadContext:
     summary: str = ""
@@ -80,7 +88,7 @@ class InMemoryContextStore:
         t = self._threads.setdefault(key, ThreadContext())
         self._seq += 2
         t.messages.append({"id": f"m{self._seq - 1}", "role": "user", "text": record["user_message"]})
-        t.messages.append({"id": f"m{self._seq}", "role": "assistant", "text": record["answer"]})
+        t.messages.append({"id": f"m{self._seq}", "role": "assistant", "text": context_text(record["answer"], record.get("payload"))})
         if record.get("entity_memory"):
             t.entity_memory = record["entity_memory"]
 

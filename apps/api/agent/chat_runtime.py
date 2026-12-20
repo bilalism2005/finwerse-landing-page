@@ -59,7 +59,7 @@ class ChatRuntime:
         self._tasks: Set[asyncio.Task] = set()
 
     # ------------------------------------------------------------------ replay (no agent, nothing written)
-    def replay(self, stored: Dict[str, Any]) -> TurnHandle:
+    def replay(self, stored: Dict[str, Any], blocks_v: int = 0) -> TurnHandle:
         q: asyncio.Queue = asyncio.Queue()
         seq = iter(range(1, 10_000))
         thread_id, run_id = stored["thread_id"], stored["run_id"]
@@ -72,6 +72,25 @@ class ChatRuntime:
         if stored.get("kind") == "choices" and stored.get("payload"):
             q.put_nowait(events.stamp(events.choices({**stored["payload"]}), next(seq)))
             outcome = "asked"
+        elif isinstance(stored.get("payload"), dict) and stored["payload"].get("v") == 3:
+            pl = stored["payload"]
+            pr = pl.get("prose") or {}
+            if blocks_v >= 1:           # a client that knows blocks: the stored parts, blocks and chips, in the live order
+                summary = (pr.get("summary") or "") + (("\n\n" + pr["advice"]) if pr.get("advice") else "")
+                for piece in events.chunk_text(summary):
+                    q.put_nowait(events.stamp(events.token(piece, "summary"), next(seq)))
+                if pl.get("blocks"):
+                    q.put_nowait(events.stamp(events.blocks(pl["blocks"]), next(seq)))
+                tail = "\n\n".join(x for x in (pr.get("meaning"), pr.get("limits")) if x)
+                for piece in events.chunk_text(tail) if tail else []:
+                    q.put_nowait(events.stamp(events.token(piece, "meaning"), next(seq)))
+                if pl.get("chips"):
+                    q.put_nowait(events.stamp(events.chips(pl["chips"]), next(seq)))
+            else:                       # an older client: the complete plain version, then the chips as one plain line
+                line = ("You can also ask: " + "; ".join(c["label"] for c in pl.get("chips") or []) + ".") if pl.get("chips") else ""
+                for piece in events.chunk_text("\n\n".join(x for x in ((stored.get("content") or ""), line) if x)):
+                    q.put_nowait(events.stamp(events.token(piece), next(seq)))
+            outcome = "answered"
         else:
             for piece in events.chunk_text(stored.get("content") or ""):
                 q.put_nowait(events.stamp(events.token(piece), next(seq)))
@@ -80,19 +99,22 @@ class ChatRuntime:
         q.put_nowait(None)
         return TurnHandle(thread_id, run_id, q)
 
-    def decision_stream(self, thread_id: str, run_id: str, text: str, outcome: str, message_id: str) -> TurnHandle:
-        """The answer to a tap on a confirmation card: the result sentence as tokens, then done. No agent runs."""
+    def decision_stream(self, thread_id: str, run_id: str, text: str, outcome: str, message_id: str, chips: Optional[List[Dict[str, Any]]] = None) -> TurnHandle:
+        """The answer to a tap on a confirmation card: the result sentence as tokens, then (for a client that declared blocks_v) the follow-up chips,
+        then done. No agent runs."""
         q: asyncio.Queue = asyncio.Queue()
         seq = iter(range(1, 10_000))
         for piece in events.chunk_text(text):
             q.put_nowait(events.stamp(events.token(piece), next(seq)))
+        if chips:
+            q.put_nowait(events.stamp(events.chips(chips), next(seq)))
         q.put_nowait(events.stamp(events.done(run_id, thread_id, message_id, outcome, None), next(seq)))
         q.put_nowait(None)
         return TurnHandle(thread_id, run_id, q)
 
     # ------------------------------------------------------------------ a real turn
     async def start(self, adm: Admission, user_id: str, message: Optional[str], client_message_id: str, resume: Optional[Dict[str, Any]],
-                    thread_supplied: bool) -> TurnHandle:
+                    thread_supplied: bool, blocks_v: int = 0) -> TurnHandle:
         thread_id = adm.thread_id
         run_id = str(uuid.uuid4())
         if resume is not None or thread_supplied:
@@ -103,7 +125,8 @@ class ChatRuntime:
                     run_id = peeked["run_id"]
             except Exception as e:   # noqa: BLE001
                 logger.warning("peek failed (%s); using a new run id", type(e).__name__)
-        req = TurnRequest(user_id=user_id, message=message, thread_id=thread_id, client_message_id=client_message_id, resume=resume, run_id=run_id)
+        req = TurnRequest(user_id=user_id, message=message, thread_id=thread_id, client_message_id=client_message_id, resume=resume, run_id=run_id,
+                          blocks_v=blocks_v, chip_intent=(adm.chip or {}).get("intent"))
         q: asyncio.Queue = asyncio.Queue()
         task = asyncio.create_task(self._pump(req, adm, q))
         self._tasks.add(task)
@@ -204,6 +227,9 @@ class DataAdapter:
 
     async def thread_owner(self, thread_id: str):
         return await asyncio.to_thread(self._s.thread_owner, thread_id)
+
+    async def find_chip(self, user_id: str, thread_id: str, message_id: str, chip_id: str):
+        return await asyncio.to_thread(self._s.find_chip, user_id, thread_id, message_id, chip_id)
 
 
 _runtime: Optional[ChatRuntime] = None

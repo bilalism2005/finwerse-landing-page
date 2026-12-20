@@ -69,7 +69,7 @@ class ChatEvent:
         return f"event: {self.event}\ndata: {json.dumps(self.data, ensure_ascii=False, separators=(',', ':'))}\n\n"
 
 
-EVENT_TYPES = ("token", "tool_status", "choices", "confirm", "done", "error")
+EVENT_TYPES = ("token", "tool_status", "choices", "confirm", "done", "error", "blocks", "chips")
 
 
 def gap(code: str, tool: Optional[str] = None, symbol: Optional[str] = None, detail: str = "") -> Dict[str, Any]:

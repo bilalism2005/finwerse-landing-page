@@ -583,7 +583,7 @@ clk0 = Clk(datetime(2026, 12, 19, 5, 30, tzinfo=UTC))
 client, angel, clk_q, br = make_quote_client(clk0)
 angel.ltp, angel.close, angel.feed_time = 3555.5, 3520.0, "19-Dec-2026 11:00:00"
 evs, agent, deps = agent_run("u_none", "price of TCS", repo=FakeRepository(world=stale_world), clock=clk0, live_quote=client)
-check("a STALE stored price: the price tool's fallback fetches the live Angel One quote and the answer says it is live", last_rec(deps)["fallbacks_used"][0]["final"] == "recovered" and "Rs 3,555.50" in text_of(evs) and "live quote" in text_of(evs).lower() and len(angel.quotes()) == 1)
+check("a STALE stored price: the price tool's fallback fetches the live Angel One quote and the answer says it is live", last_rec(deps)["fallbacks_used"][0]["final"] == "recovered" and "3,555.50 rupees" in text_of(evs) and "live quote" in text_of(evs).lower() and len(angel.quotes()) == 1)
 rows = [("NOCANDLE", "NOCANDLE LIMITED", "[]", 1)]
 client, angel, clk_q, br = make_quote_client(Clk(datetime(2026, 12, 19, 5, 30, tzinfo=UTC)))
 client._lookup = lambda s: "777"
@@ -592,7 +592,7 @@ check("a MISSING stored candle: the live quote is used", last_rec(deps)["fallbac
 client, angel, clk_q, br = make_quote_client(Clk(datetime(2026, 12, 19, 5, 30, tzinfo=UTC)))
 angel.quote_status = 500
 evs, agent, deps = agent_run("u_none", "price of TCS", repo=FakeRepository(world=stale_world), live_quote=client)
-check("live quote fails: the last stored price is shown with its date and the failure is labelled (never a guess)", "last stored price" in text_of(evs) and "2026-11-" in text_of(evs) and last_rec(deps)["fallbacks_used"][0]["tried"][0]["reason"] == "angel_http_error")
+check("live quote fails: the last stored price is shown with its date and the failure is labelled (never a guess)", "last stored price" in text_of(evs) and "Nov 2026" in text_of(evs) and last_rec(deps)["fallbacks_used"][0]["tried"][0]["reason"] == "angel_http_error")
 client, angel, clk_q, br = make_quote_client(Clk(datetime(2026, 12, 19, 5, 30, tzinfo=UTC)))
 angel.delay = 1.0
 old_cap = config.LIVE_FALLBACK_CAP_FAST_SECONDS
@@ -602,7 +602,7 @@ config.LIVE_FALLBACK_CAP_FAST_SECONDS = old_cap
 check("the price fast path abandons a slow live quote at the fast cap and answers from stored data", last_rec(deps)["fallbacks_used"][0]["tried"][0]["reason"] == "timeout" and "last stored price" in text_of(evs))
 lq = FakeLiveQuote()
 evs, agent, deps = agent_run("u_none", "price of TCS", live_quote=lq)
-check("a current stored candle: the live quote client is not called", lq.calls == 0 and "Rs 3,520.00" in text_of(evs))
+check("a current stored candle: the live quote client is not called", lq.calls == 0 and "3,520.00 rupees" in text_of(evs))
 
 queue = NoopWriteBackQueue()
 news_api = FakeIndianApi()
@@ -850,11 +850,11 @@ simple_writer = ScriptedModel("fake-simple", lambda req: grounded_draft(req.meta
 clock = FakeClock()
 store = InMemoryContextStore(clock)
 summarizer = Summarizer(ModelChain([summ_model]), store)
-agent, deps, _ = make_agent(simple_chain=[simple_writer], clock=clock, store=store, summarizer=summarizer)
+agent, deps, _ = make_agent(writer_chain=[simple_writer], clock=clock, store=store, summarizer=summarizer)
 
 
 def turn(i):
-    return run(collect(agent, user_id="u_s", message="news on RELIANCE", thread_id="thr-sum", client_message_id=f"cm-{i}"))
+    return run(collect(agent, user_id="u_s", message="tell me about RELIANCE", thread_id="thr-sum", client_message_id=f"cm-{i}"))
 
 
 for i in range(1, 12):
@@ -968,19 +968,18 @@ check("'was my trade in SBIN a good one?': a single closed trade in it needs no 
       not any(e.event == "choices" for e in evs) and "Flagged as an impulse trade" in imp["verdict"]["value"] and imp["avoidable_cost"]["value"] == 1450.0
       and tf["gain_loss_rs"]["value"] == -800.0 and tf["gain_loss_pct"]["value"] == -8.89 and tf["days_held"]["value"] == 92 and tf["holding_bucket"]["value"] == "Medium"
       and tf["purchase_date"]["value"] == "2026-06-01" and tf["sale_date"]["value"] == "2026-09-01" and "profit" not in imp)
-check("... the answer explains the verdict with the real numbers and no trading-instruction wording", "Impulse Analyzer" in text_of(evs) and "Rs 1,450.00" in text_of(evs) and not find_banned_wording(text_of(evs), [], "was my trade in SBIN a good one?"))
+check("... the answer explains the verdict with the real numbers and no trading-instruction wording", "Impulse Analyzer" in text_of(evs) and "1,450.00 rupees" in text_of(evs) and not find_banned_wording(text_of(evs), [], "was my trade in SBIN a good one?"))
 check("... the analysis facts name what 'good' means here: the fixed score levels 80 and -80, and the facts avoid the word forms the wording rule bans",
       imp["good_purchase_level"]["value"] == 80 and imp["good_sale_level"]["value"] == -80 and not any(find_banned_any_form(f["label"]) for f in rec["facts"]))
-check("... the writer is told what the trade facts are and what the analyzer does and does not mean (notes in the prompt), the 'profit is not analysed' note is gone, and the run used the complex writer",
-      any("closed trades" in n for n in deps.models.complex_writer.models[0].requests[-1].meta["notes"]) and any("Impulse Analyzer" in n for n in deps.models.complex_writer.models[0].requests[-1].meta["notes"])
-      and not any("not analysed" in n or "profit-making trade" in n for n in deps.models.complex_writer.models[0].requests[-1].meta["notes"]))
+check("v3: the trade review is built in code (a trade_card block with the analyzer's verdict and cost, no writer call), and the old 'profit is not analysed' sentence is gone",
+      not any(m.get("role") == "writer" for m in rec["models"]) and "Impulse Analyzer result" in text_of(evs) and "only looks at losing trades" not in text_of(evs))
 evs, agent, deps = agent_run("u_loss", "review my trades", thread="tr3")
 check("a closed trade with no stored score history says so as a labelled result, not a guess", "no stored score history" in text_of(evs) and "impulse" in {t["tool"] for t in last_rec(deps)["tools_used"]})
 evs, agent, deps = agent_run("u_sold", "was my trade in INFY a good one?", thread="tr4")
 rec = last_rec(deps)
 check("a profitable closed trade (D2) IS reviewed: its dates, days held and gain in percent come back as facts; the Impulse Analyzer is not run for it and no 'not analysed' sentence appears",
       any(f["tool"] == "trade_facts" and f["field"] == "gain_loss_pct" and f["value"] == 10.0 for f in rec["facts"]) and not any(f["tool"] == "impulse" for f in rec["facts"])
-      and "only looks at losing trades" not in text_of(evs) and "gain or loss of 10%" in text_of(evs))
+      and "only looks at losing trades" not in text_of(evs) and "gain of 750.00 rupees (10.0 percent)" in text_of(evs))
 agent_x, deps_x, _ = make_agent()
 env_x = deps_x.tool_env
 res_other = run(tool_impulse(env_x, symbol="SBIN", trade_id="l1", user_id="u_none"))
@@ -1004,7 +1003,7 @@ lq = FakeLiveQuote(price=24350.5, prev_close=24280.0, clock=FakeClock())
 evs, agent, deps = agent_run("u_none", "how is the market today", live_quote=lq)
 rec = last_rec(deps)
 check("market: the Nifty 50 level from the live quote (requested by the index key), with the date, change and an explanation; no history, so a labelled gap",
-      lq.calls == 1 and "Nifty 50 last traded at 24,350.50 points as of 2026-12-19" in text_of(evs) and "up 0.29%" in text_of(evs) and any(g["code"] == "nifty_history_not_stored" for g in rec["gaps"])
+      lq.calls == 1 and "The Nifty 50 is up on the day." in text_of(evs) and "24,350.50 points, up 0.3 percent on the day, as of 19 Dec 2026" in text_of(evs) and any(g["code"] == "nifty_history_not_stored" for g in rec["gaps"])
       and "does not store Nifty 50 history" in text_of(evs) and rec["outcome"] == "partial")
 check("market: facts carry the level, previous close and change with source live:angel_one", {f["field"] for f in rec["facts"] if f["tool"] == "market"} == {"level", "prev_close", "change_pct"} and all(f["source"] == "live:angel_one" for f in rec["facts"] if f["tool"] == "market"))
 evs, agent, deps = agent_run("u_none", "how is the market today", live_quote=FakeLiveQuote(fail_code="circuit_open"))
@@ -1029,11 +1028,11 @@ check("education with no card at all: says it has no explanation and logs the mi
 evs, agent, deps = agent_run("u_none", "highest scores today")
 txt = text_of(evs)
 rec = last_rec(deps)
-check("highest scores: headed 'not recommendations', all three holding periods, as-of date, stored scores, no model call", "Highest Finwerse scores, not recommendations" in txt and all(h in txt for h in ("Short holding period", "Medium holding period", "Long holding period")) and "2026-12-18" in txt
+check("highest scores: headed 'not recommendations', all three holding periods, as-of date, stored scores, no model call", "Highest Finwerse scores, not recommendations" in txt and all(h in txt for h in ("Short: 1.", "Medium: 1.", "Long: 1.")) and "18 Dec 2026" in txt
       and not any(m.get("role") == "writer" for m in rec["models"]) and {f["source"] for f in rec["facts"] if f["tool"] == "ranked"} == {"stock_scores"})
 check("... restricted to liquid, training-eligible stocks: the ETF, the thinly traded stock and the stock under review are left out", not any(s in txt for s in ("GOLDETF", "THINCO", "SPLITCO", "NEWCO")) and "TCS" in txt)
 check("... descriptive wording only: starts with the fixed 'cannot pick a single best stock' sentence (D1), no banned word, each score has its band in words, and it says probability scores are not available yet",
-      txt.startswith("Ask AI cannot pick a single best stock;") and txt.lower().count("best") == 1 and not find_banned_wording(txt, [], "highest scores today") and "Green band" in txt and "Amber band" in txt and "probability scores are not available yet" in txt)
+      txt.startswith("Ask AI cannot pick a single best stock.") and txt.lower().count("best") == 1 and not find_banned_wording(txt, [], "highest scores today") and "green band" in txt and "amber band" in txt and "no probability scores yet" in txt)
 rows_short = [f for f in rec["facts"] if f["tool"] == "ranked" and f["field"] == "overall_score_short"]
 check("... ranked by today's stored overall score, highest first, at most 5 per period", [f["symbol"] for f in rows_short][:2] == ["TCS", "RELIANCE"] and len(rows_short) <= config.RANKED_LIST_SIZE == 5 and [f["value"] for f in rows_short] == sorted([f["value"] for f in rows_short], reverse=True))
 evs, agent, deps = agent_run("u_none", "top stocks for the long term")
@@ -1112,7 +1111,7 @@ check("a hanging tool is cut at the step timeout: a labelled timeout gap and the
 evs, agent, deps = agent_run("u_loss", "was my trade in SBIN a good one?", repo=FakeRepository(delay=0.4), thread="slow-trade")
 graph_mod.STEP_TIMEOUT_SECONDS = old_timeout
 check("a hanging trade review is a labelled timeout gap and a plain message, not a crash or an invented verdict",
-      evs[-1].event == "done" and "could not be completed" in text_of(evs) and any(g["code"] == "tool_error:timeout" for g in last_rec(deps)["gaps"]))
+      evs[-1].event == "done" and "could not be read" in text_of(evs) and any(g["code"] == "tool_error:timeout" for g in last_rec(deps)["gaps"]))
 old_fast = config.LIVE_FALLBACK_CAP_FAST_SECONDS
 config.LIVE_FALLBACK_CAP_FAST_SECONDS = 0.05
 evs, agent, deps = agent_run("u_none", "how is the market today", live_quote=FakeLiveQuote(delay=1.0))

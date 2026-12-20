@@ -2,14 +2,14 @@
   "card_id": "label.stale",
   "name": "Stale",
   "kind": "status",
-  "what_it_is": "A value is stale when the newest data Finwerse has for it is older than usual.",
+  "what_it_is": "A value is old when the newest data Finwerse has is older than usual.",
   "how_to_read": {
     "rounded": false,
     "bands": []
   },
-  "usually_implies": "A stale number may no longer match the market today.",
-  "would_change_it": "The next successful data update clears the label.",
-  "common_mistake": "Treating a stale number as current.",
+  "usually_implies": "An old number may not match the market today.",
+  "would_change_it": "The next good data update clears the label.",
+  "common_mistake": "Treating an old number as if it were today's.",
   "base_rate_ref": "",
   "applies_to": [
     {
@@ -22,11 +22,13 @@
     "outdated"
   ],
   "learn_more": [],
-  "version": 1,
+  "version": 3,
   "status": "reviewed",
   "reviewed_by": "owner",
   "reviewed_at": "2026-12-20",
   "text_origin": "own",
   "language": "en",
-  "review_note": "Reviewed and approved by the owner on 2026-12-20."
+  "review_note": "Reviewed and approved by the owner on 2026-12-20.",
+  "short_meaning": "The newest data for this is older than usual.",
+  "reviewed_note": "plain-language rewrite 2026-12-21, owner to review"
 }

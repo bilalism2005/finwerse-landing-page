@@ -29,12 +29,12 @@ LABEL_ADD_A = "Add a trade"
 LABEL_RECORD_SALE = "Record the sale"
 LABEL_NEVER_MIND = "Never mind"
 
-NO_SOLD_TRADES = ("You have no closed trades saved yet, so I have nothing to analyse. "
-                  "I can analyse only trades that are saved in your portfolio.")
-TRADE_NOT_FOUND = ("I do not have a closed trade like that saved in your portfolio, so I cannot analyse it. "
-                   "I can analyse only trades that are saved in your portfolio.")
-PURCHASE_ONLY = ("A trade can be analysed once it has been closed with a sale, and what you described is a purchase only. "
-                 "I can record the purchase in your portfolio instead.")
+NO_SOLD_TRADES = ("You have no closed trades saved yet, so there is nothing to look at. "
+                  "I can only look at trades saved in your portfolio.")
+TRADE_NOT_FOUND = ("I could not find a closed trade like that in your portfolio. "
+                   "I can only look at trades saved there.")
+PURCHASE_ONLY = ("A trade can be looked at once it is closed with a sale. You only told me about a purchase. "
+                 "I can save the purchase in your portfolio instead.")
 ALREADY_SAVED = A.ALREADY_SAVED_TEXT
 
 STATEMENT_VALUES = ("none", "past_sale", "past_purchase")

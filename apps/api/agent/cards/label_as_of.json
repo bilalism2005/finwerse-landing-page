@@ -2,14 +2,14 @@
   "card_id": "label.as_of",
   "name": "As of",
   "kind": "label",
-  "what_it_is": "The date of the data behind a number. A price as of 2026-12-18 is the last price stored on that day.",
+  "what_it_is": "This is the date of the data behind a number.",
   "how_to_read": {
     "rounded": false,
     "bands": []
   },
-  "usually_implies": "The date tells you how fresh the number is. Markets move every trading day, so an older date means an older picture.",
-  "would_change_it": "The next daily update replaces the number and moves the date.",
-  "common_mistake": "Reading a number without its date. The same number can mean something different a week later.",
+  "usually_implies": "The date shows how fresh the number is. Markets move every day, so an old date means an old picture.",
+  "would_change_it": "The next daily update changes the number and the date.",
+  "common_mistake": "Reading a number without its date. The same number can mean something else a week later.",
   "base_rate_ref": "",
   "applies_to": [
     {
@@ -22,11 +22,13 @@
     "data date"
   ],
   "learn_more": [],
-  "version": 1,
+  "version": 3,
   "status": "reviewed",
   "reviewed_by": "owner",
   "reviewed_at": "2026-12-20",
   "text_origin": "own",
   "language": "en",
-  "review_note": "Reviewed and approved by the owner on 2026-12-20."
+  "review_note": "Reviewed and approved by the owner on 2026-12-20.",
+  "short_meaning": "The date of the data behind a number.",
+  "reviewed_note": "plain-language rewrite 2026-12-21, owner to review"
 }

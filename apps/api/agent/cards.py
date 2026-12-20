@@ -56,9 +56,10 @@ class Card:
         return self.raw["how_to_read"].get("bands", [])
 
     def all_text(self) -> str:
-        parts = [self.raw.get(f, "") or "" for f in TEXT_FIELDS]
+        parts = [self.raw.get(f, "") or "" for f in TEXT_FIELDS] + [self.raw.get("short_meaning", "") or ""]
         for b in self.bands:
             parts.append(b.get("reading", ""))
+            parts.append(b.get("plain_reading", "") or "")
             parts.append(b.get("range_text", ""))
         parts.extend(self.raw.get("aliases", []))
         return "\n".join(parts)
@@ -225,6 +226,8 @@ class CardLibrary:
                 "what_it_is": card.raw["what_it_is"], "usually_implies": card.raw["usually_implies"],
                 "would_change_it": card.raw["would_change_it"], "common_mistake": card.raw["common_mistake"],
                 "bands": [{"band_id": b.get("band_id"), "range_text": b.get("range_text", "")} for b in card.bands],
+                "short_meaning": card.raw.get("short_meaning", ""),
+                "plain_readings": {b.get("band_id"): b.get("plain_reading", "") for b in card.bands if b.get("plain_reading")},
                 "fact_readings": [],
             })
             if fact is not None:

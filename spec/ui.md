@@ -661,6 +661,8 @@ Auth group (`(auth)/login` — **added to the redesign 2026-08-25**, full spec b
 
 **Purpose.** An assistant answer reads in 2 to 3 seconds: the conclusion first, the numbers as visual blocks in order of importance, then what they mean, then what to tap next. Contract: `spec/api.md` -> "Answer experience v3"; block data contracts and the ordering rule: `spec/agent.md` 15.3 and 15.4; behaviour: `spec/capabilities/ask-ai-chatbot.md` rules 10j-10p and section E2. The client sends `blocks_v: 1` on every `/chat/stream` request. `apps/web` is not touched. Tokens by **role name** from the Design System (Text primary/secondary/tertiary, elevated and secondary surface, divider, Positive, Warning, Negative, accent); no hard-coded colours or sizes. `/design-review` applies to the build.
 
+**Wording (owner, 2026-12-21):** all text is plain, beginner-level English; the middle band label is "Okayish" (Weak / Okayish / Strong); the label text comes from the server and is shown as received.
+
 **Answer layout, top to bottom, in one assistant message:**
 1. **Summary** (the `token` events with `part = summary`): body text, Text primary; the first sentence is the answer. The fixed not-advice line follows in Text secondary, smaller, directly under it (no icon, no border).
 2. **Blocks** (the `blocks` event), in the order received (the server's importance order; the client never re-sorts). Each block is an elevated-surface card with: a title row (title in the section-title style; a status word "Under review" or "Older than usual" in Warning style plus text when the block's `status` is not `fresh`), the **caption** in Text secondary (what it shows, how to read it), the body, and a footer line "As of 18 Dec 2026" in Text tertiary.
@@ -671,7 +673,7 @@ Auth group (`(auth)/login` — **added to the redesign 2026-08-25**, full spec b
 **Components (new, `apps/mobile/src/components/chat/blocks/`; one component per type, all pure functions of the block `data`):**
 | Block | Visual |
 |---|---|
-| `score_strip` | Three pills in a row (Short, Medium, Long), each: period name, the score in large type, a band-coloured fill or ring, and the band label text beneath ("Weak", "Middling", "Strong", "No score yet"). The highlighted period has a stronger outline. A missing score shows "No score yet", unbanded, in the empty-score style of the Home screen |
+| `score_strip` | Three pills in a row (Short, Medium, Long), each: period name, the score in large type, a band-coloured fill or ring, and the band label text beneath ("Weak", "Okayish", "Strong", "No score yet"). The highlighted period has a stronger outline. A missing score shows "No score yet", unbanded, in the empty-score style of the Home screen |
 | `driver_list` | Rows: rank, label, a horizontal bar from -100 to +100 with a centre tick (the bar's fill uses the band colour; its length is a visual aid only), the value and band label on the right, an influence tag ("Large", "Medium", "Small" influence), and the one-line meaning under the label in Text secondary. Rows are in the given order |
 | `price_card` | Price large, the change with an up or down arrow icon **and** the word "up" or "down" and the percent, the source word ("live quote" or "last close") and the as-of date |
 | `ranked_list` | The fixed heading, then numbered rows: rank, name and symbol, the score pill with its band label; with three periods, a three-segment control (Short, Medium, Long) switches the rows; a tap on a row does nothing in the first release (a chip does the follow-up) |

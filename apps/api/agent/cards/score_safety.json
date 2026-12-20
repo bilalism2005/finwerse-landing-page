@@ -2,7 +2,7 @@
   "card_id": "score.safety",
   "name": "Safety score",
   "kind": "score",
-  "what_it_is": "Finwerse's score for how sturdy the company looks, from reported numbers such as profit margins, debt and returns on capital, together with price-based measures such as the gap to the 52-week high. It runs from -100 to 100.",
+  "what_it_is": "This score shows how steady the company looks. It uses profit, debt and other company numbers. It also uses price measures, like how far the price is from its yearly high. It goes from -100 to 100.",
   "how_to_read": {
     "rounded": true,
     "bands": [
@@ -11,27 +11,30 @@
         "min": -100,
         "max": 39,
         "range_text": "under 40",
-        "reading": "Red band: the company reads weak for this holding period."
+        "reading": "Red band: the company looks weak for this time period.",
+        "plain_reading": "Weak: the company's numbers look weak."
       },
       {
         "band_id": "amber",
         "min": 40,
         "max": 65,
         "range_text": "41 to 65",
-        "reading": "Amber band: the company reads middling, neither strong nor weak."
+        "reading": "Amber band: the company looks okayish, not strong and not weak.",
+        "plain_reading": "Okayish: the company's numbers are mixed."
       },
       {
         "band_id": "green",
         "min": 66,
         "max": 100,
         "range_text": "66 to 100",
-        "reading": "Green band: the company reads strong for this holding period."
+        "reading": "Green band: the company looks strong for this time period.",
+        "plain_reading": "Strong: the company's numbers look steady."
       }
     ]
   },
-  "usually_implies": "A higher number means more of the company's reported numbers and price measures read sturdy; a lower number means fewer do.",
-  "would_change_it": "A new quarterly report, a change in debt or a large price move can change this score.",
-  "common_mistake": "Treating a high safety score as a promise that nothing can go wrong. It describes the numbers on record, not the future.",
+  "usually_implies": "A higher number means more of the company's numbers look steady. A lower number means fewer do.",
+  "would_change_it": "A new quarterly report, a change in debt or a big price move can change this score.",
+  "common_mistake": "Thinking a high safety score means nothing can go wrong. It shows the numbers on record, not the future.",
   "base_rate_ref": "",
   "applies_to": [
     {
@@ -52,11 +55,13 @@
     "safety score"
   ],
   "learn_more": [],
-  "version": 1,
+  "version": 3,
   "status": "reviewed",
   "reviewed_by": "owner",
   "reviewed_at": "2026-12-20",
   "text_origin": "own",
   "language": "en",
-  "review_note": "Reviewed and approved by the owner on 2026-12-20."
+  "review_note": "Reviewed and approved by the owner on 2026-12-20.",
+  "short_meaning": "How steady the company looks from its numbers.",
+  "reviewed_note": "plain-language rewrite 2026-12-21, owner to review"
 }

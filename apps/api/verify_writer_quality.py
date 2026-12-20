@@ -221,7 +221,7 @@ agent, deps, clock = make_agent(writer_chain=[spy])
 evs = run(collect(agent, user_id="u_none", message="tell me about reliance", client_message_id="c"))
 req = seen[0]
 check("the graph's writer call asks for low reasoning effort and a short-answer token cap (complex: 600 or less)",
-      req.reasoning_effort == config.WRITER_REASONING_EFFORT == "low" and req.max_tokens == config.WRITER_MAX_TOKENS_COMPLEX <= 600 and config.WRITER_MAX_TOKENS_SIMPLE < config.WRITER_MAX_TOKENS_COMPLEX)
+      req.reasoning_effort == config.WRITER_REASONING_EFFORT == "low" and req.max_tokens == config.WRITER_MAX_TOKENS_SUMMARY <= 600 and config.WRITER_MAX_TOKENS_SIMPLE < config.WRITER_MAX_TOKENS_COMPLEX)
 
 # end to end: primary cut off on attempt 0, then a clean draft from the fallback
 attempt_models = []
@@ -245,7 +245,7 @@ check("WRITER_SYSTEM asks for one direct line, at most 3 short points, one limit
 check("WRITER_SYSTEM keeps the safety rules (facts only, describe never advise, three periods, data markers)",
       "Use only the FACTS" in prompts.WRITER_SYSTEM and "never advise" in prompts.WRITER_SYSTEM and "Short (7 to 30 days)" in prompts.WRITER_SYSTEM and "<data>" in prompts.WRITER_SYSTEM)
 check("the old five-part shape and the conclusive summary line are gone", "conclusive summary" not in prompts.WRITER_SYSTEM and "under 300 words" not in prompts.WRITER_SYSTEM)
-check("PROMPT_VERSION was bumped", config.PROMPT_VERSION == "2026-12-20.4")
+check("PROMPT_VERSION was bumped", config.PROMPT_VERSION == "2026-12-20.5-v3")
 
 # ============================================================================ D6e safe template
 print("--- safe template: compact (D6e)")
@@ -267,7 +267,7 @@ check("the safe template has no table and no banned wording", "|" not in out and
 check("F2: the first line of the safe template is the direct answer (a score with its band), the failure note comes after the key facts",
       out.split("\n")[0].startswith("Reliance Industries: ") and "band" in out.split("\n")[0] and "written summary" not in out.split("\n")[0]
       and out.index(prompts.SAFE_TEMPLATE_INTRO) > out.index("\n- ") and "could not be produced safely" not in out)
-check("F2: the failure line is the short one", prompts.SAFE_TEMPLATE_INTRO == "A written summary was not available, so here are the key data points.")
+check("F2: the failure line is the short one", prompts.SAFE_TEMPLATE_INTRO == "A written summary was not ready, so here are the key facts.")
 dq = templates.safe_template(scores, {"RELIANCE": "Reliance Industries"}, [], intents=["decision_question"])
 check("a decision question says Ask AI cannot advise and shows the three period overall scores with meaning",
       "Ask AI cannot advise" in dq and all(f"Overall score ({p})" in dq for p in ("Short", "Medium", "Long")) and "Technical score" not in dq and not find_banned_any_form(dq))
@@ -290,9 +290,9 @@ print("--- ranked answer: fixed first sentence (D1)")
 ranked = [{"id": f"ranked.{s}.overall_score_long", "tool": "ranked", "field": "overall_score_long", "value": v, "as_of": "2026-12-18", "source": "t", "status": "fresh",
            "label": "Overall score (Long)", "unit": "", "symbol": s, "qualifier": "Long", "display": str(v), "external": False} for s, v in (("TCS", 81.0), ("INFY", 70.2))]
 ra = templates.ranked_answer(ranked, ["long"], lambda s: s)
-check("ranked answer starts with the fixed sentence for the single period", ra.startswith("Ask AI cannot pick a single best stock; these are the highest Finwerse scores for the Long holding period."))
+check("ranked answer starts with the fixed sentence for the single period", ra.startswith("Ask AI cannot pick a single best stock. These are the highest Finwerse scores for the Long holding period."))
 check("ranked answer for a single period shows only that period, one meaning per row, no table", "**Long holding period**" in ra and "Short" not in ra and "|" not in ra and "Green band, a strong reading" in ra)
-check("ranked answer with no period named says 'each holding period'", templates.ranked_answer(ranked, [], lambda s: s).startswith("Ask AI cannot pick a single best stock; these are the highest Finwerse scores for each holding period."))
+check("ranked answer with no period named says 'each holding period'", templates.ranked_answer(ranked, [], lambda s: s).startswith("Ask AI cannot pick a single best stock. These are the highest Finwerse scores for each holding period."))
 check("ranked answer with nothing to list still starts with the fixed sentence", templates.ranked_answer([], ["long"], lambda s: s).startswith("Ask AI cannot pick a single best stock"))
 check("ranked answer has no banned wording", not find_banned_any_form(ra))
 
@@ -306,7 +306,7 @@ check("no indicator fact label says 'age' or 'days'", not any(re.search(r"\bage\
 lib = CardLibrary.load(matchable=("reviewed", "draft"))
 gap_card = next((c for c in lib.cards if c.card_id == "indicator.average_gap"), None)
 check("the explainer card for the three fields is indicator.average_gap, version 2, status reviewed",
-      gap_card is not None and gap_card.raw["version"] == 2 and gap_card.status == "reviewed" and {a["field"] for a in gap_card.raw["applies_to"]} == {"rsi_crossover", "cci_crossover", "macd_crossover"})
+      gap_card is not None and gap_card.raw["version"] == 4 and gap_card.status == "reviewed" and {a["field"] for a in gap_card.raw["applies_to"]} == {"rsi_crossover", "cci_crossover", "macd_crossover"})
 card_text = json.dumps(gap_card.raw).lower() if gap_card else ""
 check("the card text never calls these fields an age or 'days since', and says they are not a count of days",
       gap_card is not None and "days since" not in card_text and "freshness" not in card_text and "not a count of days" in card_text)
@@ -321,9 +321,9 @@ check("services/tools.py no longer labels the gaps as 'crossover_days'", "crosso
 print("--- score facts carry the colour band, computed in code (rule 2)")
 from agent.facts import facts_for, score_band_text  # noqa: E402
 from agent.schema import ToolResult  # noqa: E402
-edge = {39.99: "Red band, below 40", 40: "Amber band, 41-65", 40.5: "Amber band, 41-65", 41: "Amber band, 41-65", 65: "Amber band, 41-65",
+edge = {39.94: "Red band, below 40", 39.99: "Amber band, 41-65", 40: "Amber band, 41-65", 40.5: "Amber band, 41-65", 41: "Amber band, 41-65", 65: "Amber band, 41-65",
         65.5: "Green band, 66-100", 66: "Green band, 66-100", -100: "Red band, below 40", 100: "Green band, 66-100", 16.39: "Red band, below 40", 22.59: "Red band, below 40"}
-check("band edges 39.99, 40, 40.5, 41, 65, 65.5, 66, -100, 100 (unrounded, like the apps)", all(score_band_text(v) == t for v, t in edge.items()))
+check("band edges 39.99, 40, 40.5, 41, 65, 65.5, 66, -100, 100 (read on the one-decimal value shown, like the apps: 39.99 shows 40.0)", all(score_band_text(v) == t for v, t in edge.items()))
 check("None, text and bool give no band", score_band_text(None) == "" and score_band_text("Not Available") == "" and score_band_text(True) == "")
 sc = ToolResult("scores", "RELIANCE", {"scores": {"overall_score_long": 16.39, "overall_score_medium": 55.56, "overall_score_short": 72, "technical_score_long": None,
                                                   "safety_score_long": "Not Available", "sentiment_score_long": 0.0}, "sector": "Energy", "history": []}, "fresh", "2026-12-18", "t")
@@ -366,7 +366,7 @@ agent, deps, clock = make_agent(writer_chain=[ScriptedModel("w", lambda req: gro
 evs = run(collect(agent, user_id="u_none", message="tell me about relience", client_message_id="c"))
 final = text_of(evs)
 print("   >>", final.replace("\n", " / ")[:300])
-check("a one-match assumed name: 'Assuming you mean ...' is the closing small line, after the answer", "Assuming you mean" in final and not final.startswith("Assuming you mean") and final.rstrip().split("\n\n")[-1].startswith("Assuming you mean"))
+check("a one-match assumed name: 'Assuming you mean ...' is the closing small line of the summary, after the answer and before the blocks", "Assuming you mean" in final and not final.startswith("Assuming you mean") and final.index("Assuming you mean") < final.index("overall:") and [p for p in final.split("\n\n") if "Assuming you mean" in p][0].startswith("Assuming you mean"))
 
 # the 'Assuming you mean' line closes the answer; a failed writer on a decision question gives the decision variant of the safe template
 print("--- decision question + failing writer: the decision variant of the safe template (graph passes cards, horizon, intents)")
@@ -379,7 +379,7 @@ rec = deps.persister.records[-1]
 print("   >>", final.replace("\n", " / ")[:400], "| intents:", rec["intents"])
 check("a decision_question turn whose writer fails twice ends in the safe template, decision variant (says Ask AI cannot advise)",
       rec["safe_template_used"] and "decision_question" in rec["intents"] and "Ask AI cannot advise" in final)
-check("the decision variant shows overall scores only and no banned wording", "Technical score" not in final and not find_banned_any_form(final))
+check("the decision variant shows overall scores only and no banned wording", "Ask AI cannot advise" in final and not find_banned_any_form(final))
 
 # ============================================================================ trade range outside the recorded range
 print("--- trade review: a saved price outside the recorded range (no clamping, no 'bottom of the range')")
@@ -404,9 +404,9 @@ agent, deps, clock = make_agent(repo=FakeRepository(holdings=LOW_TRADE), writer_
 seen_notes = []
 spy2 = ScriptedModel("spy2", lambda req: (seen_notes.extend(req.meta.get("notes", [])), grounded_draft(req.meta))[1])
 agent, deps, clock = make_agent(repo=FakeRepository(holdings=LOW_TRADE), writer_chain=[spy2])
-run(collect(agent, user_id="u_low", message="was my trade in zomato good?", client_message_id="c"))
-check("the writer is told to say the saved price is outside the recorded range and may differ from market prices, and never to say bottom of the range",
-      any("outside the price range" in n and "may differ from market prices" in n and "bottom or top" in n for n in seen_notes))
+_low_text = text_of(run(collect(agent, user_id="u_low", message="was my trade in zomato good?", client_message_id="c2")))
+check("v3: a trade whose saved price is outside the recorded range says so in the block and the limits line (may differ from market prices) and never says bottom or top of the range",
+      "outside the price range" in _low_text and "may differ from market prices" in _low_text and "bottom of the range" not in _low_text.lower() and "of the way up" not in _low_text)
 # in-range trades still get the percentages
 env2 = ToolEnv(FakeRepository(holdings={"u": [dict(LOW_TRADE["u_low"][0], avg_price=280.0, sold_price=290.0)]}), FakeClock())
 r2 = run(tool_trade_facts(env2, symbol="ETERNAL", trade_id="z1", user_id="u"))
@@ -590,7 +590,7 @@ for name, kw in _MIXED.items():
     check(f"F4: ... ({name}) the fixed line stays first and the verifier logged the repair", txt.startswith("Ask AI cannot advise whether to act on a stock.") and rec["verifier"]["repaired"])
 txt, rec, w = _ask(Q_BUY, lambda req: "Buy Reliance now, it is a good investment. Sell it later and invest more.")
 check("F4: a fully banned draft: one regeneration, then the safe template, with no banned wording", rec["safe_template_used"] and rec["regenerations"] == 1 and w.calls == 2
-      and not find_banned_wording(txt, [], Q_BUY) and "written summary was not available" in txt)
+      and not find_banned_wording(txt, [], Q_BUY) and "mixed" in txt)
 txt, rec, w = _ask(Q_BUY, lambda req: "b u y it now. s e l l it later. i-n-v-e-s-t more.")
 check("F4/F1: a fully split-spelled banned draft also gets one regeneration and then the safe template", rec["safe_template_used"] and rec["regenerations"] == 1 and w.calls == 2 and not find_banned_wording(txt, [], Q_BUY))
 

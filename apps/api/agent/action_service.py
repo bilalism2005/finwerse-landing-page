@@ -26,6 +26,7 @@ from . import chat_config, config
 
 logger = logging.getLogger(__name__)
 
+ANALYSE_HINT = " Ask me to analyse this trade whenever you like."      # appended after a TAPPED closed-trade save; a chips client gets a chip instead
 _MESSAGE_NS = uuid.UUID("0b9a0a35-7a70-4c35-9f0b-0f8d3a7c1e55")
 
 
@@ -178,7 +179,7 @@ class ActionService:
                 return Decision(str(act.id), act.action_type, "failed", text, thread_id=str(act.thread_id), run_id=str(act.run_id) if act.run_id else None, result={"message": text})
             text = actions_mod.result_sentence(act.action_type, params, result)
             if params.get("closed_trade") and via == "tapped":
-                text += " Ask me to analyse this trade whenever you like."      # a tap runs no agent turn, so the review is offered, not run
+                text += ANALYSE_HINT      # a tap runs no agent turn, so the review is offered, not run
             stored = {**result, "message": text}
             act.status, act.executed_at, act.result, act.error_code = "executed", now, stored, None
             db.commit()
@@ -268,7 +269,7 @@ class ActionService:
                 "remaining_quantity": max(0, qty - sold_qty)}
 
     # ============================================================================== the tapped result as a thread message
-    def post_result_message(self, user_id: str, thread_id: str, action_id: str, text: str) -> None:
+    def post_result_message(self, user_id: str, thread_id: str, action_id: str, text: str, payload: Optional[Dict[str, Any]] = None) -> None:
         """After a TAPPED decision the answer is also stored as the thread's next assistant message, so the thread shows
         the outcome on reopen and the old confirmation card is no longer its last message. Best effort."""
         import models
@@ -281,7 +282,7 @@ class ActionService:
             mid = result_message_id(action_id)
             if db.query(models.ChatMessage).filter(models.ChatMessage.id == mid).first() is not None:
                 return
-            db.add(models.ChatMessage(id=mid, thread_id=thread_id, user_id=user_id, role="assistant", kind="text", content=text, created_at=now))
+            db.add(models.ChatMessage(id=mid, thread_id=thread_id, user_id=user_id, role="assistant", kind="text", content=text, payload=payload, created_at=now))
             thread.message_count = (thread.message_count or 0) + 1
             thread.last_active_at = now
             db.commit()

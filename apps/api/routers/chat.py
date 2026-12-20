@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 import auth
 from agent import chat_config
-from agent.action_service import ActionRequestError, result_message_id
+from agent.action_service import ActionRequestError, ANALYSE_HINT as HINT, result_message_id
 from agent.chat_gate import Admission
 from agent.ids import normalise_uuid
 from agent.chat_runtime import ChatRuntime, TurnHandle, get_runtime, missing_configuration
@@ -66,11 +66,18 @@ class ResumeBody(_Strict):
     text: Optional[str] = None
 
 
+class ChipBody(_Strict):
+    message_id: str
+    chip_id: str
+
+
 class StreamBody(_Strict):
     message: Optional[str] = None
     thread_id: Optional[str] = None
     client_message_id: Optional[str] = None
     resume: Optional[ResumeBody] = None
+    blocks_v: Optional[int] = None          # answer experience v3: 1 = the client renders blocks and chips
+    chip: Optional[ChipBody] = None         # a tap on an answer chip: ids only, never text
 
 
 class ConfirmBody(_Strict):
@@ -79,6 +86,7 @@ class ConfirmBody(_Strict):
     action_id: str
     confirmation_token: str
     decision: str
+    blocks_v: Optional[int] = None          # answer experience v3: a client that renders chips gets the follow-up chip of a saved trade
 
 
 class FeedbackBody(_Strict):
@@ -186,6 +194,12 @@ async def stream(request: Request, user_id: str = Depends(auth.get_current_user)
     except ValidationError:
         return _invalid()
     resume = body.resume.model_dump(exclude_none=True) if body.resume else None
+    if body.blocks_v is not None and body.blocks_v != 1:
+        return _invalid("blocks_v must be 1.")
+    blocks_v = int(body.blocks_v or 0)
+    chip = body.chip.model_dump() if body.chip else None
+    if chip is not None and (body.message is not None or resume is not None):
+        return _invalid("Send either a message, an answer to an open question or a chip, not more than one.")
     # canonical lower-case ids before any lock, checkpoint or query uses them (the gate re-checks the shape)
     thread_id = normalise_uuid(body.thread_id) if body.thread_id is not None else None
     client_message_id = normalise_uuid(body.client_message_id)
@@ -198,7 +212,7 @@ async def stream(request: Request, user_id: str = Depends(auth.get_current_user)
 
     rt = _runtime_factory()
     try:
-        adm: Admission = await rt.gate.admit(user_id, client_ip(request), body.message, thread_id, client_message_id, resume)
+        adm: Admission = await rt.gate.admit(user_id, client_ip(request), body.message, thread_id, client_message_id, resume, chip)
     except Exception as e:   # noqa: BLE001
         logger.error("gate failed: %s", type(e).__name__)
         return _json(500, {"code": "internal", "message": "Something went wrong. Please try again."})
@@ -206,8 +220,8 @@ async def stream(request: Request, user_id: str = Depends(auth.get_current_user)
         return _json(adm.status, adm.body, adm.headers)
 
     try:
-        handle: TurnHandle = rt.replay(adm.replay) if adm.replay is not None else \
-            await rt.start(adm, user_id, adm.clean_message if resume is None else None, client_message_id, resume, thread_id is not None)
+        handle: TurnHandle = rt.replay(adm.replay, blocks_v) if adm.replay is not None else \
+            await rt.start(adm, user_id, adm.clean_message if resume is None else None, client_message_id, resume, thread_id is not None, blocks_v)
     except Exception as e:   # noqa: BLE001
         logger.error("could not start the turn: %s", type(e).__name__)
         await rt.gate.release(adm)
@@ -244,7 +258,14 @@ async def confirm(request: Request, user_id: str = Depends(auth.get_current_user
     try:
         dec = await asyncio.to_thread(rt.actions.decide, user_id, thread_id, pending_id, action_id, body.confirmation_token, body.decision, "tapped")
         if not dec.replay:
-            await asyncio.to_thread(rt.actions.post_result_message, user_id, thread_id, action_id, dec.text)
+            payload = None
+            if body.blocks_v == 1 and dec.status == "executed" and (dec.result or {}).get("closed_trade") and (dec.result or {}).get("sold_holding_ids"):
+                payload = {"v": 3, "prose": {"summary": dec.text.replace(HINT, "").strip(), "advice": "", "meaning": "", "limits": ""}, "blocks": [],
+                           "chips": [{"id": "analyse_trade", "label": "Analyse this trade", "kind": "next"}],
+                           "chip_intents": {"analyse_trade": {"workflow": "trade_review", "intents": ["trade_review"], "symbols": [], "periods": None, "depth": "default",
+                                                              "trade_ids": list(dec.result["sold_holding_ids"])}},
+                           "workflow": "portfolio_action", "depth": "default", "data_as_of": None}
+            await asyncio.to_thread(rt.actions.post_result_message, user_id, thread_id, action_id, dec.text.replace(HINT, "").strip() if payload else dec.text, payload)
     except ActionRequestError as e:
         return _json(e.status, {"code": e.code, "message": e.message})
     except Exception as e:   # noqa: BLE001
@@ -253,7 +274,12 @@ async def confirm(request: Request, user_id: str = Depends(auth.get_current_user
     finally:
         await rt.gate.release(adm)
     outcome = {"executed": "answered", "cancelled": "cancelled"}.get(dec.status, "partial")
-    handle = rt.decision_stream(thread_id, dec.run_id or action_id, dec.text, outcome, result_message_id(action_id))
+    chips, text = None, dec.text
+    if body.blocks_v == 1 and dec.status == "executed" and (dec.result or {}).get("closed_trade") and (dec.result or {}).get("sold_holding_ids"):
+        # The known gap of rule 21f: after a TAPPED confirm of an add-this-trade save, the review is offered as a chip, not as a plain sentence.
+        text = dec.text.replace(HINT, "").strip()
+        chips = [{"id": "analyse_trade", "label": "Analyse this trade", "kind": "next"}]
+    handle = rt.decision_stream(thread_id, dec.run_id or action_id, text, outcome, result_message_id(action_id), chips)
     headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "X-Thread-Id": thread_id, "X-Run-Id": handle.run_id}
     return StreamingResponse(handle.frames(), media_type="text/event-stream", headers=headers)
 

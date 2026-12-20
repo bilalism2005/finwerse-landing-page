@@ -518,7 +518,7 @@ cf = confirm_ev(evs)
 check("then the sale card", cf is not None and cf.data["summary"].startswith("Record a sale") and "5 shares" in cf.data["summary"] and "10 Dec 2026" in cf.data["summary"])
 out = w.turn("yes")
 check("typed yes saves the sale and the review of the saved trade follows in the same answer, without another question",
-      "Done. I recorded a sale" in text_of(out) and "Your closed trade in INFY" in text_of(out) and choices(out) is None and len(w.holdings("sold")) == 1)
+      "Done. I recorded a sale" in text_of(out) and "Closed trade review for" in text_of(out) and "Infosys" in text_of(out) and choices(out) is None and len(w.holdings("sold")) == 1)
 
 print("--- direct questions: 'Analyze my past trades' with no closed trades, a stock never traded, details that do not match")
 dq = {"Analyze my past trades": reading("none", ["trade_review"]), "analyze my zomato trade": reading("none", ["trade_review"], ["zomato"]),
@@ -534,7 +534,7 @@ evs = w.turn("analyze my zomato trade")
 ch = choices(evs)
 check("a stock with no saved closed trade (ETERNAL): the not-saved text and 'Add this trade'", ids(ch) == ["add_trade", "never_mind"] and "Eternal" in ch.data["prompt"] and "tool_status" not in kinds(evs))
 evs = w.turn("analyze my infosys trade")
-check("a stock with a saved closed trade is analysed with no question", "tool_status" in kinds(evs) and choices(evs) is None and "INFY" in text_of(evs))
+check("a stock with a saved closed trade is analysed with no question", "tool_status" in kinds(evs) and choices(evs) is None and "Closed trade review for" in text_of(evs) and "Infosys" in text_of(evs))
 w = World(dq)
 add_sold(w.db, U1, "SBIN", 3, 800.0, D(2026, 7, 1), D(2026, 10, 5), 900.0)
 evs = w.turn("analyse my SBI trade where I sold 5 shares")
@@ -681,7 +681,7 @@ cf = confirm_ev(w.pick(evs, option_id="5"))
 out = w.turn("yes")
 check("typed yes (the user asked to analyse): the trade is saved atomically AND the review follows in the same answer, with no further question",
       len(w.db.of(models.PortfolioHolding, user_id=U1, stock_symbol="AYMSYNTEX")) == 1 and "Done. I saved your closed trade" in text_of(out)
-      and "Your closed trade in AYMSYNTEX began on 2026-10-01" in text_of(out) and choices(out) is None and w.actions()[0].confirmed_via == "typed" and len(w.actions()) == 1)
+      and "Closed trade review for" in text_of(out) and "bought on 1 Oct 2026" in text_of(out) and choices(out) is None and w.actions()[0].confirmed_via == "typed" and len(w.actions()) == 1)
 check("that single saved row is the sold one (a full sale: no held remainder) and the review was built from it",
       [r.status for r in w.db.of(models.PortfolioHolding, user_id=U1, stock_symbol="AYMSYNTEX")] == ["sold"])
 
@@ -781,7 +781,7 @@ ch = choices(evs)
 check("a duplicate of a saved closed trade proposes nothing: it says it is already saved and offers 'Analyse this trade' / 'Never mind'",
       ch is not None and "already saved" in ch.data["prompt"] and ids(ch) == ["analyse", "never_mind"] and not w.actions() and confirm_ev(evs) is None)
 evs = w.pick(evs, option_id="analyse")
-check("that offer runs the review of the saved trade", "tool_status" in kinds(evs) and "AYMSYNTEX" in text_of(evs))
+check("that offer runs the review of the saved trade", "tool_status" in kinds(evs) and "Closed trade review for" in text_of(evs) and "bought on" in text_of(evs))
 # the execution re-checks the duplicate (a card shown before the same trade was saved elsewhere)
 w = World(dq)
 evs = w.pick(w.pick(w.turn("Analyze my past trades"), option_id="add_trade"), text="aym syntex")

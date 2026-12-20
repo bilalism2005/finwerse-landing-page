@@ -36,6 +36,8 @@ class TurnRequest:
     client_message_id: Optional[str] = None
     resume: Optional[Dict[str, Any]] = None      # {pending_id, option_id | text}
     run_id: Optional[str] = None                 # set by the endpoint for a NEW turn so the X-Run-Id header matches
+    blocks_v: int = 0                            # 1 = the client renders blocks and chips (spec/api.md, Answer experience v3)
+    chip_intent: Optional[Dict[str, Any]] = None # a tapped chip's stored intent, loaded by the server from the caller's own message
 
 
 class Agent:
@@ -172,7 +174,8 @@ class Agent:
     @staticmethod
     def _new_input(req: TurnRequest, thread_id: str, run_id: str) -> Dict[str, Any]:
         return {"user_id": req.user_id or "", "thread_id": thread_id, "run_id": run_id,
-                "client_message_id": req.client_message_id or "", "message": req.message or ""}
+                "client_message_id": req.client_message_id or "", "message": req.message or "",
+                "blocks_v": int(req.blocks_v or 0), "chip_intent": req.chip_intent}
 
     @staticmethod
     def _done(st: Dict[str, Any], thread_id: str, run_id: str, outcome: Optional[str] = None) -> Dict[str, Any]:

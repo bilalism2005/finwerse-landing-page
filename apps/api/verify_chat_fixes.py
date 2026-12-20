@@ -230,11 +230,10 @@ check("... the sale's capture of the range of daily closes and the purchase's po
       and not any(abs(float(f["value"]) - v) < 1e-6 for f in rec["facts"] if isinstance(f["value"], (int, float)) and f["tool"] == "trade_facts" for v in (hi[1], lo[1])))
 check("... no Impulse Analyzer fact for a profit; the one-trade answer is full (no tag); the cards/facts avoid banned word forms",
       not any(f["tool"] == "impulse" for f in rec["facts"]) and all(not f["id"].split(".")[-1] in ("A", "B") for f in rec["facts"] if f["tool"] == "trade_facts")
-      and not any(find_banned_any_form(f["label"]) for f in rec["facts"]) and "gain or loss of 3.57%" in text_of(evs))
-note_text = " ".join(deps.models.complex_writer.models[0].requests[-1].meta["notes"])
-check("... the writer is told it is the user's own closed trades, described not judged; no 'profit is not analysed' note",
-      "closed trades" in note_text and "Never judge" in note_text and "not analysed" not in note_text and "profit-making trade" not in note_text)
-check("... a resolution note names the alias: the user wrote 'zomato', this is ETERNAL (Eternal Limited)", 'The user wrote "zomato"; this is ETERNAL (Eternal Limited). All facts below are about it.' in note_text)
+      and not any(find_banned_any_form(f["label"]) for f in rec["facts"]) and "gain of 1,000.00 rupees (3.6 percent)" in text_of(evs))
+check("v3: the trade review is built in code (no writer, so nothing to judge or advise with); it says whose trade it is and has no 'profit is not analysed' sentence",
+      not any(m.get("role") == "writer" for m in rec["models"]) and "Closed trade review for Eternal Limited" in text_of(evs) and "not analysed" not in text_of(evs))
+check("... the alias is resolved to the company: the user wrote 'zomato', the answer names ETERNAL (Eternal Limited)", "Eternal Limited" in text_of(evs) and rec["stock_symbols"] == ["ETERNAL"])
 
 evs = turn(agent, "u_mix", "was my trade in SBIN a good one?", "t-tr2")
 rec = last(deps)
@@ -252,8 +251,8 @@ rec = last(deps)
 sale_ids = [f["id"] for f in rec["facts"] if f["tool"] == "trade_facts" and f["field"] == "sale_date"]
 check("7 closed trades: only the 5 most recent, newest sale first, each tagged A-E; no choice list", choices_count(evs) == 0 and len(sale_ids) == 5 == config.TRADE_REVIEW_MAX_TRADES
       and [i.split(".")[-1] for i in sale_ids] == list("ABCDE") and [i.split(".")[1] for i in sale_ids] == ["RELIANCE", "ETERNAL", "HDFCBANK", "MRF", "SBIN"])
-check("... the writer is told to give one short block each and to offer to go deeper on one", any("offer to go deeper" in n for n in deps.models.complex_writer.models[0].requests[-1].meta["notes"]))
-check("... all are profits, so no Impulse Analyzer run; the compact review reads one block per trade", not any(f["tool"] == "impulse" for f in rec["facts"]) and text_of(evs).count("Your closed trade in") == 5)
+check("v3: the review is five trade cards, one per trade, with a chip to analyse another trade (no writer)", not any(m.get("role") == "writer" for m in rec["models"]) and "Analyse another trade" in text_of(evs))
+check("... all are profits, so no Impulse Analyzer run; the compact review reads one card per trade", not any(f["tool"] == "impulse" for f in rec["facts"]) and text_of(evs).count(" shares: bought on ") + text_of(evs).count(" share: bought on ") == 5)
 evs = turn(agent, "u_many", "review my sbi trade", "t-tr3b")
 check("a named stock narrows the review to that stock's trade (one trade: full, untagged)", [f["symbol"] for f in last(deps)["facts"] if f["tool"] == "trade_facts" and f["field"] == "sale_date"] == ["SBIN"])
 evs = turn(agent, "u_mix", "review my trades", "t-tr4")
@@ -332,9 +331,9 @@ for q in ("analyze my zomato trace", "Analyze my zomato trade", "how was my zoma
     agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["zomato"])])
     evs = turn(agent, "u_mix", q, "t-d3")
     rec = last(deps)
-    check(f"model said stock_overview for {q!r}: corrected to trade_review, the ETERNAL trade is reviewed, the resolution note reaches the writer",
+    check(f"model said stock_overview for {q!r}: corrected to trade_review, the ETERNAL trade is reviewed, the code-built answer names Eternal Limited (v3: no writer, so no resolution note to pass)",
           rec["intents"] == ["trade_review"] and rec["stock_symbols"] == ["ETERNAL"] and "trade_facts" in {t["tool"] for t in rec["tools_used"]}
-          and 'The user wrote "zomato"; this is ETERNAL (Eternal Limited). All facts below are about it.' in deps.models.complex_writer.models[0].requests[-1].meta["notes"])
+          and "Eternal Limited" in text_of(evs))
 agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES))
 evs = turn(agent, "u_mix", "analyze my zomato trace", "t-d3b")
 check("the keyword router alone routes 'my zomato trace' to trade_review", last(deps)["intents"] == ["trade_review"] and last(deps)["stock_symbols"] == ["ETERNAL"])
@@ -594,13 +593,13 @@ safe_off = templates_mod.safe_template(trade_scores := [{"id": "scores.TCS.overa
                                        {"TCS": "TCS"}, g_tw)
 safe_real = templates_mod.safe_template(trade_scores, {"TCS": "TCS"}, g_real[:1])
 check("F1: the safe template shows the plain 'not available yet' line for twitter, and the generic note only for a real failure",
-      "Some data could not be read right now" not in safe_off and "Recent social-media chatter is not available yet." in safe_off and "Some data could not be read right now" in safe_real)
+      "Some data could not be read just now" not in safe_off and "Finwerse cannot show social media talk yet." in safe_off and "Some data could not be read just now" in safe_real)
 agent, deps, clock = make_agent(writer_chain=[ScriptedModel("w-fail", lambda req: (_ for _ in ()).throw(__import__("agent.llm", fromlist=["ModelError"]).ModelError("scripted")))])
 evs = turn(agent, "u_none", "tell me about reliance", "t-f1")
 rec = last(deps)
 check("F1: a live turn (the default Twitter client is not configured) carries no tool_error gap and the answer has no could-not-be-read note",
       any(g["code"] == "unavailable:twitter_not_configured" for g in rec["gaps"]) and not any(g["code"].startswith("tool_error:") for g in rec["gaps"])
-      and "Some data could not be read right now" not in text_of(evs) and evs[-1].event == "done")
+      and "Some data could not be read just now" not in text_of(evs) and evs[-1].event == "done")
 
 print("--- F5: the ranked-list keyword only fires for 'stocks/shares' right after best/top")
 for q in ("what is the best strategy for stocks", "top performing stocks in my portfolio", "best stocks in my portfolio", "top 5 stocks of mine", "what is the best way to learn about stocks",

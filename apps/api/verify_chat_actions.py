@@ -754,7 +754,7 @@ print("--- actions switched off: the old reply")
 w = World()
 agent_off, deps_off, _ = make_agent(repo=LiveRepo(w.db), clock=w.clock)
 evs = run(collect(agent_off, user_id=U1, thread_id=uid(), client_message_id=uid(), message="add 10 TCS at 3500 on 2026-12-01 medium term"))
-check("with no ActionService the agent says changes are not available and writes nothing", "not available yet" in text_of_events(evs) and not w.actions() and len(w.holdings()) == 3)
+check("with no ActionService the agent says changes are not available and writes nothing", "from this chat yet" in text_of_events(evs) and not w.actions() and len(w.holdings()) == 3)
 
 # ====================================================================================== 5. POST /chat/confirm
 print("--- POST /chat/confirm: flag, auth, shape, ownership, idempotency")

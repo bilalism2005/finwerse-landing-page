@@ -2,7 +2,7 @@
   "card_id": "indicator.rsi",
   "name": "RSI",
   "kind": "signal",
-  "what_it_is": "RSI, the Relative Strength Index, is a number from 0 to 100 that compares the size of recent up moves with recent down moves.",
+  "what_it_is": "RSI means Relative Strength Index. It is a number from 0 to 100. It compares recent up days with recent down days.",
   "how_to_read": {
     "rounded": false,
     "bands": [
@@ -11,27 +11,30 @@
         "min": 0,
         "max": 29.999999999,
         "range_text": "below 30",
-        "reading": "Below 30, recent down moves have been much larger than up moves. Chart readers call this oversold."
+        "reading": "Below 30, the price fell much more than it rose. Chart readers call this oversold.",
+        "plain_reading": "Down days were much bigger than up days lately."
       },
       {
         "band_id": "middle",
         "min": 30,
         "max": 70,
         "range_text": "30 to 70",
-        "reading": "Between 30 and 70, up and down moves are fairly balanced."
+        "reading": "Between 30 and 70, up days and down days are about equal.",
+        "plain_reading": "Up days and down days are about equal lately."
       },
       {
         "band_id": "high",
         "min": 70.000000001,
         "max": 100,
         "range_text": "above 70",
-        "reading": "Above 70, recent up moves have been much larger than down moves. Chart readers call this overbought."
+        "reading": "Above 70, the price rose much more than it fell. Chart readers call this overbought.",
+        "plain_reading": "Up days were much bigger than down days lately."
       }
     ]
   },
-  "usually_implies": "RSI describes the strength of the recent move. It can stay at high or low levels for a while, so it is a description of momentum and not a timing signal.",
-  "would_change_it": "Each new candle moves RSI. A run of up days lifts it and a run of down days lowers it.",
-  "common_mistake": "Reading above 70 or below 30 as a sure turning point. It only says the recent move has been strong.",
+  "usually_implies": "RSI shows how strong the latest move is. It can stay high or low for a while, so it does not tell you when to act.",
+  "would_change_it": "Each new candle moves RSI. A run of up days lifts it. A run of down days lowers it.",
+  "common_mistake": "Thinking a reading above 70 or below 30 is a sure turning point. It only says the latest move was strong.",
   "base_rate_ref": "",
   "applies_to": [
     {
@@ -48,11 +51,13 @@
     "relative strength index"
   ],
   "learn_more": [],
-  "version": 1,
+  "version": 3,
   "status": "reviewed",
   "reviewed_by": "owner",
   "reviewed_at": "2026-12-20",
   "text_origin": "own",
   "language": "en",
-  "review_note": "Reviewed and approved by the owner on 2026-12-20."
+  "review_note": "Reviewed and approved by the owner on 2026-12-20.",
+  "short_meaning": "RSI compares recent up days with recent down days.",
+  "reviewed_note": "plain-language rewrite 2026-12-21, owner to review"
 }

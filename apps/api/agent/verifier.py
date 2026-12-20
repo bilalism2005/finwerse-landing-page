@@ -388,3 +388,91 @@ def verify(draft: str, ctx: VerifierContext, repair: bool = True) -> VerifierRes
 
 def issue_codes(result: VerifierResult) -> List[str]:
     return sorted({i.code for i in result.hard} | {i.code for i in result.soft})
+
+
+# ====================================================================================== v3: no numbers in prose (spec/agent.md 15.2)
+PROSE_DIGIT_ALLOWLIST = ("7-30 days", "1-4 months", "4-12 months", "7 days", "12 months", "-100 to 100")
+_CARD = (r"zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen")
+_TENS = r"twenty|thirty|forty|fourty|fifty|sixty|seventy|eighty|ninety"
+_UNITS = r"percent|per\s?cent|points?|rupees?|rs|days?|weeks?|months?|years?"
+_NUMWORD_RES = [
+    re.compile(rf"\b(?:{_TENS}|hundred|thousand|million|billion|lakhs?|crores?|dozens?|percent|per\s?cent|rupees?)\b", re.IGNORECASE),                 # a figure by itself
+    re.compile(rf"\b(?:{_CARD}|{_TENS})(?:[\s,\-]+(?:and\s+)?(?:{_CARD}|{_TENS}))+\b", re.IGNORECASE),                                      # "eighty one", "eight, one"
+    re.compile(rf"\b(?:{_CARD})\s+(?:{_UNITS})\b", re.IGNORECASE),                                                                     # "five percent", "three days"
+    re.compile(r"\b(?!CCI\b)(?=[IVXLCDM]{2,}\b)[IVXLCDM]{2,}\b"),                                                                       # roman numerals as standalone tokens
+]
+_MARKUP_RES = [re.compile(r"\[[^\]]*\]\([^)]*\)"), re.compile(r"https?://|www\.", re.IGNORECASE), re.compile(r"\b[\w-]+\.(?:com|org|net|in|io|co|example|app|xyz)\b", re.IGNORECASE),
+               re.compile(r"<[^>]*>"), re.compile(r"[*`~]|__|^\s*[#>]", re.MULTILINE)]
+_CAUSE_RE = re.compile(r"\b(?:push(?:es|ing|ed)?|driv(?:e|es|ing|en)|drove|caus(?:e|es|ing|ed)|because\s+of|due\s+to|leading\s+to|lead(?:s)?\s+to|behind\s+the)\b", re.IGNORECASE)
+_PRICE_RE = re.compile(r"\b(?:price|prices|share|shares|stock|stocks|rally|fall|drop|rise)\b", re.IGNORECASE)
+_ADVICE_CUE_RE = re.compile(r"\b(?:worth\s+(?:holding|keeping|owning|a\s+look)|hold(?:ing)?|keep\s+holding|exit(?:ing)?|accumulat\w+|stay\s+invested|wait\s+for|get\s+in|get\s+out|safe\s+bet)\b", re.IGNORECASE)
+PROSE_CODES = ("prose_digit", "prose_number_word", "prose_markup", "prose_causation", "prose_advice")
+
+
+def _mask(text: str, phrases: Sequence[str]) -> str:
+    out = text
+    for p in sorted({x for x in phrases if x}, key=len, reverse=True):
+        out = re.sub(re.escape(p), lambda m: " " * len(m.group(0)), out, flags=re.IGNORECASE)
+    return out
+
+
+def _name_variants(names: Sequence[str]) -> List[str]:
+    out = []
+    for n in names:
+        n = normalize_text(n or "").strip()
+        if not n:
+            continue
+        out.append(n)
+        if re.search(r"\d", n):          # a name with a digit may appear as its own leading words ("360 ONE" for "360 ONE WAM Limited"), and only then
+            words = n.split()
+            out += [" ".join(words[:k]) for k in range(1, len(words)) if re.search(r"\d", " ".join(words[:k]))]
+        short = re.sub(r"\s+(?:limited|ltd\.?|corporation|corp\.?)$", "", n, flags=re.IGNORECASE).strip()
+        if short and short != n:
+            out.append(short)
+    return out
+
+
+def prose_issues(text: str, names: Sequence[str] = (), allow_constants: bool = False, strict: bool = False) -> List[Issue]:
+    """Hard issues of prose with no numbers in it: a digit, a figure in words (a tens word, hundred, percent, two number words together, a
+    number word next to a unit, a roman numeral), and (strict, the model's summary) markup, links, price-causation and advice cues. The product
+    constants of PROSE_DIGIT_ALLOWLIST are accepted only when `allow_constants` (the code-built parts, which carry them in fixed sentences);
+    names (the resolved stock's own name, symbols, "Nifty 50", card names) are masked. Spans index the normalised text."""
+    t = normalize_text(text or "")
+    masked = _mask(t, (list(PROSE_DIGIT_ALLOWLIST) if allow_constants else []) + _name_variants(names))
+    out: List[Issue] = []
+    for m in re.finditer(r"\d+(?:[.,]\d+)*", masked):
+        out.append(Issue("prose_digit", "hard", m.group(0), m.start(), m.end()))
+    for rx in _NUMWORD_RES:
+        for m in rx.finditer(masked):
+            out.append(Issue("prose_number_word", "hard", m.group(0), m.start(), m.end()))
+    if strict:
+        for rx in _MARKUP_RES:
+            for m in rx.finditer(t):
+                out.append(Issue("prose_markup", "hard", m.group(0)[:30], m.start(), m.end()))
+        for seg_s, seg_e in _segments(t):
+            seg = t[seg_s:seg_e]
+            if _CAUSE_RE.search(seg) and _PRICE_RE.search(seg):
+                out.append(Issue("prose_causation", "hard", seg.strip()[:40], seg_s, seg_s + 1))
+            m = _ADVICE_CUE_RE.search(seg)
+            if m:
+                out.append(Issue("prose_advice", "hard", m.group(0), seg_s + m.start(), seg_s + m.end()))
+    return out
+
+
+def repair_prose(text: str, names: Sequence[str] = (), strict: bool = True) -> Tuple[str, List[Dict[str, Any]]]:
+    """Auto-repair of the model's summary: drop each sentence that holds a prose issue (strict by default). An empty result means nothing was
+    left and the caller uses the code-built verdict. This never costs a regeneration round (spec 15.2, item 2)."""
+    t = normalize_text(text or "")
+    issues = prose_issues(t, names, allow_constants=False, strict=strict)
+    if not issues:
+        return t, []
+    segs = _segments(t)
+    bad = set()
+    for iss in issues:
+        for idx, (s_, e_) in enumerate(segs):
+            if s_ <= iss.start < e_:
+                bad.add(idx)
+                break
+    repairs = [{"type": "drop_sentence", "codes": sorted({i.code for i in issues if segs[idx][0] <= i.start < segs[idx][1]}), "text": t[segs[idx][0]:segs[idx][1]].strip()[:80]} for idx in sorted(bad)]
+    kept = "".join(t[s_:e_] for i, (s_, e_) in enumerate(segs) if i not in bad)
+    return _tidy(kept).strip(), repairs

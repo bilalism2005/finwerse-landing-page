@@ -451,8 +451,22 @@ def _when(f: Optional[Dict[str, Any]], style: str) -> str:
     return d.isoformat()
 
 
+def grounded_summary(meta: Dict[str, Any]) -> str:
+    """The stand-in for the v3 summary writer (spec/agent.md 15.1): it sees only the words view, so it can only write band and period words,
+    never a digit. One sentence per stock and period read from the view, at most three."""
+    import re as _re
+    lines = []
+    for m in _re.finditer(r"^- (.+?), (Short|Medium|Long) period: overall reads ([a-z ]+);", meta.get("view", ""), _re.MULTILINE):
+        lines.append(f"{m.group(1)} reads {m.group(3)} for the {m.group(2)} period.")
+    for m in _re.finditer(r"^- Your portfolio, (Short|Medium|Long) period: overall reads ([a-z ]+)\.", meta.get("view", ""), _re.MULTILINE):
+        lines.append(f"Your portfolio reads {m.group(2)} for the {m.group(1)} period.")
+    return " ".join(lines[:3]) or "Here is what the data shows."
+
+
 def grounded_draft(meta: Dict[str, Any], style: str = "plain") -> str:
     """A deterministic, grounded answer written from the facts (the stand-in for a model)."""
+    if meta.get("v3"):
+        return grounded_summary(meta)
     facts, gaps = meta["facts"], meta["gaps"]
     symbols = sorted({f["symbol"] for f in facts if f.get("symbol")})
     parts: List[str] = []

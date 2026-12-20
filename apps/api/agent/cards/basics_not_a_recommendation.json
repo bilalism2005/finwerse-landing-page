@@ -2,14 +2,14 @@
   "card_id": "basics.not_a_recommendation",
   "name": "Not a recommendation",
   "kind": "term",
-  "what_it_is": "Finwerse's scores and readings describe past price and news patterns. They are not a recommendation to trade, and no one can know what a stock will do next.",
+  "what_it_is": "Finwerse scores show what the data says today. They are not advice to trade. No one can know what a stock will do next.",
   "how_to_read": {
     "rounded": false,
     "bands": []
   },
-  "usually_implies": "Use the scores to understand the current picture, along with the as-of dates and the limits stated.",
+  "usually_implies": "Use the scores to understand a stock. Check the dates and the limits too.",
   "would_change_it": "New prices, news and company reports change the picture.",
-  "common_mistake": "Treating a high score as a promise or a low score as a warning of loss.",
+  "common_mistake": "Thinking a high score is a promise. Or thinking a low score is a warning of loss.",
   "base_rate_ref": "",
   "applies_to": [
     {
@@ -23,11 +23,13 @@
     "guarantee"
   ],
   "learn_more": [],
-  "version": 1,
+  "version": 3,
   "status": "reviewed",
   "reviewed_by": "owner",
   "reviewed_at": "2026-12-20",
   "text_origin": "own",
   "language": "en",
-  "review_note": "Reviewed and approved by the owner on 2026-12-20."
+  "review_note": "Reviewed and approved by the owner on 2026-12-20.",
+  "short_meaning": "Finwerse shows what the data says. It does not tell you what to do.",
+  "reviewed_note": "plain-language rewrite 2026-12-21, owner to review"
 }

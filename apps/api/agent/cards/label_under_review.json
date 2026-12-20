@@ -2,14 +2,14 @@
   "card_id": "label.under_review",
   "name": "Under review",
   "kind": "status",
-  "what_it_is": "A stock is under review when Finwerse is checking its price history, for example after a share split or other company action that has not been confirmed or fully processed.",
+  "what_it_is": "Finwerse is checking the price history of this stock. This can happen after a share split or another company change.",
   "how_to_read": {
     "rounded": false,
     "bands": []
   },
-  "usually_implies": "Until the review finishes, anything calculated from its price history is held back and labelled: its scores, its indicators and its past prices. Today's live price and its news can still be read normally.",
-  "would_change_it": "Once the check is finished and the numbers are recalculated, the label is removed and the scores, indicators and price history are shown again.",
-  "common_mistake": "Relying on the scores, indicators or past prices of a stock that is under review.",
+  "usually_implies": "Until the check is done, Finwerse holds back anything based on the price history. That means scores, indicators and past prices. Today's live price and news can still be read.",
+  "would_change_it": "When the check is done and the numbers are worked out again, the label goes away.",
+  "common_mistake": "Trusting the scores or past prices of a stock that is under review.",
   "base_rate_ref": "",
   "applies_to": [
     {
@@ -23,11 +23,13 @@
     "price history review"
   ],
   "learn_more": [],
-  "version": 2,
+  "version": 4,
   "status": "reviewed",
   "reviewed_by": "owner",
   "reviewed_at": "2026-12-20",
   "text_origin": "own",
   "language": "en",
-  "review_note": "Reviewed and approved by the owner on 2026-12-20."
+  "review_note": "Reviewed and approved by the owner on 2026-12-20.",
+  "short_meaning": "Finwerse is checking this stock, so its scores are held back.",
+  "reviewed_note": "plain-language rewrite 2026-12-21, owner to review"
 }

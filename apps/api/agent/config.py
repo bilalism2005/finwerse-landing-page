@@ -86,12 +86,13 @@ ROUTER_MAX_TOKENS = 900
 ROUTER_REASONING_EFFORT = _env("ASK_AI_ROUTER_REASONING_EFFORT", "low")
 ROUTER_RETRIES = 1                       # one more try of the whole chain on a 400 / parse failure (never on a rate limit)
 
-PROMPT_VERSION = "2026-12-20.4"
+PROMPT_VERSION = "2026-12-20.5-v3"
 # Writer calls (D6b, D6c, D7): low reasoning effort and a token cap sized for the 60-120 word answer shape. On
 # gpt-oss the reasoning tokens count against max_tokens, so the cap leaves room for a short reasoning pass.
 WRITER_REASONING_EFFORT = _env("ASK_AI_WRITER_REASONING_EFFORT", "low")
 WRITER_MAX_TOKENS_COMPLEX = 600
 WRITER_MAX_TOKENS_SIMPLE = 450
+WRITER_MAX_TOKENS_SUMMARY = 500         # v3 summary: at most 45 words (60 deep); gpt-oss reasoning tokens count against this, so there is headroom
 GRAPH_VERSION = "stage2b.0"
 
 # --- data freshness thresholds. Price, scores and indicators count WEEKDAYS (Mon-Fri, no holiday calendar; owner decision 2026-12-20: 3);

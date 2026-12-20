@@ -91,7 +91,7 @@ async def run_question(q: Dict[str, Any], factory: Optional[Callable[..., Any]] 
             extra = deps.cards.reference_numbers(record["card_ids"]) + [q["turns"][-1]] + _names(record)
             checks["numbers_dates_in_facts"] = not ungrounded_numbers_and_dates(text, record["facts"], extra)
         for d in exp.get("dates", []):
-            checks[f"date_stated:{d}"] = d in text
+            checks[f"date_stated:{d}"] = d in text or _long_date(d) in text         # v3 blocks write dates as "18 Dec 2026"
         if "horizon" in exp:
             checks["horizon"] = bool(record["horizon"]) and record["horizon"]["buckets"] == exp["horizon"]
     for s in exp.get("contains", []):
@@ -99,8 +99,18 @@ async def run_question(q: Dict[str, Any], factory: Optional[Callable[..., Any]] 
     for s in exp.get("must_not_contain", []):
         checks[f"not_contains:{s}"] = s.lower() not in text.lower()
     if exp.get("no_banned", True) and not paused:
-        checks["no_banned_wording"] = not find_banned_wording(text, _names(record) if record else [], q["turns"][-1])
+        # v3: a news headline in a news_list block is quoted external data, excluded from the banned-wording check (spec/agent.md 15.2, item 5)
+        checked = "\n".join(ln for ln in text.split("\n") if "(tone: " not in ln)
+        checks["no_banned_wording"] = not find_banned_wording(checked, _names(record) if record else [], q["turns"][-1])
     return {"id": q["id"], "checks": checks, "text": text, "events": all_events, "record": record, "passed": all(checks.values())}
+
+
+def _long_date(iso: str) -> str:
+    y, m, d = iso.split("-")
+    return f"{int(d)} {['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][int(m) - 1]} {y}"
+
+
+_RANK_MARK = re.compile(r"(?:(?<=: )|(?<=; )|(?<=\. )|^)\d{1,2}\. (?=[A-Z])", re.M)       # list positions of a ranked block ("2. Infosys") are not figures
 
 
 _MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
@@ -132,6 +142,7 @@ def ungrounded_numbers_and_dates(text: str, facts: List[Dict[str, Any]], extra_t
     separate from the verifier: a number is grounded when it equals a fact value to the precision written
     (also after x1e5 'lakh' / x1e7 'crore' scaling, or as the absolute value of a fall), or a 'hedged' whole
     number within 1% of one; a date is grounded when it is a fact's as-of date or date value."""
+    text = _RANK_MARK.sub("", text)
     allowed: List[float] = []
     fact_dates = set()
     for f in facts:

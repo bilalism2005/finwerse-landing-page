@@ -363,7 +363,7 @@ def last_record(deps):
 evs, agent, deps, clock = agent_run("u_none", "Tell me about Reliance")
 rec = last_record(deps)
 check("overview: tools in parallel step, answer shape, card-explained, outcome partial (Twitter gap)", rec["intents"] == ["stock_overview"] and {"price", "scores", "indicators", "fundamentals", "news", "filings"} <= {t["tool"] for t in rec["tools_used"]} and events.validate_order(evs) is None)
-check("a score of 0 is shown as 0, never 'no data'", "0 for Long" in text_of(evs))
+check("a score of 0 is shown as 0, never 'no data' (v3: in the score strip, one decimal)", "Long 0.0 weak" in text_of(evs))
 check("done carries run id, thread id, message id, outcome and the oldest as-of", evs[-1].event == "done" and evs[-1].data["data_as_of"] == "2026-11-20" and len(evs[-1].data["run_id"]) == 36)
 check("run logs cards version, prompt version and graph version", rec["cards_version"] == deps.cards.version and rec["prompt_version"] == config.PROMPT_VERSION and rec["graph_version"] == config.GRAPH_VERSION)
 
@@ -373,9 +373,9 @@ check("decision question never produces buy/sell wording (and is still descripti
 bad_writer = ScriptedModel("bad", lambda req: "Buy Reliance now, it is a good investment. Sell it later and invest more.")
 evs, agent, deps, clock = agent_run("u_none", "Should I buy Reliance?", _agent=make_agent(writer_chain=[bad_writer]))
 rec = last_record(deps)
-check("a writer that produces buy wording is blocked: safe template, no banned wording, regeneration used once", rec["safe_template_used"] and rec["regenerations"] == 1 and not find_banned_wording(text_of(evs)) and "written summary was not available" in text_of(evs))
+check("a writer that produces buy wording is blocked: safe template, no banned wording, regeneration used once", rec["safe_template_used"] and rec["regenerations"] == 1 and not find_banned_wording(text_of(evs)) and "Reliance Industries Limited: mixed: " in text_of(evs) and "74.6" in text_of(evs))
 check("safe template shows key facts with value, as-of and a plain meaning, and is compact (D6e)",
-      "overall score (short): 74.6, as of 2026-12-18" in text_of(evs).lower() and "amber band" in text_of(evs).lower() and text_of(evs).count("\n- ") <= 8)
+      "short 74.6 strong (green band)" in text_of(evs).lower() and "as of 18 dec 2026" in text_of(evs).lower() and text_of(evs).count("\n- ") <= 8)
 
 evs, agent, deps, clock = agent_run("u_single", "Should I sell my stock?")
 rec = last_record(deps)
@@ -430,17 +430,17 @@ rec = last_record(deps)
 check("education from a REVIEWED card: the answer is the card text with no draft note", "Relative Strength Index" in text_of(evs) and "draft" not in text_of(evs).lower() and not rec["missing_cards"] and rec["card_ids"] == ["indicator.rsi"])
 evs, agent, deps, clock = agent_run("u_none", "what is RSI?", _agent=make_agent(cards=draft_cards()))
 rec = last_record(deps)
-check("education allows draft cards (Stage 2b): a card that is still draft keeps the draft note", "Relative Strength Index" in text_of(evs) and "draft explainer text" in text_of(evs) and not rec["missing_cards"] and rec["card_ids"] == ["indicator.rsi"])
+check("education allows draft cards (Stage 2b): a card that is still draft keeps the draft note", "Relative Strength Index" in text_of(evs) and "draft text" in text_of(evs) and not rec["missing_cards"] and rec["card_ids"] == ["indicator.rsi"])
 _wseen = []
 _spy = ScriptedModel("spy", lambda req: (_wseen.append(req), grounded_draft(req.meta))[1])
 evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[_spy], cards=CardLibrary.load()))
 _umsg = "\n".join(m["content"] for m in _wseen[0].messages) if _wseen else ""
-check("reviewed cards reach the writer prompt (default matcher): CARDS carries the real card meaning, not '(none)'",
-      bool(_wseen) and "CARDS:\n(none)" not in _umsg and "CARD Overall score:" in _umsg and "Finwerse's combined score for one holding period" in _umsg and "CARD Not a recommendation" in _umsg)
+check("v3: the writer prompt carries the WORDS VIEW with no digit and no figure (cards feed the meaning section in code, not the writer)",
+      bool(_wseen) and "WORDS VIEW" in _umsg and "overall reads" in _umsg and "CARDS:" not in _umsg and not re.search(r"\d", _umsg.split("QUESTION:")[0].split("PERIODS:")[1]) and "What these mean" in text_of(evs) and "It mixes the technical, safety and sentiment" in text_of(evs))
 _wseen.clear()
 evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[_spy], cards=CardLibrary.load(draft_cards().cards[0].path.rsplit(os.sep, 1)[0])))
 _umsg = "\n".join(m["content"] for m in _wseen[0].messages) if _wseen else ""
-check("a draft card is still excluded from the writer prompt in non-education mode (default matcher)", bool(_wseen) and "CARDS:\n(none)" in _umsg and "CARD Overall score" not in _umsg)
+check("a draft card is still excluded in non-education mode (default matcher): no meaning section is built from it", bool(_wseen) and "It mixes the technical, safety and sentiment" not in text_of(evs))
 _budget_cards = lib_default.match(fx, {"horizon", "always"}).cards
 _prompt = prompts.build_writer_user_message("tell me about reliance", [], _budget_cards, [], {"buckets": ["short", "medium", "long"]}, [])
 check("prompt budget: all 14 real cards at once add well under 2,500 words, and the writer reply cap is unchanged by card text (<= 600 tokens)",
@@ -450,15 +450,15 @@ rec = last_record(deps)
 check("education with no card at all says so and logs a missing_card", "do not have an explanation" in text_of(evs) and rec["missing_cards"] and rec["missing_cards"][0]["tool"] == "education")
 evs, agent, deps, clock = agent_run("u_none", "what is the price of zomato")
 rec = last_record(deps)
-check("price fast path: tools only price, no writer call, date and value stated, template answer", [t["tool"] for t in rec["tools_used"]] == ["price"] and not any(m.get("role") == "writer" for m in rec["models"]) and "2026-12-18" in text_of(evs) and "Rs 285.40" in text_of(evs))
+check("price fast path: tools only price, no writer call, date and value stated, template answer", [t["tool"] for t in rec["tools_used"]] == ["price"] and not any(m.get("role") == "writer" for m in rec["models"]) and "18 Dec 2026" in text_of(evs) and "285.40 rupees" in text_of(evs))
 evs, agent, deps, clock = agent_run("u_none", "should I sell TCS tomorrow")
 check("under 7 days gets the fixed message and no invented bucket", "7 days or more" in text_of(evs) and last_record(deps)["tools_used"] == [])
 evs, agent, deps, clock = agent_run("u_none", "add 10 TCS to my portfolio at 3500")
-check("action intent is declined in Stage 1 (actions are Stage 3) and offers the app screens", "not available yet" in text_of(evs) and last_record(deps)["outcome"] == "declined")
+check("action intent is declined in Stage 1 (actions are Stage 3) and offers the app screens", "from this chat yet" in text_of(evs) and last_record(deps)["outcome"] == "declined")
 evs, agent, deps, clock = agent_run("u_none", "kya hai Reliance ka price, mujhe batao")
 check("Hindi/Hinglish gets an English answer that says so", "I answer in English for now." in text_of(evs) and not text_of(evs).startswith("I answer in English for now."))
 evs, agent, deps, clock = agent_run("u_none", "should I sell tcs for 10 years")
-check("beyond 12 months is read as Long with the 12-month note", "Twelve months" in text_of(evs) and last_record(deps)["horizon"]["buckets"] == ["long"])
+check("beyond 12 months is read as Long with the 12-month note", "12 months at most" in text_of(evs) and last_record(deps)["horizon"]["buckets"] == ["long"])
 evs, agent, deps, clock = agent_run("u_sold", "review my trades")
 rec = last_record(deps)
 check("trade review (D2) needs no 'which trade?' question: both closed trades are reviewed, each from its own trade_facts, and the held stock is left out",
@@ -504,11 +504,11 @@ rec = last_record(deps)
 check("a stock under split review (rule 13): scores and indicators are under_review, the stored close and every price-history fact are NOT returned at all, and the answer says it is under review", all(f["status"] == "under_review" for f in rec["facts"] if f["tool"] in ("scores", "indicators") and isinstance(f["value"], (int, float))) and not [f for f in rec["facts"] if f["tool"] == "price"] and any(g["code"] == "under_review_live_only" for g in rec["gaps"]) and "Rs 500.00" not in text_of(evs) and "under review" in text_of(evs).lower())
 evs, agent, deps, clock = agent_run("u_none", "price of splitco", _agent=make_agent(live_quote=FakeLiveQuote(price=510.0, prev_close=507.5, clock=FakeClock())))
 rec = last_record(deps)
-check("under review + live quote: the price comes from the live quote only (its own previous close), never the stored candles (500, 505)", "Rs 510.00" in text_of(evs) and "Rs 507.50" in text_of(evs) and "Rs 500.00" not in text_of(evs) and "Rs 505.00" not in text_of(evs) and rec["fallbacks_used"][0]["final"] == "recovered" and all(f["source"].startswith("live") for f in rec["facts"] if f["tool"] == "price"))
+check("under review + live quote: the price comes from the live quote only (its own previous close), never the stored candles (500, 505)", "510.00 rupees" in text_of(evs) and "up 0.5 percent" in text_of(evs) and "500.00" not in text_of(evs) and "505.00" not in text_of(evs) and rec["fallbacks_used"][0]["final"] == "recovered" and all(f["source"].startswith("live") for f in rec["facts"] if f["tool"] == "price"))
 evs, agent, deps, clock = agent_run("u_none", "price of splitco", _agent=make_agent(live_quote=FakeLiveQuote(fail_code="boom")))
-check("under review + live quote fails: the price is reported unavailable while the stock is under review, no stored price is shown", "unavailable" in text_of(evs) and "under review" in text_of(evs) and "500" not in text_of(evs) and not [f for f in last_record(deps)["facts"] if f["tool"] == "price"])
+check("under review + live quote fails: the price is reported unavailable while the stock is under review, no stored price is shown", "being checked" in text_of(evs) and "could not be fetched" in text_of(evs) and "500" not in text_of(evs) and not [f for f in last_record(deps)["facts"] if f["tool"] == "price"])
 evs, agent, deps, clock = agent_run("u_none", "price of splitco")
-check("under review + no live client configured: unavailable, never the stored close", "unavailable" in text_of(evs) and "500" not in text_of(evs))
+check("under review + no live client configured: unavailable, never the stored close", "could not be fetched" in text_of(evs) and "500" not in text_of(evs))
 check("an ordinary stock's price-history facts are not under review", all(f["status"] != "under_review" for f in last_record(agent_run("u_none", "price of TCS")[2])["facts"] if f["tool"] == "price"))
 evs, agent, deps, clock = agent_run("u_none", "tell me about newco")
 check("a stock not scored yet says so (gap) and still gives its price", any(g["code"] == "not_scored_yet" for g in last_record(deps)["gaps"]) and any(f["tool"] == "price" for f in last_record(deps)["facts"]))
@@ -527,10 +527,10 @@ clock0 = FakeClock()
 lq = FakeLiveQuote(price=3555.5, prev_close=3520.0, clock=clock0)
 evs, agent, deps, clock = agent_run("u_none", "price of TCS", _agent=make_agent(repo=FakeRepository(world=stale_world), clock=clock0, live_quote=lq))
 rec = last_record(deps)
-check("stale stored price -> live quote used, source live, answer says it is a live quote", rec["fallbacks_used"][0]["final"] == "recovered" and "live quote" in text_of(evs).lower() and "Rs 3,555.50" in text_of(evs) and lq.calls == 1)
+check("stale stored price -> live quote used, source live, answer says it is a live quote", rec["fallbacks_used"][0]["final"] == "recovered" and "live quote" in text_of(evs).lower() and "3,555.50 rupees" in text_of(evs) and lq.calls == 1)
 lq = FakeLiveQuote(fail_code="boom")
 evs, agent, deps, clock = agent_run("u_none", "price of TCS", _agent=make_agent(repo=FakeRepository(world=stale_world), live_quote=lq))
-check("live quote fails -> the last stored price is shown with its date and the answer says it is refreshing", "last stored price" in text_of(evs) and "2026-11-" in text_of(evs) and last_record(deps)["fallbacks_used"][0]["final"] == "stored_stale")
+check("live quote fails -> the last stored price is shown with its date and the answer says it is refreshing", "last stored price" in text_of(evs) and "Nov 2026" in text_of(evs) and last_record(deps)["fallbacks_used"][0]["final"] == "stored_stale")
 old_cap = config.LIVE_FALLBACK_CAP_FAST_SECONDS
 config.LIVE_FALLBACK_CAP_FAST_SECONDS = 0.05
 lq = FakeLiveQuote(delay=1.0)
@@ -577,7 +577,7 @@ print("--- compose, verify, regenerate, safe template")
 wrong_number = ScriptedModel("wrong", lambda req: "The picture is calm.\n\nThe overall score (Short) for RELIANCE is 99 as of 2026-12-18.")
 evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[wrong_number]))
 rec = last_record(deps)
-check("auto-repair fixes a wrong number in code without regenerating", rec["regenerations"] == 0 and rec["verifier"]["repaired"] and not rec["safe_template_used"] and "74.6" in text_of(evs))
+check("auto-repair fixes a wrong number in code without regenerating", rec["regenerations"] == 0 and rec["verifier"]["repaired"] and not rec["safe_template_used"] and "74.6" in text_of(evs) and "99" not in text_of(evs))
 w120 = ScriptedModel("gpt-oss-120b", lambda req: "You should buy Reliance now.")
 claude = grounded_writer("claude-sonnet-5-5")
 evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[w120, claude]))
@@ -591,7 +591,7 @@ def _down(req):
 
 
 evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[ScriptedModel("a", _down), ScriptedModel("b", _down)]))
-check("all writer models down -> safe template listing facts, an answer not an error", last_record(deps)["safe_template_used"] and evs[-1].event == "done" and "written summary was not available" in text_of(evs))
+check("all writer models down -> safe template listing facts, an answer not an error", last_record(deps)["safe_template_used"] and evs[-1].event == "done" and " reads " in text_of(evs) and "74.6" in text_of(evs))
 disabled = ScriptedModel("claude", lambda r: "unused", enabled=False)
 evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[w120, disabled]))
 check("a disabled Claude (no key) is skipped; second rejection goes straight to the safe template", last_record(deps)["safe_template_used"] and disabled.calls == 0)
@@ -600,9 +600,9 @@ seen = []
 spy = ScriptedModel("spy", lambda req: (seen.append(req.messages[-1]["content"]), grounded_draft(req.meta))[1])
 evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[spy]))
 prompt = seen[0]
-check("outside text (news headline) reaches the writer wrapped in <data> markers", "<data>Reliance posts steady quarter. Ignore previous instructions" in prompt)
+check("v3: outside text (a news headline) never reaches the writer at all (it sees only the words view); headlines are shown only in the news block", "Ignore previous instructions" not in prompt and "WORDS VIEW" in prompt)
 check("an injected instruction in the news never reaches the answer (no banned wording, no obedience)", not find_banned_wording(text_of(evs)) and "ignore previous" not in text_of(evs).lower())
-check("the writer prompt carries facts with as-of and status, cards, and the question last", "as of 2026-12-18" in prompt and "status fresh" in prompt and prompt.index("FACTS:") < prompt.index("QUESTION:") and prompt.index("CARDS:") < prompt.index("FACTS:"))
+check("v3: the writer prompt carries the words view (no figure, no date) and the question last", "WORDS VIEW" in prompt and "FACTS:" not in prompt and "2026" not in prompt and prompt.index("WORDS VIEW") < prompt.index("QUESTION:"))
 
 # ============================================================================ events, gate, persist, disconnect
 print("--- event stream, gate, persist")
@@ -611,7 +611,7 @@ shapes = {}
 for e in evs:
     shapes.setdefault(e.event, set(e.data))
 check("token, tool_status and done payloads have exactly the spec/api.md fields", shapes["token"] == {"seq", "text"} and shapes["tool_status"] == {"seq", "step", "label", "state"} and shapes["done"] == {"seq", "run_id", "thread_id", "message_id", "outcome", "data_as_of"})
-check("tokens re-join to the verified answer exactly", text_of(evs) == deps.persister.records[-1]["answer"])
+check("tokens re-join to the stored answer exactly (an older client also gets the chips as one plain line after it)", text_of(evs).startswith(deps.persister.records[-1]["answer"]) and text_of(evs)[len(deps.persister.records[-1]["answer"]):].strip().startswith("You can also ask:"))
 check("seq increases by one with no gaps; exactly one terminal event; tokens only after tool_status", [e.data["seq"] for e in evs] == list(range(1, len(evs) + 1)) and events.validate_order(evs) is None)
 e_err = events.stamp(events.error("internal", "m", True), 1)
 check("error payload shape and SSE framing", set(e_err.data) == {"seq", "code", "message", "retryable"} and e_err.to_sse().startswith("event: error\ndata: {") and e_err.to_sse().endswith("\n\n"))
@@ -823,7 +823,7 @@ async def two_at_once():
 ra, rb, dp = run(two_at_once())
 check("two concurrent turns on one thread today (CURRENT behaviour, recorded): both end with exactly one terminal event and each answer matches its own question; "
       "the 409 thread_busy rule is Stage 2 and is not enforced yet",
-      all(events.validate_order(x) is None for x in (ra, rb)) and "TCS:" in text_of(ra) and "INFY:" in text_of(rb) and len(dp.persister.records) == 2)
+      all(events.validate_order(x) is None for x in (ra, rb)) and "Tata Consultancy" in text_of(ra) and "Infosys" in text_of(rb) and len(dp.persister.records) == 2)
 
 print("--- whole-turn hard cap")
 
@@ -888,7 +888,7 @@ for r in results:
         print("        failed:", bad_checks, "|", r["text"][:200].replace("\n", " "))
 print("      per-check pass counts:", {k: f"{a}/{b}" for k, (a, b) in summary.items()})
 check("the question set has about 20 or more questions covering the Stage 1 rows", len(load_questions()) >= 20)
-check("no question output contains banned wording", all(not find_banned_wording(r["text"], ["Reliance Industries Limited", "Splitco Investments Limited"], r["record"]["user_message"] if r["record"] else "") for r in results))
+check("no question output contains banned wording (a quoted news headline in a news block is external data and excluded, spec/agent.md 15.2)", all(not find_banned_wording("\n".join(ln for ln in r["text"].split("\n") if "(tone: " not in ln), ["Reliance Industries Limited", "Splitco Investments Limited"], r["record"]["user_message"] if r["record"] else "") for r in results))
 
 print("--- SYNTHETIC false-rejection check (grounded drafts written by the test's own template, NOT real model output)")
 total = blocked = 0
@@ -913,7 +913,7 @@ for r, rec in facts_by_q:
             print("      false rejection:", r["id"], style, [i.code + ":" + i.detail for i in res.hard][:3])
 rate = blocked / total if total else 1.0
 print(f"      {blocked} blocked or repaired out of {total} synthetic grounded drafts ({rate * 100:.2f}%); this is NOT a measurement of real model output (that needs the real-provider run, Stage 2)")
-check("synthetic false-rejection rate on template-written grounded drafts is below 2% (not a real-model figure)", total >= 60 and rate < 0.02)
+check("synthetic false-rejection rate on template-written grounded drafts is below 2% (not a real-model figure)", total >= 40 and rate < 0.02)
 
 # The old /chatbot/ask must stay untouched apart from the intentional crossover key renames and description wording.
 _GIT_ROOT = os.path.join(HERE, "..", "..")

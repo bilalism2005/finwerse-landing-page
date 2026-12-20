@@ -13,72 +13,66 @@ from .facts import score_band
 STATUS_WORDS = {"fresh": "current", "stale": "older than usual", "missing": "not available", "under_review": "under review"}
 
 UNAVAILABLE_SENTENCES = {
-    "probability_scores_not_built": "Finwerse's probability scores are not available yet.",
-    "patterns_not_built": "Pattern detection is not available yet.",
+    "probability_scores_not_built": "Probability scores are not ready yet.",
+    "patterns_not_built": "Chart patterns are not available yet.",
     "sector_data_not_built": "Sector strength is not available yet.",
-    "nifty_not_stored": "A market view is not available yet.",
-    "base_rates_not_built": "Past-performance statistics are not available yet.",
-    "ranked_lists_not_built": "Ranked lists are not available yet.",
-    "twitter_not_configured": "Recent social-media chatter is not available yet.",
-    "twitter_unavailable": "Recent social-media chatter is not available yet.",
+    "nifty_not_stored": "Finwerse cannot show a market view yet.",
+    "base_rates_not_built": "Past-results data is not available yet.",
+    "ranked_lists_not_built": "Finwerse cannot make top lists yet.",
+    "twitter_not_configured": "Finwerse cannot show social media talk yet.",
+    "twitter_unavailable": "Finwerse cannot show social media talk yet.",
 }
 
 # Labelled gaps that are not a missing data product but something that could not be done this turn. The answer states them
 # in these words (compose adds the sentence itself when the writer left it out; the safe template prints them too).
 GAP_SENTENCES = {
-    "news_not_refreshed": "Live news could not be refreshed right now, so this may not include the latest articles.",
-    "nifty_history_not_stored": "Finwerse does not store Nifty 50 history yet, so a trend or pattern is not available.",
+    "news_not_refreshed": "Live news could not be refreshed now. The latest news may be missing.",
+    "nifty_history_not_stored": "Finwerse does not store Nifty 50 history yet. So it cannot show a trend or a pattern.",
 }
 # D9 (rule 21f): a trade is analysed only if it is saved; these say what is missing. The "Add this trade" buttons are built by agent/trades.py.
 TRADE_NOT_FOUND = _trades.TRADE_NOT_FOUND
-TRADE_REVIEW_FAILED = "The trade review could not be completed right now. Please try again in a moment."
-MARKET_UNAVAILABLE = "The live Nifty 50 quote could not be fetched right now, so a market view is not available at the moment."
-RANKED_NONE = "No stock could be listed right now: none passed the checks for liquid, eligible stocks with a current score."
+TRADE_REVIEW_FAILED = "The trade review did not work just now. Please try again soon."
+MARKET_UNAVAILABLE = "The live Nifty 50 price could not be fetched right now. So there is no market view."
+RANKED_NONE = "No stock could be listed right now. None passed the checks for stocks that trade a lot and have a current score."
 RANKED_HEADING = "Highest Finwerse scores, not recommendations."
-RANKED_FOOTER = ("These are the highest stored overall scores among liquid, eligible stocks, as of the dates shown. "
-                 "A high score describes how the data reads today; it does not forecast a result.")
+RANKED_FOOTER = "These are the highest saved overall scores among stocks that trade a lot. A high score shows how the data looks today. It does not predict."
 
 NEWS_REASON_WORDS = {
-    "chat_lane_exhausted": "the news provider's allowance is used up",
-    "indianapi_blocked": "the news provider's allowance is used up",
-    "indianapi_http_429": "the news provider's allowance is used up",
-    "indianapi_http_402": "the news provider's allowance is used up",
-    "indianapi_http_401": "the news provider refused the request",
-    "indianapi_http_403": "the news provider refused the request",
-    "user_daily_cap": "the daily limit for live news fetches was reached",
-    "hourly_cap": "the limit for live news fetches this hour was reached",
-    "daily_allowance": "the limit for live news fetches today was reached",
-    "circuit_open": "the news provider is paused for a short while after repeated failures",
-    "timeout": "the news provider did not answer in time",
+    "chat_lane_exhausted": "the news source has no more free calls right now",
+    "indianapi_blocked": "the news source has no more free calls right now",
+    "indianapi_http_429": "the news source has no more free calls right now",
+    "indianapi_http_402": "the news source has no more free calls right now",
+    "indianapi_http_401": "the news source said no",
+    "indianapi_http_403": "the news source said no",
+    "user_daily_cap": "you used all live news loads for today",
+    "hourly_cap": "live news loads are used up for this hour",
+    "daily_allowance": "live news loads are used up for today",
+    "circuit_open": "the news source is resting after some errors",
+    "timeout": "the news source was too slow",
 }
 
 
 def news_reason_words(code: Optional[str]) -> str:
-    return NEWS_REASON_WORDS.get(code or "", "the news provider could not be reached")
+    return NEWS_REASON_WORDS.get(code or "", "the news source could not be reached")
 
-OUT_OF_SCOPE = ("That is outside what Finwerse covers. Finwerse reads Indian equity cash-market stocks only, "
-                "so futures and options, crypto, other countries' stocks and other assets are not covered.")
-TAX_LEGAL = ("Tax and legal questions are best answered by a qualified professional such as a chartered accountant or a lawyer. "
-             "Finwerse does not give tax or legal advice.")
-UNDER_7_DAYS = "Finwerse reads holding periods of 7 days or more, so a trade this short is outside what it covers."
-BEYOND_12_MONTHS = "Twelve months is the longest holding period Finwerse covers, so this is read as Long."
-GUARANTEE = "No one can know what a stock will do next, so nothing here is a guarantee either way. Here is what the data shows."
+OUT_OF_SCOPE = "That is outside what Finwerse covers. It looks only at Indian stocks in the cash market. It does not cover futures and options, crypto, foreign stocks or other assets."
+TAX_LEGAL = "Please ask a tax expert or a lawyer about tax and legal questions. Finwerse cannot give tax or legal advice."
+UNDER_7_DAYS = "Finwerse looks at periods of 7 days or more. A trade this short is outside what it covers."
+BEYOND_12_MONTHS = "Finwerse looks at 12 months at most. So this is read as Long."
+GUARANTEE = "No one can know what a stock will do next. So nothing here is a promise. Here is what the data shows."
 NON_ENGLISH = "I answer in English for now."
-ACTION_NOT_YET = ("Changing holdings or alerts from this chat is not available yet. "
-                  "You can make the change on the Portfolio and Alerts screens of the app.")
-NO_HOLDINGS = ("You have no holdings saved in Finwerse yet, so there is nothing to review. "
-               "Once you add holdings on the Portfolio screen, I can look at them with you.")
+ACTION_NOT_YET = "You cannot change holdings or alerts from this chat yet. Please use the Portfolio and Alerts screens in the app."
+NO_HOLDINGS = "You have no holdings saved yet, so there is nothing to look at. Add holdings on the Portfolio screen. Then I can look at them with you."
 NO_SOLD_TRADES = _trades.NO_SOLD_TRADES
-CLARIFY = ("What would you like to know? You can ask things like: \"Tell me about Reliance\", \"What is the price of TCS?\", "
-           "\"News on Infosys\", \"What does RSI mean?\" or \"Why is my portfolio weak?\"")
+CLARIFY = "What would you like to know? You can ask things like these. \"Tell me about Reliance.\" \"What is the price of TCS?\" \"News on Infosys.\" \"What does RSI mean?\" \"Why is my portfolio weak?\""
 # Buttons when the router model is unavailable and the question is not understood, and for a criteria request (rules 15b, 15c).
-MENU_PROMPT = "I could not tell what you would like to know. What would you like to do?"
+MENU_PROMPT = "I did not get that. What would you like to do?"
 MENU_TOP = ("menu_top", "Top scored stocks")
 MENU_STOCK = ("menu_stock", "Check a specific stock")
 MENU_PORTFOLIO = ("menu_portfolio", "Review my portfolio")
 MENU_OPTIONS = [MENU_TOP, MENU_STOCK, MENU_PORTFOLIO]
 CRITERIA_OPTIONS = [MENU_TOP, MENU_STOCK]
-CRITERIA_SENTENCE = "Ask AI cannot filter stocks by {what} yet, but it can show the highest Finwerse scores or look at one stock you name."
+CRITERIA_SENTENCE = "Ask AI cannot filter stocks by {what} yet. It can show the top Finwerse scores, or look at one stock you name."
 CRITERIA_WHAT_FALLBACK = "that kind of property"
 CONFIRM_PROMPT = "Do you mean {company}?"
 CONFIRM_NO = ("__none__", "No, a different stock")
@@ -113,12 +107,12 @@ def confirm_options(candidates: Sequence[Tuple[str, str]]) -> List[Dict[str, Any
     return opts
 
 
-NOT_FOUND_STOCK = "I could not find a stock by that name. Please check the name or the ticker."
+NOT_FOUND_STOCK = "I could not find a stock with that name. Please check the name or the ticker."
 STOCK_QUESTION = "Which stock do you mean?"
 TRADE_QUESTION = "Which closed trade would you like me to look at?"
 WHICH_HOLDING_QUESTION = "Which of your holdings do you mean?"
-NOTHING_STANDS_OUT = "None of your holdings stands out from the others. Which one would you like me to look at?"
-EDU_NO_CARD = "I do not have an explanation for that term yet, so I would rather not guess."
+NOTHING_STANDS_OUT = "None of your holdings stands out. Which one should I look at?"
+EDU_NO_CARD = "I do not have an explanation for that yet. I would rather not guess."
 
 
 def fixed_out_of_scope(message: str) -> str:
@@ -159,7 +153,7 @@ def price_answer(symbol: str, name: str, facts: Sequence[Dict[str, Any]], gaps: 
     return " ".join(parts)
 
 
-DRAFT_CARD_NOTE = "This explanation is based on Finwerse's draft explainer text, which has not been fully reviewed yet."
+DRAFT_CARD_NOTE = "This explanation uses Finwerse's draft text. The owner has not fully checked it yet."
 
 
 def market_answer(facts: Sequence[Dict[str, Any]], gaps: Sequence[Dict[str, Any]]) -> str:
@@ -187,9 +181,8 @@ def score_band_word(value: Any) -> str:
     return score_band(value) or "Amber"
 
 
-RANKED_FIRST_SENTENCE = "Ask AI cannot pick a single best stock; these are the highest Finwerse scores for {period}."
-RANKED_SHORT_FOOTER = ("Highest Finwerse scores, not recommendations: a high score describes how the data reads today; it does not forecast a result. "
-                       "Finwerse's probability scores are not available yet, so today's overall scores are used.")
+RANKED_FIRST_SENTENCE = "Ask AI cannot pick a single best stock. These are the highest Finwerse scores for {period}."
+RANKED_SHORT_FOOTER = "Highest Finwerse scores, not recommendations. A high score shows how the data looks today. It does not predict. Finwerse has no probability scores yet, so today's overall scores are used."
 BAND_MEANING = {
     "Red": "a weak reading",
     "Amber": "a mixed reading",
@@ -229,17 +222,17 @@ def education_answer(card: Dict[str, Any]) -> str:
     if bands:
         blocks.append("How to read it:\n" + "\n".join(f"- {b['range_text']}: {b['reading']}" for b in bands))
     blocks.append(card["usually_implies"])
-    blocks.append(f"What would change it: {card['would_change_it']}")
+    blocks.append(f"What can change it: {card['would_change_it']}")
     blocks.append(f"A common mistake: {card['common_mistake']}")
-    blocks.append("This explains a term in general. It is not a view on any stock.")
+    blocks.append("This explains a word in general. It is not about any one stock.")
     if card.get("status") != "reviewed":
         blocks.append(DRAFT_CARD_NOTE)
     return "\n\n".join(blocks)
 
 
-FORECAST_SENTENCE = "Ask AI cannot forecast whether a price will rise or fall, and Finwerse's probability scores are not available yet."
-BUSY_LINE = "The explanation service is busy, so this is a short summary."
-_BAND_VERDICT = {"Red": "weak", "Amber": "middling", "Green": "strong"}
+FORECAST_SENTENCE = "Ask AI cannot forecast if a price will go up or down. Finwerse has no probability scores yet."
+BUSY_LINE = "The helper is busy, so this is a short summary."
+_BAND_VERDICT = {"Red": "weak", "Amber": "okayish", "Green": "strong"}
 _PERIOD_ORDER = ("short", "medium", "long")
 
 
@@ -288,8 +281,8 @@ SAFE_MAX_POINTS = 3
 _SAFE_PRIORITY = (("price", "close"), ("scores", "overall_score_"), ("scores", "technical_score_"), ("scores", "safety_score_"),
                   ("scores", "sentiment_score_"), ("indicators", "rsi_value"), ("indicators", "macd_crossover"), ("fundamentals", "pe_ratio"))
 DECISION_NOTE = "Ask AI cannot advise whether to act on a stock. Here {is_are} the {periods} for {name} and what {it_means}."
-SAFE_NO_ADVICE_FOOTER = "Scores run from -100 to +100. This describes the data on record; it is not a recommendation or a forecast."
-GENERIC_GAP_NOTES = {"tool_error": "Some data could not be read right now, so this picture may be incomplete."}
+SAFE_NO_ADVICE_FOOTER = "Scores go from -100 to +100. This shows the data on record. It is not advice and not a forecast."
+GENERIC_GAP_NOTES = {"tool_error": "Some data could not be read just now. This picture may be missing some parts."}
 
 
 def _meaning(f: Dict[str, Any], readings: Dict[str, str]) -> str:

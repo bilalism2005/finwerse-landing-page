@@ -35,6 +35,34 @@ def macd(close, fast=12, slow=26, signal=9):
     histogram = macd_line - signal_line
     return macd_line, signal_line, histogram
 
+
+# ---- Score weights (named constants; spec/agent.md 15.4) ----
+# These are the weights the scoring code uses. Nothing else in the code base may re-type them: the Ask AI agent
+# (agent/importance.py) imports them to order score rows by their weight in the score. Lifting them out of the functions
+# changed no score value (verify_price_adjustment.py and verify_chat_blocks.py recompute stored scores from them).
+#
+# Overall score = Technical, Sentiment and Safety by holding period. When sentiment is "Not Available" the Technical and
+# Safety weights are re-scaled to sum to 1 (compute_overall_score).
+OVERALL_WEIGHTS = {
+    'short': {'technical': 0.60, 'sentiment': 0.30, 'safety': 0.10},
+    'medium': {'technical': 0.60, 'sentiment': 0.10, 'safety': 0.30},
+    'long': {'technical': 0.60, 'sentiment': 0.05, 'safety': 0.35},
+}
+
+# Technical score = the nine indicator cells (CCI, MACD, RSI, each on the Daily, Weekly and Monthly chart). The three
+# indicators are weighted equally. Inside each indicator a chart's score is divided by its divisor below (weight = 1 / divisor):
+# Short Daily 1, Weekly 1, Monthly 1/4; Medium Daily 1/3, Weekly 1, Monthly 1; Long Daily 1/4, Weekly 1, Monthly 1. The three
+# indicator sums are added and divided by TECHNICAL_DIVISOR (three times the sum of the chart weights), so the weights of the
+# nine cells sum to 1. The divisors (not the reciprocals) are what the formulas use, so every score is bit-for-bit unchanged.
+TECHNICAL_CHART_DIVISORS = {
+    'short': {'D': 1.0, 'W': 1.0, 'M': 4.0},
+    'medium': {'D': 3.0, 'W': 1.0, 'M': 1.0},
+    'long': {'D': 4.0, 'W': 1.0, 'M': 1.0},
+}
+TECHNICAL_DIVISOR = {'short': 6.75, 'medium': 7.0, 'long': 6.75}
+TECHNICAL_CHART_WEIGHTS = {p: {c: 1.0 / d for c, d in charts.items()} for p, charts in TECHNICAL_CHART_DIVISORS.items()}
+TECHNICAL_INDICATORS = ('CCI', 'MACD', 'RSI')
+
 # ---- Crossover and Decay Logic ----
 
 def calculate_candles_since_crossover(indicator_series, signal_series):
@@ -127,23 +155,24 @@ def compute_technical_scores(df_daily, df_weekly, df_monthly):
     macd_m_score = safe_score(macd_state_m, macd_age_m)
 
     # --- Combine into Short / Medium / Long ---
+    dv = TECHNICAL_CHART_DIVISORS
     short_raw = (
-        (cci_d + cci_w + cci_m/4) +
-        (macd_d_score + macd_w_score + macd_m_score/4) +
-        (rsi_d + rsi_w + rsi_m/4)
-    ) / 6.75
+        (cci_d / dv['short']['D'] + cci_w / dv['short']['W'] + cci_m / dv['short']['M']) +
+        (macd_d_score / dv['short']['D'] + macd_w_score / dv['short']['W'] + macd_m_score / dv['short']['M']) +
+        (rsi_d / dv['short']['D'] + rsi_w / dv['short']['W'] + rsi_m / dv['short']['M'])
+    ) / TECHNICAL_DIVISOR['short']
     
     medium_raw = (
-        (cci_m + cci_w + cci_d/3) +
-        (macd_m_score + macd_w_score + macd_d_score/3) +
-        (rsi_m + rsi_w + rsi_d/3)
-    ) / 7.0
+        (cci_m / dv['medium']['M'] + cci_w / dv['medium']['W'] + cci_d / dv['medium']['D']) +
+        (macd_m_score / dv['medium']['M'] + macd_w_score / dv['medium']['W'] + macd_d_score / dv['medium']['D']) +
+        (rsi_m / dv['medium']['M'] + rsi_w / dv['medium']['W'] + rsi_d / dv['medium']['D'])
+    ) / TECHNICAL_DIVISOR['medium']
 
     long_raw = (
-        (cci_m + cci_w + cci_d/4) +
-        (macd_m_score + macd_w_score + macd_d_score/4) +
-        (rsi_m + rsi_w + rsi_d/4)
-    ) / 6.75
+        (cci_m / dv['long']['M'] + cci_w / dv['long']['W'] + cci_d / dv['long']['D']) +
+        (macd_m_score / dv['long']['M'] + macd_w_score / dv['long']['W'] + macd_d_score / dv['long']['D']) +
+        (rsi_m / dv['long']['M'] + rsi_w / dv['long']['W'] + rsi_d / dv['long']['D'])
+    ) / TECHNICAL_DIVISOR['long']
 
     return {
         "short": min(max(short_raw, -100), 100),
@@ -280,23 +309,24 @@ def compute_historical_technical_scores(df_daily, df_weekly, df_monthly):
     merged[score_cols] = merged[score_cols].fillna(0.0)
 
     # Combined Scores
+    dv = TECHNICAL_CHART_DIVISORS
     short_raw = (
-        (merged['cci_d'] + merged['cci_w'] + merged['cci_m'] / 4.0) +
-        (merged['macd_d'] + merged['macd_w'] + merged['macd_m'] / 4.0) +
-        (merged['rsi_d'] + merged['rsi_w'] + merged['rsi_m'] / 4.0)
-    ) / 6.75
+        (merged['cci_d'] / dv['short']['D'] + merged['cci_w'] / dv['short']['W'] + merged['cci_m'] / dv['short']['M']) +
+        (merged['macd_d'] / dv['short']['D'] + merged['macd_w'] / dv['short']['W'] + merged['macd_m'] / dv['short']['M']) +
+        (merged['rsi_d'] / dv['short']['D'] + merged['rsi_w'] / dv['short']['W'] + merged['rsi_m'] / dv['short']['M'])
+    ) / TECHNICAL_DIVISOR['short']
 
     medium_raw = (
-        (merged['cci_m'] + merged['cci_w'] + merged['cci_d'] / 3.0) +
-        (merged['macd_m'] + merged['macd_w'] + merged['macd_d'] / 3.0) +
-        (merged['rsi_m'] + merged['rsi_w'] + merged['rsi_d'] / 3.0)
-    ) / 7.0
+        (merged['cci_m'] / dv['medium']['M'] + merged['cci_w'] / dv['medium']['W'] + merged['cci_d'] / dv['medium']['D']) +
+        (merged['macd_m'] / dv['medium']['M'] + merged['macd_w'] / dv['medium']['W'] + merged['macd_d'] / dv['medium']['D']) +
+        (merged['rsi_m'] / dv['medium']['M'] + merged['rsi_w'] / dv['medium']['W'] + merged['rsi_d'] / dv['medium']['D'])
+    ) / TECHNICAL_DIVISOR['medium']
 
     long_raw = (
-        (merged['cci_m'] + merged['cci_w'] + merged['cci_d'] / 4.0) +
-        (merged['macd_m'] + merged['macd_w'] + merged['macd_d'] / 4.0) +
-        (merged['rsi_m'] + merged['rsi_w'] + merged['rsi_d'] / 4.0)
-    ) / 6.75
+        (merged['cci_m'] / dv['long']['M'] + merged['cci_w'] / dv['long']['W'] + merged['cci_d'] / dv['long']['D']) +
+        (merged['macd_m'] / dv['long']['M'] + merged['macd_w'] / dv['long']['W'] + merged['macd_d'] / dv['long']['D']) +
+        (merged['rsi_m'] / dv['long']['M'] + merged['rsi_w'] / dv['long']['W'] + merged['rsi_d'] / dv['long']['D'])
+    ) / TECHNICAL_DIVISOR['long']
 
     merged['short'] = short_raw.clip(-100, 100)
     merged['medium'] = medium_raw.clip(-100, 100)
@@ -319,13 +349,7 @@ def compute_historical_technical_scores(df_daily, df_weekly, df_monthly):
     return historical_scores, all_indicators
 
 def compute_overall_score(technical, safety, sentiment, timeframe):
-    weights = {
-        'short': {'technical': 0.60, 'sentiment': 0.30, 'safety': 0.10},
-        'medium': {'technical': 0.60, 'sentiment': 0.10, 'safety': 0.30},
-        'long': {'technical': 0.60, 'sentiment': 0.05, 'safety': 0.35}
-    }
-    
-    w = weights[timeframe]
+    w = OVERALL_WEIGHTS[timeframe]
     
     if sentiment is None or str(sentiment).lower() == "not available":
         new_w_tech = w['technical'] / (w['technical'] + w['safety'])

@@ -24,7 +24,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from . import chat_config, config
 from .scrub import pseudo_id, scrub, scrub_json
-from .store import ThreadContext, assistant_message_id
+from .store import ThreadContext, assistant_message_id, context_text
 
 logger = logging.getLogger(__name__)
 
@@ -93,11 +93,11 @@ class PostgresContextStore(_Base):
             if thread is None:                       # unknown or someone else's thread: a fresh, empty context
                 return ThreadContext(profile=profile)
             rows = db.execute(
-                select(models.ChatMessage.role, models.ChatMessage.content)
+                select(models.ChatMessage.role, models.ChatMessage.content, models.ChatMessage.payload)
                 .where(models.ChatMessage.thread_id == tid, models.ChatMessage.user_id == user_id)
                 .order_by(models.ChatMessage.created_at.desc(), models.ChatMessage.id.desc())
                 .limit(CONTEXT_MESSAGE_LIMIT)).all()
-            messages = [{"role": r, "text": c} for r, c in reversed(rows)]
+            messages = [{"role": row[0], "text": context_text(row[1], row[2] if len(row) > 2 else None)} for row in reversed(rows)]
             mem = dict(thread.entity_memory or {})
             if mem.get("at"):
                 try:
@@ -128,10 +128,10 @@ class PostgresContextStore(_Base):
                 models.ChatMessage.thread_id == tid, models.ChatMessage.user_id == user_id,
                 models.ChatMessage.role == "user", models.ChatMessage.kind == "text")).scalar_one()
             rows = db.execute(
-                select(models.ChatMessage.id, models.ChatMessage.role, models.ChatMessage.content)
+                select(models.ChatMessage.id, models.ChatMessage.role, models.ChatMessage.content, models.ChatMessage.payload)
                 .where(models.ChatMessage.thread_id == tid, models.ChatMessage.user_id == user_id, models.ChatMessage.kind == "text")
                 .order_by(models.ChatMessage.created_at.desc(), models.ChatMessage.id.desc()).limit(SUMMARY_SCAN_LIMIT)).all()
-            ordered = [{"id": str(i), "role": r, "text": c} for i, r, c in reversed(rows)]
+            ordered = [{"id": str(row[0]), "role": row[1], "text": context_text(row[2], row[3] if len(row) > 3 else None)} for row in reversed(rows)]
             older = ordered[:-config.WRITER_WINDOW_MESSAGES]
             through = str(thread.summary_through_message_id) if thread.summary_through_message_id else None
             if through:

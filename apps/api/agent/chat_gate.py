@@ -45,6 +45,7 @@ class Admission:
     clean_message: str = ""
     thread_id: str = ""
     replay: Optional[Dict[str, Any]] = None
+    chip: Optional[Dict[str, Any]] = None                       # a tapped chip, loaded from the caller's own stored message: {label, intent}
     lock_keys: Dict[str, str] = field(default_factory=dict)     # key -> token, released by the caller
     ip_hash: str = ""
 
@@ -112,7 +113,7 @@ class ChatGate:
 
     # ------------------------------------------------------------------ the gate
     async def admit(self, user_id: Optional[str], ip: str, message: Optional[str], thread_id: Optional[str],
-                    client_message_id: Optional[str], resume: Optional[Dict[str, Any]] = None) -> Admission:
+                    client_message_id: Optional[str], resume: Optional[Dict[str, Any]] = None, chip: Optional[Dict[str, Any]] = None) -> Admission:
         if not user_id or not str(user_id).strip() or user_id == "anonymous":
             return _fail(401, "unauthenticated", "Please sign in to use Ask AI.")
         if not is_uuid(client_message_id):
@@ -123,7 +124,13 @@ class ChatGate:
         client_message_id = normalise_uuid(client_message_id)
         thread_id = normalise_uuid(thread_id) if thread_id is not None else None
         clean = ""
-        if resume is not None:
+        if chip is not None:
+            if message is not None or resume is not None:
+                return _fail(422, "invalid_request", "Send either a message, an answer to an open question or a chip, not more than one.")
+            if not thread_id or not is_uuid(chip.get("message_id")) or not isinstance(chip.get("chip_id"), str) or not (1 <= len(chip["chip_id"]) <= 40):
+                return _fail(422, "invalid_request", "The chip request is not valid.")
+            chip = {"message_id": normalise_uuid(chip["message_id"]), "chip_id": chip["chip_id"]}
+        elif resume is not None:
             if message is not None:
                 return _fail(422, "invalid_request", "Send either a message or an answer to an open question, not both.")
             if not is_uuid(resume.get("pending_id")):
@@ -157,6 +164,16 @@ class ChatGate:
         replay = await self.data.find_replay(user_id, client_message_id)
         if replay is not None:
             return Admission(True, 200, replay=replay, thread_id=replay.get("thread_id", thread_id or ""))
+
+        # A chip is loaded from the CALLER'S OWN stored assistant message: the client sent only ids, so it cannot forge an intent or inject text.
+        # A chip that is not the caller's, not on that message or not in that thread is "not found", never "forbidden" (spec/api.md).
+        chip_found: Optional[Dict[str, Any]] = None
+        if chip is not None:
+            finder = getattr(self.data, "find_chip", None)
+            chip_found = await finder(user_id, thread_id, chip["message_id"], chip["chip_id"]) if finder else None
+            if chip_found is None:
+                return _fail(404, "thread_not_found", "That conversation was not found.")
+            clean = chip_found["label"]
 
         # Rate limits (counted only for requests that will run).
         ip_hash = hash_key(ip or "unknown")
@@ -198,7 +215,7 @@ class ChatGate:
                 for k, t in keys.items():
                     await self.limiter.unlock(k, t)
                 return _fail(409, "thread_busy", "This conversation already has an answer in progress. Please wait a moment.")
-        return Admission(True, 200, clean_message=clean, thread_id=tid, lock_keys=keys, ip_hash=ip_hash)
+        return Admission(True, 200, clean_message=clean, thread_id=tid, lock_keys=keys, ip_hash=ip_hash, chip=chip_found)
 
     async def release(self, adm: Admission) -> None:
         for key, token in adm.lock_keys.items():

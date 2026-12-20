@@ -70,11 +70,11 @@ def fmt(value: Any, unit: str = "") -> str:
 
 
 def score_band(value: Any) -> Optional[str]:
-    """Platform rule 2 colour band of a score, on the unrounded value, the same rule the apps use (apps/mobile theme/score-band.ts):
+    """Platform rule 2 colour band of a score, on the one-decimal value that is shown, the same rule the apps use (apps/mobile theme/score-band.ts):
     under 40 Red, up to 65 Amber (so 40 to 41 falls to Amber), above 65 Green. None for anything that is not a number."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    v = float(value)
+    v = float(f"{float(value):.1f}")        # the band is read on the SAME one-decimal value the user is shown (39.96 shows 40.0 and is Amber, like the apps)
     return "Red" if v < 40 else "Amber" if v <= 65 else "Green"
 
 

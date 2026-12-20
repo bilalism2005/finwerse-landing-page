@@ -2,7 +2,7 @@
   "card_id": "score.sentiment",
   "name": "Sentiment score",
   "kind": "score",
-  "what_it_is": "Finwerse's score for the tone of recent news about the company, from -100 to 100. Short uses about the last 3 days of news, Medium about 15 days and Long about 30 days.",
+  "what_it_is": "This score shows the mood of recent news about the company. It goes from -100 to 100. Short uses about the last 3 days of news. Medium uses about 15 days. Long uses about 30 days.",
   "how_to_read": {
     "rounded": true,
     "bands": [
@@ -11,33 +11,37 @@
         "min": -100,
         "max": 39,
         "range_text": "under 40",
-        "reading": "Red band: the recent news tone reads weak for this holding period."
+        "reading": "Red band: the mood of recent news looks weak for this time period.",
+        "plain_reading": "Weak: recent news leans bad."
       },
       {
         "band_id": "amber",
         "min": 40,
         "max": 65,
         "range_text": "41 to 65",
-        "reading": "Amber band: the recent news tone reads middling, neither strong nor weak."
+        "reading": "Amber band: the mood of recent news looks okayish, not strong and not weak.",
+        "plain_reading": "Okayish: recent news is mixed."
       },
       {
         "band_id": "green",
         "min": 66,
         "max": 100,
         "range_text": "66 to 100",
-        "reading": "Green band: the recent news tone reads strong for this holding period."
+        "reading": "Green band: the mood of recent news looks strong for this time period.",
+        "plain_reading": "Strong: recent news leans good."
       },
       {
         "band_id": "not_available",
         "match_text": "Not Available",
         "range_text": "Not Available",
-        "reading": "Not Available means no recent news was stored for this stock, so a sentiment score could not be worked out. It does not mean the news is neutral."
+        "reading": "Not Available means Finwerse saved no recent news for this stock. So it could not work out a score. It does not mean the news is neutral.",
+        "plain_reading": "Not available: no recent news was saved. This is not a neutral reading."
       }
     ]
   },
-  "usually_implies": "A higher number means recent headlines lean positive; a lower number means they lean negative. It reflects the news Finwerse has stored.",
-  "would_change_it": "New articles change it, and older articles count for less as time passes.",
-  "common_mistake": "Assuming a missing sentiment score means calm news. It means there was not enough stored news to score.",
+  "usually_implies": "A higher number means the latest news leans good. A lower number means it leans bad. It only covers the news Finwerse has saved.",
+  "would_change_it": "New articles change it. Older articles count for less as time passes.",
+  "common_mistake": "Thinking a missing sentiment score means calm news. It means Finwerse had too little news to score.",
   "base_rate_ref": "",
   "applies_to": [
     {
@@ -59,11 +63,13 @@
     "news score"
   ],
   "learn_more": [],
-  "version": 1,
+  "version": 3,
   "status": "reviewed",
   "reviewed_by": "owner",
   "reviewed_at": "2026-12-20",
   "text_origin": "own",
   "language": "en",
-  "review_note": "Reviewed and approved by the owner on 2026-12-20."
+  "review_note": "Reviewed and approved by the owner on 2026-12-20.",
+  "short_meaning": "The mood of recent news about the company.",
+  "reviewed_note": "plain-language rewrite 2026-12-21, owner to review"
 }

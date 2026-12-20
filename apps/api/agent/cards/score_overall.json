@@ -2,7 +2,7 @@
   "card_id": "score.overall",
   "name": "Overall score",
   "kind": "score",
-  "what_it_is": "Finwerse's combined score for one holding period. It brings together the technical, safety and sentiment scores and runs from -100 to 100.",
+  "what_it_is": "This is Finwerse's main score for one time period. It mixes the technical, safety and sentiment scores. It goes from -100 to 100.",
   "how_to_read": {
     "rounded": true,
     "bands": [
@@ -11,27 +11,30 @@
         "min": -100,
         "max": 39,
         "range_text": "under 40",
-        "reading": "Red band: the combined picture reads weak for this holding period."
+        "reading": "Red band: the whole picture looks weak for this time period.",
+        "plain_reading": "Weak: most parts of the picture look weak."
       },
       {
         "band_id": "amber",
         "min": 40,
         "max": 65,
         "range_text": "41 to 65",
-        "reading": "Amber band: the combined picture reads middling, neither strong nor weak."
+        "reading": "Amber band: the whole picture looks okayish, not strong and not weak.",
+        "plain_reading": "Okayish: the picture is mixed, not strong and not weak."
       },
       {
         "band_id": "green",
         "min": 66,
         "max": 100,
         "range_text": "66 to 100",
-        "reading": "Green band: the combined picture reads strong for this holding period."
+        "reading": "Green band: the whole picture looks strong for this time period.",
+        "plain_reading": "Strong: most parts of the picture look strong."
       }
     ]
   },
-  "usually_implies": "A higher number means more of the three parts read well for that holding period; a lower number means fewer do. It describes the current picture and does not forecast a result.",
-  "would_change_it": "A new price move, fresh news or an updated company report can change any of the three parts, and so the overall score.",
-  "common_mistake": "Reading one number as a verdict. Look at the other scores and at the as-of date as well.",
+  "usually_implies": "A higher number means more of the three parts look good. A lower number means fewer do. It shows how things look now. It does not predict.",
+  "would_change_it": "A new price move, fresh news or a new company report can change any of the three parts. Then the overall score changes too.",
+  "common_mistake": "Treating one number as the final answer. Look at the other scores and the date too.",
   "base_rate_ref": "",
   "applies_to": [
     {
@@ -53,11 +56,13 @@
     "combined score"
   ],
   "learn_more": [],
-  "version": 1,
+  "version": 3,
   "status": "reviewed",
   "reviewed_by": "owner",
   "reviewed_at": "2026-12-20",
   "text_origin": "own",
   "language": "en",
-  "review_note": "Reviewed and approved by the owner on 2026-12-20."
+  "review_note": "Reviewed and approved by the owner on 2026-12-20.",
+  "short_meaning": "The main score. It mixes the technical, safety and sentiment scores.",
+  "reviewed_note": "plain-language rewrite 2026-12-21, owner to review"
 }

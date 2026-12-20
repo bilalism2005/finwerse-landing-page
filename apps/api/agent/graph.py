@@ -19,7 +19,7 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from . import actions as actions_mod, calc, config, events, prompts, router as router_mod, templates, trades as trades_mod
+from . import actions as actions_mod, answer as answer_mod, blocks as blocks_mod, calc, config, events, prompts, router as router_mod, templates, trades as trades_mod
 from .cards import CardLibrary
 from .facts import build_facts, merge_facts
 from .fallbacks import FallbackEnv, needs_fallback, run_fallbacks
@@ -33,7 +33,8 @@ from .resolver import EntityResolver, Mention, build_index, index_from_rows, nor
 from .schema import Fact, facts_from_dicts, gap
 from .store import ContextStore, InMemoryContextStore, NoopPersister, Persister
 from .tools import TOOL_LABELS, ToolEnv, run_step
-from .verifier import VerifierContext, issue_codes, verify
+from .verifier import VerifierContext, issue_codes, prose_issues, repair_prose, verify
+from .text_rules import find_banned_wording
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,17 @@ class AgentState(TypedDict, total=False):
     compose_failed: bool
     safe_template_used: bool
     models_used: List[Dict[str, Any]]
+    # answer experience v3 (spec/agent.md 15): the client's capability, a tapped chip's stored intent, the workflow, the blocks and the assembled answer
+    blocks_v: int
+    chip_intent: Optional[Dict[str, Any]]
+    depth: str
+    workflow: str
+    blocks: List[Dict[str, Any]]
+    block_traces: Dict[str, Any]
+    blocks_dropped: List[str]
+    answer: Optional[Dict[str, Any]]
+    answer_payload: Optional[Dict[str, Any]]
+    writer_raw: str
     # output
     refusal: Optional[Dict[str, Any]]
     terminal_error: Optional[Dict[str, Any]]
@@ -223,6 +235,7 @@ def _fresh_turn() -> Dict[str, Any]:
         "terminal_error": None, "outcome": "", "final_text": "", "trace": [],
         "action_draft": None, "action_answer": None, "action_text": "", "action_outcome": "",
         "trade_ctx": None, "trade_choice": None, "action_prefill": None, "lead_text": "",
+        "depth": "default", "workflow": "", "blocks": [], "block_traces": {}, "blocks_dropped": [], "answer": None, "answer_payload": None, "writer_raw": "",
     }
 
 
@@ -305,6 +318,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
     async def intent_router(state: AgentState) -> Dict[str, Any]:
         message = state["message"]
         resolver = await deps.resolver.get()
+        if state.get("chip_intent"):
+            return _chip_route(state, state["chip_intent"], resolver)
         ctx = state.get("context", {})
         rr, scan = await asyncio.gather(
             router_mod.route(deps.models.router, message, ctx.get("messages", []), ctx.get("summary", "")),
@@ -422,7 +437,40 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                            "tokens_out": state.get("budget", {}).get("tokens_out", 0) + rr.tokens_out},
                 "models_used": list(state.get("models_used", [])) + ([{"role": "router", "model": rr.model, "source": rr.source}])}
 
+
+    def _chip_route(state: AgentState, chip: Dict[str, Any], resolver: EntityResolver) -> Dict[str, Any]:
+        """A tapped chip (spec/agent.md 15.5): the stored intent, loaded by the SERVER from the caller's own message, is the route. No router model
+        runs and no client text is used; the message is only the chip's label, shown as the user's side of the thread."""
+        syms = [s for s in (chip.get("symbols") or []) if isinstance(s, str)]
+        periods = [p for p in (chip.get("periods") or []) if p in ("short", "medium", "long")]
+        intents = [i for i in (chip.get("intents") or []) if i in answer_mod.INTENT_SET] or ["stock_overview"]
+        depth = "deep" if chip.get("depth") == "deep" else "default"
+        wf = chip.get("workflow")
+        if depth == "deep" and wf in ("price_check", "stock_news"):
+            intents = ["stock_overview"]                     # the deeper answer needs the scores, fundamentals and news the overview reads
+        mentions = [{"phrase": s_, "kind": "clear", "assumed": False, "chosen": s_,
+                     "candidates": [{"symbol": s_, "name": resolver.display(s_), "match_tier": "exact", "distance": 0, "exact": True}]} for s_ in syms]
+        horizon = {"buckets": periods, "source": "user_words", "under_7_days": False, "beyond_12_months": False} if periods else None
+        kind, fixed, prefill = "stock", None, None
+        if chip.get("action") == "create_alert" and syms and deps.actions is not None:
+            kind, prefill, intents = "action_flow", {"type": "create_alert", "symbol": syms[0], "details": {}}, ["action"]
+        elif wf == "education":
+            kind, intents = "education", ["education"]
+        trade_ids = [str(t) for t in (chip.get("trade_ids") or [])]
+        extra: Dict[str, Any] = {}
+        if trade_ids:        # the "Analyse this trade" chip after a tapped add-this-trade save: the review of exactly those saved rows (rule 21f)
+            kind = "trade_choice"
+            extra = {"trade_ctx": {"origin": "chip", "symbol": None, "trade_ids": trade_ids, "details": {}}, "trade_choice": "analyse"}
+        flags = {"guarantee": False, "asks_to_act": wf in ("stock_decision", "my_stock"), "non_english": False, "unresolved_phrases": [], "beyond_12_months": False,
+                 "topic": chip.get("topic") or "", "asks_forecast": False, "router_source": "chip", "router_unavailable": "",
+                 "compare_with": syms[0] if intents == ["compare"] and syms else None}
+        return {"router": {"source": "chip", "uses_my_stock": bool(chip.get("uses_my_stock")), "uses_that_stock": False}, "mentions": mentions, "intents": intents,
+                "route_kind": kind, "fixed": fixed, "horizon": horizon, "flags": flags, "trade_ctx": None, "action_prefill": prefill, "depth": depth, **extra,
+                "models_used": list(state.get("models_used", [])) + [{"role": "router", "model": None, "source": "chip"}]}
+
     def after_router(state: AgentState) -> str:
+        if state.get("route_kind") == "action_flow" and state.get("action_prefill") and state.get("router", {}).get("source") == "chip":
+            return "propose_action"
         kind = state["route_kind"]
         if kind in ("out_of_scope", "action", "clarify", "under_7"):
             return "answer_fixed"
@@ -620,7 +668,11 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             return {"pending": make_pending(deps, "menu", menu["prompt"], menu["options"], True, "resolve_entities"), "prior_ask": True,
                     "entities": ents, "resolved_answer": None}
         if ra and ra.get("symbols"):
-            ents["stocks"] = [_stock_entry(resolver, s, "chosen", confidence="user") for s in ra["symbols"]]
+            chosen_syms = list(ra["symbols"])
+            base_sym = state.get("flags", {}).get("compare_with")
+            if base_sym and "compare" in intents and base_sym not in chosen_syms:      # the compare chip: the first stock stays, the reply adds the second
+                chosen_syms = [base_sym] + chosen_syms
+            ents["stocks"] = [_stock_entry(resolver, s, "chosen", confidence="user") for s in chosen_syms]
             out["entities"] = ents
             out["horizon"] = _resolve_horizon(state, ents, held)
             return out
@@ -1135,11 +1187,155 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         return {"step": step, "more_data": bool(follow), "followup": follow, "gaps": gaps}
 
     def after_loop(state: AgentState) -> str:
-        return "plan" if state.get("more_data") else "compose"
+        return "plan" if state.get("more_data") else "build_blocks"
+
+
+    # ============================================================ 11b build_blocks (code; spec/agent.md 15.9)
+    def _block_ctx(state: AgentState, resolver: EntityResolver) -> blocks_mod.BlockContext:
+        hz = state.get("horizon") or {}
+        stocks = [{"symbol": s["symbol"], "name": s["name"]} for s in state.get("entities", {}).get("stocks", [])]
+        return blocks_mod.BlockContext(facts=state.get("facts", []), stocks=stocks, periods=hz.get("buckets") or [], period_source=hz.get("source", "default"),
+                                       cards=state.get("cards", []), depth=state.get("depth", "default"), display=resolver.display)
+
+    def _ranked_periods(state: AgentState) -> List[str]:
+        hz = state.get("horizon") or {}
+        return [b for b in (hz.get("buckets") or []) if hz.get("source") == "user_words"] or ["short", "medium", "long"]
+
+    def _effective_intents(state: AgentState) -> List[str]:
+        symbols = state.get("entities", {}).get("stocks", [])
+        return [i for i in state.get("intents", []) if not (i == "ranked_list" and symbols)]
+
+    @traced("build_blocks")
+    async def build_blocks_node(state: AgentState) -> Dict[str, Any]:
+        """Answer blocks from the facts of the turn, in importance order. Not every route builds blocks: fixed messages, education and the
+        action branch never reach this node, and the data-less intents (sector, past performance) keep their fixed sentence."""
+        if state.get("route_kind") != "stock":
+            return {}
+        flags = state.get("flags", {})
+        wf = answer_mod.pick_workflow(_effective_intents(state), bool(flags.get("asks_to_act")), bool(state.get("router", {}).get("uses_my_stock")))
+        if wf is None:
+            return {}
+        resolver = await deps.resolver.get()
+        ctx = _block_ctx(state, resolver)
+        depth = state.get("depth", "default") if wf in answer_mod.DEEPABLE else "default"
+        ctx.depth = depth
+        built = answer_mod.build_blocks(wf, ctx, depth, _ranked_periods(state))
+        blocks = answer_mod.limit_blocks(built.blocks, depth, wf)
+        missing = list(state.get("missing_cards", []))
+        for m in built.missing_cards:
+            if not any(x.get("field") == m["field"] and x.get("tool") == m["tool"] for x in missing):
+                missing.append(m)
+        return {"workflow": wf, "depth": depth, "blocks": blocks, "block_traces": {b["id"]: built.traces.get(b["id"], []) for b in blocks}, "missing_cards": missing}
+
+    _WRITER_WORKFLOWS = frozenset({"stock_overview", "stock_decision", "my_stock", "compare_stocks", "portfolio_review"})
+
+    def _summary_inputs(state: AgentState, resolver: EntityResolver):
+        ctx = _block_ctx(state, resolver)
+        hz = state.get("horizon") or {}
+        periods_asked = [b for b in (hz.get("buckets") or []) if hz.get("source") in ("user_words", "holding", "profile")]
+        return ctx, periods_asked
+
+    def _code_summary(state: AgentState, resolver: EntityResolver) -> str:
+        ctx, periods_asked = _summary_inputs(state, resolver)
+        stocks = [{"symbol": s["symbol"], "name": s["name"]} for s in state.get("entities", {}).get("stocks", [])]
+        return answer_mod.code_summary(state["workflow"], ctx, stocks, state.get("blocks", []), state.get("gaps", []), periods_asked, _ranked_periods(state))
+
+    def _decorate_summary(state: AgentState, text: str) -> str:
+        """The fixed first sentences added in code (rules 10g and 10h) and the answer-prefix notes, around the summary."""
+        flags = state.get("flags", {})
+        if state.get("workflow") in ("stock_decision", "my_stock") or flags.get("asks_to_act"):
+            text = templates.with_decision_line(text)
+        if flags.get("asks_forecast"):
+            text = templates.with_forecast_sentence(text)
+        return _with_prefix(state, text)
+
+    async def _compose_v3(state: AgentState) -> Dict[str, Any]:
+        wf = state["workflow"]
+        resolver = await deps.resolver.get()
+        facts = state.get("facts", [])
+        has_scores = any(f["tool"] in ("scores", "portfolio_health", "portfolio") and f.get("value") is not None and f["status"] not in ("missing", "under_review") for f in facts)
+        if wf not in _WRITER_WORKFLOWS or not has_scores:
+            return {"draft": _decorate_summary(state, _code_summary(state, resolver)), "compose_failed": False, **({} if state.get("blocks") else {"outcome": "partial"})}
+        ctx, periods_asked = _summary_inputs(state, resolver)
+        stocks = [{"symbol": s["symbol"], "name": s["name"]} for s in state.get("entities", {}).get("stocks", [])]
+        view = answer_mod.words_view(wf, ctx, stocks, periods_asked)
+        notes = [n for n in _notes(state, resolver) if not n.startswith(("These are facts about the user's own closed", "For a trade where", "Several closed"))]
+        notes = [n for n in notes if "closed trades" not in n]
+        max_words = answer_mod.SUMMARY_MAX_WORDS_DEEP if state.get("depth") == "deep" else answer_mod.SUMMARY_MAX_WORDS
+        window = [m for m in state.get("context", {}).get("messages", [])][-config.WRITER_WINDOW_MESSAGES:]
+        user_msg = prompts.build_summary_user_message(state["message"], view, state.get("horizon") or {}, notes, state.get("context", {}).get("summary", ""))
+        msgs = _alternate([{"role": m["role"], "content": m["text"]} for m in window] + [{"role": "user", "content": user_msg}])
+        req = LLMRequest(role="writer", system=prompts.summary_system(max_words), messages=msgs, max_tokens=config.WRITER_MAX_TOKENS_SUMMARY, reasoning_effort=config.WRITER_REASONING_EFFORT,
+                         timeout_s=config.WRITER_MODEL_TIMEOUT_SECONDS,
+                         meta={"facts": facts, "cards": state.get("cards", []), "gaps": state.get("gaps", []), "intents": state.get("intents", []), "question": state["message"],
+                               "attempt": state.get("compose_attempt", 0), "notes": notes, "view": view, "v3": True, "workflow": wf, "max_words": max_words})
+        try:
+            res = await deps.models.complex_writer.complete(req, start=state.get("compose_attempt", 0))
+        except ModelError as e:
+            return {"compose_failed": True, "flags": {**state.get("flags", {}), "writer_unavailable": getattr(e, "reason", "error")},
+                    "models_used": list(state.get("models_used", [])) + [{"role": "writer", "model": None, "outcome": "all_failed"}]}
+        budget = dict(state.get("budget", {}))
+        budget["tokens_in"] = budget.get("tokens_in", 0) + res.response.tokens_in
+        budget["tokens_out"] = budget.get("tokens_out", 0) + res.response.tokens_out
+        return {"draft": _decorate_summary(state, res.response.text.strip()), "writer_raw": res.response.text.strip(), "compose_failed": False, "budget": budget,
+                "flags": {**state.get("flags", {}), "writer_unavailable": ""},
+                "models_used": list(state.get("models_used", [])) + [{"role": "writer", "model": res.response.model, "attempts": res.attempts}]}
+
+    def _assemble(state: AgentState, resolver: EntityResolver, summary: str, busy: bool) -> Dict[str, Any]:
+        """Parts 2 to 5 of the answer anatomy, from code. Blocks that do not match their facts, or whose authored text holds banned wording,
+        are dropped here (spec 15.2, items 4 and 5) and the limits line says so."""
+        from .blocks import trace_mismatches, wording_hits
+        wf, depth = state["workflow"], state.get("depth", "default")
+        facts_by_id = {f["id"]: f for f in state.get("facts", [])}
+        protected = _protected_names(state, resolver)
+        kept, dropped = [], []
+        for b in state.get("blocks", []):
+            bad = trace_mismatches(b, state.get("block_traces", {}).get(b["id"], []), facts_by_id)
+            hits = wording_hits(b, protected)
+            if bad or hits:
+                dropped.append(b["id"])
+                logger.warning("block %s dropped (%s) %s", b["type"], "trace" if bad else "wording", (bad or hits)[:2])
+            else:
+                kept.append(b)
+        ctx = _block_ctx(state, resolver)
+        items = answer_mod.meaning_items(kept, ctx, depth)
+        gaps = list(state.get("gaps", []))
+        if any(e.get("tool") == "price" and e.get("final") != "recovered" for e in state.get("fallbacks_used", [])):
+            gaps.append(gap("price_live_failed", "price"))             # the last stored price is shown: say so (the answer still carries its date)
+        if wf == "ranked_picks":
+            gaps.append(gap("ranked_footer", "ranked"))
+        if wf == "market_view" and not any(g["code"] == "nifty_history_not_stored" for g in gaps):
+            gaps.append(gap("nifty_history_not_stored", "market"))
+        limits = answer_mod.limits_text(gaps, kept, dropped, busy, templates.unavailable_sentence, templates.GAP_SENTENCES)
+        explain = None
+        for b in kept:
+            if b["type"] == "driver_list":
+                for r in b["data"]["rows"]:
+                    cid = blocks_mod.PILLAR_CARD.get(r["key"])
+                    if cid and ctx.meanings.name(cid):
+                        explain = (cid, ctx.meanings.name(cid))
+                        break
+            if b["type"] == "compare_grid" and not explain:
+                for r in b["data"]["rows"]:
+                    cid = blocks_mod.PILLAR_CARD.get(r["key"])
+                    if cid and ctx.meanings.name(cid):
+                        explain = (cid, ctx.meanings.name(cid))
+                        break
+            if explain:
+                break
+        chips = answer_mod.build_chips(wf, ctx, kept, depth, [i for i in state.get("intents", [])], _ranked_periods(state), explain, can_alert=deps.actions is not None)
+        dates = sorted(b["as_of"] for b in kept if b.get("as_of"))
+        # A decision answer that already opens with "Ask AI cannot advise whether to act on a stock." does not repeat it as the generic line (owner, 2026-12-21).
+        advice = answer_mod.ADVICE_LINE if (answer_mod.WORKFLOWS[wf]["advice"] and not summary.lstrip().startswith(answer_mod.DECISION_SENTENCE)) else ""
+        ans = answer_mod.Answer(summary, advice, kept, answer_mod.meaning_text(items), limits, chips, wf, depth, dates[0] if dates else None)
+        return {"answer": {"summary": ans.summary, "advice": ans.advice, "blocks": ans.blocks, "meaning": ans.meaning, "limits": ans.limits, "chips": ans.chips,
+                           "workflow": wf, "depth": depth, "data_as_of": ans.data_as_of}, "blocks": kept, "blocks_dropped": dropped}
 
     # ============================================================ 12 compose
     @traced("compose")
     async def compose(state: AgentState) -> Dict[str, Any]:
+        if state.get("workflow"):
+            return await _compose_v3(state)
         intents = state.get("intents", [])
         facts = state.get("facts", [])
         resolver = await deps.resolver.get()
@@ -1266,6 +1462,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
     # ============================================================ 13 verify
     @traced("verify")
     async def verify_node(state: AgentState) -> Dict[str, Any]:
+        if state.get("workflow"):
+            return await _verify_v3(state)
         resolver = await deps.resolver.get()
         facts = facts_from_dicts(state.get("facts", []))
         names = {s["symbol"]: s["name"] for s in state.get("entities", {}).get("stocks", [])}
@@ -1296,6 +1494,73 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         out.update({"draft": safe, "safe_template_used": True, "compose_failed": False, "outcome": "partial"})
         return out
 
+
+    async def _verify_v3(state: AgentState) -> Dict[str, Any]:
+        """Verify and assemble a v3 answer (spec/agent.md 15.2): the summary must hold no digit (a sentence that does is dropped in code, never
+        costing a regeneration) and pass the banned-wording and horizon checks; the blocks are checked against their facts; then the fixed parts
+        are built. When the writer failed twice, or nothing is left of the summary, the code-built verdict takes its place (same anatomy)."""
+        resolver = await deps.resolver.get()
+        facts = facts_from_dicts(state.get("facts", []))
+        names = _protected_names(state, resolver) + [s_["symbol"] for s_ in state.get("entities", {}).get("stocks", [])]
+        wf = state["workflow"]
+        flags = state.get("flags", {})
+        busy_reason = flags.get("writer_unavailable") or ""
+        out: Dict[str, Any] = {}
+        summary: Optional[str] = None
+        emptied = False
+        repairs: List[Dict[str, Any]] = []
+        codes: List[str] = []
+        if not state.get("compose_failed", False):
+            raw = state.get("writer_raw") or ""
+            if raw:       # the model's own words are cleaned BEFORE the fixed sentences are added around them
+                text, repairs = repair_prose(raw, names, strict=True)
+                text = _decorate_summary(state, text) if text.strip() else ""
+            else:
+                text, repairs = state.get("draft", ""), []
+            words = text.split()
+            limit = int((answer_mod.SUMMARY_MAX_WORDS_DEEP if state.get("depth") == "deep" else answer_mod.SUMMARY_MAX_WORDS) * 1.5)
+            if wf in _WRITER_WORKFLOWS and len(words) > limit:       # a rambling writer: whole sentences are dropped from the end, the first stays
+                kept_s = []
+                for seg in re.findall(r".*?(?:[.!?]+(?=\s|$)|$)\s*", text, flags=re.DOTALL):
+                    if seg.strip() and (not kept_s or len(" ".join(kept_s + [seg]).split()) <= limit):
+                        kept_s.append(seg.strip())
+                text = " ".join(kept_s)
+                repairs.append({"type": "trim_summary"})
+            emptied = not text.strip()
+            if text.strip():
+                ctx = VerifierContext(facts, state.get("message", ""), names, deps.cards.reference_numbers([c["card_id"] for c in state.get("cards", [])]))
+                res = verify(text, ctx)
+                codes = [c for c in issue_codes(res) if c != "missing_as_of"]      # dates live in the blocks in v3, so this soft note is moot
+                if res.passed:
+                    summary = res.text
+                repairs += list(res.repairs)
+            out["verifier"] = {"passed": summary is not None, "repaired": bool(repairs), "repairs": repairs, "issue_codes": codes + (["prose_digit"] if any("prose_digit" in str(r.get("codes")) for r in repairs) else [])}
+        can_regen = (wf in _WRITER_WORKFLOWS and busy_reason != "rate_limited" and state.get("regenerations", 0) < config.VERIFIER_MAX_REGENERATIONS
+                     and not (not state.get("compose_failed", False) and emptied and any(r.get("type") == "drop_sentence" for r in repairs)))      # a digit problem never costs a regeneration
+        if summary is None and can_regen and bool(state.get("facts")):
+            return {"regenerations": state.get("regenerations", 0) + 1, "compose_attempt": state.get("compose_attempt", 0) + 1, "compose_failed": False,
+                    "verifier": out.get("verifier", {})}
+        safe = False
+        if summary is None:
+            summary = _decorate_summary(state, _code_summary(state, resolver))
+            safe = wf in _WRITER_WORKFLOWS
+        asm = _assemble(state, resolver, summary, busy_reason == "rate_limited")
+        ans = asm["answer"]
+        # last gate on every sentence part: no digit, no banned wording (all code-built, so a hit is a bug, and the part is withheld rather than shown)
+        for part in ("advice", "meaning", "limits"):
+            bad_digits = prose_issues(ans[part], names + [c.get("name", "") for c in state.get("cards", [])], allow_constants=True)
+            bad_words = find_banned_wording(ans[part], names, state.get("message", ""))
+            if ans[part] and (bad_digits or bad_words):
+                logger.error("v3 prose part %s withheld (digit or banned wording)", part)
+                ans[part] = ""
+        out.update(asm)
+        out.update({"draft": summary, "compose_failed": False, "safe_template_used": safe, "outcome": "partial" if safe else (state.get("outcome") or _outcome({**state, "safe_template_used": False}))})
+        if "verifier" not in out:
+            out["verifier"] = {"passed": True, "repairs": [], "issue_codes": []}
+        out["verifier"]["passed"] = True
+        out["verifier"]["blocks_dropped"] = asm["blocks_dropped"]
+        return out
+
     def _can_regenerate(state: AgentState) -> bool:
         """Only a model-written draft can be regenerated; fixed and template answers go to the safe template."""
         return bool(state.get("facts")) and not state.get("fixed") and state.get("route_kind") == "stock" \
@@ -1319,6 +1584,9 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
     # ============================================================ 14 stream_out
     @traced("stream_out")
     async def stream_out(state: AgentState) -> Dict[str, Any]:
+        raw = state.get("answer")
+        if raw and state.get("workflow"):
+            return _stream_v3(state, raw)
         text = state.get("draft") or prompts.SAFE_TEMPLATE_NO_FACTS
         if state.get("lead_text"):               # the confirmed-save sentence opens the review that follows it (rule 21f); code-written, not a fact claim
             text = state["lead_text"].rstrip() + "\n\n" + text
@@ -1331,6 +1599,29 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         if state.get("safe_template_used"):
             outcome = "partial"
         return {"final_text": text, "outcome": outcome if outcome else "answered"}
+
+    def _stream_v3(state: AgentState, raw: Dict[str, Any]) -> Dict[str, Any]:
+        """Parts in order (spec/api.md): token(part=summary) with the not-advice line as its final paragraph, blocks, token(part=meaning) with the
+        limits line as its last paragraph, chips. A client without `blocks_v` gets the plain version in the token stream instead."""
+        ans = answer_mod.Answer(**raw)
+        if state.get("lead_text"):
+            ans.summary = state["lead_text"].rstrip() + "\n\n" + ans.summary
+        if int(state.get("blocks_v") or 0) >= 1:
+            for piece in events.chunk_text(ans.summary_part()):
+                _emit(events.token(piece, "summary"))
+            if ans.blocks:
+                _emit(events.blocks(ans.blocks))
+            for piece in events.chunk_text(ans.meaning_part()) if ans.meaning_part() else []:
+                _emit(events.token(piece, "meaning"))
+            if ans.chips:
+                _emit(events.chips(answer_mod.client_chips(ans.chips)))
+        else:
+            for piece in events.chunk_text(ans.legacy_text()):
+                _emit(events.token(piece))
+        outcome = state.get("outcome") or _outcome(state)
+        if state.get("safe_template_used"):
+            outcome = "partial"
+        return {"final_text": ans.plain(), "answer_payload": ans.payload(), "outcome": outcome or "answered"}
 
     # ============================================================ 15 persist
     @traced("persist")
@@ -1349,7 +1640,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 "models": state.get("models_used", []), "budget": state.get("budget", {}), "latency_by_node": {t["node"]: t["ms"] for t in state.get("trace", [])},
                 "outcome": state.get("outcome"), "pause_resolution": state.get("pause_resolution"), "cards_version": deps.cards.version,
                 "prompt_version": config.PROMPT_VERSION, "graph_version": config.GRAPH_VERSION, "slots_missing": state.get("slots", {}).get("missing", []),
-                "steps": state.get("step", 0), "horizon": state.get("horizon"),
+                "steps": state.get("step", 0), "horizon": state.get("horizon"), "payload": state.get("answer_payload"),
                 "entity_memory": {"stocks": [s["symbol"] for s in ents.get("stocks", [])], "at": _now(deps).isoformat()} if ents.get("stocks") else None,
             }
             await deps.persister.persist(record)
@@ -1427,6 +1718,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
     g.add_node("fallbacks", fallbacks)
     g.add_node("annotate", annotate)
     g.add_node("loop_check", loop_check)
+    g.add_node("build_blocks", build_blocks_node)
     g.add_node("compose", compose)
     g.add_node("verify", verify_node)
     g.add_node("stream_out", stream_out)
@@ -1449,7 +1741,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
     g.add_conditional_edges("run_tools", after_tools, {"fallbacks": "fallbacks", "annotate": "annotate"})
     g.add_edge("fallbacks", "annotate")
     g.add_edge("annotate", "loop_check")
-    g.add_conditional_edges("loop_check", after_loop, {"plan": "plan", "compose": "compose"})
+    g.add_conditional_edges("loop_check", after_loop, {"plan": "plan", "build_blocks": "build_blocks"})
+    g.add_edge("build_blocks", "compose")
     g.add_edge("compose", "verify")
     g.add_conditional_edges("verify", after_verify, {"stream_out": "stream_out", "compose": "compose"})
     g.add_edge("stream_out", "persist")
