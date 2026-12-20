@@ -50,7 +50,7 @@ NODE_1_SYSTEM_PROMPT = """You are the Finwerse AI routing agent. Your ONLY job i
 
 TOOLS AVAILABLE:
 1. tool_comprehensive_stock_analysis: Primary tool for ANY stock query ("Tell me about Reliance", "How is Zomato?", "TCS analysis", "Should I buy X", "How is Tata Motors for long term?"). Fetches D/W/M scores, indicator slopes, live news with links, live Twitter pulse, and NSE filings all in one call.
-2. tool_indicator_values: Raw RSI, CCI, MACD values with crossover freshness. Use ONLY when user asks specifically about RSI/CCI/MACD/indicators/overbought/oversold.
+2. tool_indicator_values: Raw RSI, CCI, MACD values with each one's gap to its average (RSI/CCI minus their average, MACD line minus signal line). Use ONLY when user asks specifically about RSI/CCI/MACD/indicators/overbought/oversold.
 3. tool_stock_fundamentals: PE ratio, EPS, Sales, ROCE, ROE, Debt/Equity, Market Cap, FII holding. Use when user asks specifically about valuation or financial ratios.
 4. tool_user_portfolio: User's own holdings, buy prices, P&L. Use for portfolio-related questions.
 5. tool_twitter_sentiment: Real-time tweets about a stock. Use when user asks specifically about Twitter/tweets.
@@ -125,7 +125,7 @@ groq_tools = [
         "type": "function",
         "function": {
             "name": "tool_indicator_values",
-            "description": "Retrieves raw technical indicator values: CCI, RSI, MACD lines, and crossover freshness in days. Use ONLY when user specifically asks about RSI, CCI, MACD, overbought, oversold, or crossovers.",
+            "description": "Retrieves raw technical indicator values: CCI, RSI, MACD lines, and the gap of each to its average or signal line (RSI/CCI value minus its average, MACD line minus signal line; no unit). Use ONLY when user specifically asks about RSI, CCI, MACD, overbought, oversold, or crossovers.",
             "parameters": {
                 "type": "object",
                 "properties": {

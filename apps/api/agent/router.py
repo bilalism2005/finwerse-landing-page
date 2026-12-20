@@ -98,11 +98,13 @@ _HINGLISH_RE = re.compile(r"\b(kya|hai|hain|mujhe|batao|bataiye|kaise|nahi|nahin
 _DEVANAGARI_RE = re.compile(r"[ऀ-ॿ]")
 
 _RULES: List[tuple] = [
-    ("action", re.compile(r"\b(add|remove|delete|edit|change|update|set|create|record|mark)\b.*\b(holding|holdings|alert|alerts|portfolio|sold|position)\b|\bi (sold|bought|exited)\b.*\b(at|for)\b|\bset an? alert\b|\balert me\b|\badd\s+\d[\d,]*\s+\w+.*\b(at|@|for)\b", re.IGNORECASE)),
+    ("action", re.compile(r"\b(add|remove|delete|edit|change|update|set|create|record|mark)\b.*\b(holding|holdings|alert|alerts|portfolio|sold|position)\b|\bi (sold|bought|exited)\b.*\b(at|for)\b|\bset an? alert\b|\balert me\b|^\s*(?:please\s+)?sell\b.*\b(?:at|for|price|close|trades?|holdings?)\b|\badd\s+\d[\d,]*\s+\w+.*\b(at|@|for)\b", re.IGNORECASE)),
     ("education", re.compile(r"\b(what is|what's|what does|what are|explain|define|meaning of|how does .* work)\b.*\b(rsi|cci|macd|crossover|score|band|amber|green|red|timeframe|short term|medium term|long term|stale|as of|under review|sentiment|safety|technical|overall)\b|\b(rsi|cci|macd)\b.*\b(mean|means|work|works)\b", re.IGNORECASE)),
-    ("trade_review", re.compile(r"\b(my (closed )?trades?|review my trades?|was my trade|my last trade)\b", re.IGNORECASE)),
+    ("trade_review", re.compile(r"\b(my (?:\w+ ){0,2}(?:trades?|traces?)|review my trades?|was my trade|(?:closed|past|previous) trades?)\b", re.IGNORECASE)),
     ("portfolio_review", re.compile(r"\b(my portfolio|my holdings|portfolio (health|weak|review)|why is my portfolio)\b", re.IGNORECASE)),
-    ("ranked_list", re.compile(r"\b(best stocks?|top \d+|top stocks?|highest (finwerse )?scores?|ranked|ranking|leaderboard)\b", re.IGNORECASE)),
+    ("ranked_list", re.compile(
+        r"\b(?:(?:best|top|highest|strongest)\s+(?:(?:\d+|performing)\s+){0,2}(?:stocks?|shares?|picks?|companies)(?!.{0,40}\b(?:in\s+my|of\s+mine|my\s+(?:portfolio|holdings?)))|top\s+\d+(?!.{0,40}\b(?:in\s+my|of\s+mine|my\s+(?:portfolio|holdings?)))|highest (?:finwerse )?scores?|ranked|ranking|leaderboard|"
+        r"(?:which|what)\s+(?:stocks?|shares?)\s+(?:should|to|is|are|would|do|can|will|looks?|has|have)|(?:best|top)\s+(?:for|in|over)\s+\d)\b", re.IGNORECASE)),
     ("sector", re.compile(r"\b(sectors?|which sector)\b", re.IGNORECASE)),
     ("market", re.compile(r"\b(how is the market|the market|nifty ?50?|sensex|market today|market view)\b", re.IGNORECASE)),
     ("past_performance", re.compile(r"\b(last time|what happened|historically|backtest|in the past|similar past)\b", re.IGNORECASE)),
@@ -115,6 +117,20 @@ _RULES: List[tuple] = [
 ]
 _MY_STOCK_RE = re.compile(r"\bmy (stock|share|holding|position)s?\b", re.IGNORECASE)
 _THAT_STOCK_RE = re.compile(r"\b(that|this|the same) (one|stock|share|company)\b|\b(it|its)\b", re.IGNORECASE)
+
+
+# "my <stock> trade / trades / trace" (the common typo "trace"): a closed-trade question when the stock is one the user holds or has sold.
+MY_TRADE_RE = re.compile(r"\bmy\s+(?:[\w.&-]+\s+){0,3}?(?:trades?|traces?)\b", re.IGNORECASE)
+
+
+def merge_ranked_signal(intents: Sequence[str], keyword_intents: Sequence[str], stock_named: bool, my_or_that: bool) -> List[str]:
+    """Node 3 merge rule (D1): when no stock is named (no symbol or company, no "my stock", no "that stock"), the keyword router's
+    `ranked_list` signal wins over a model that labelled the question a decision question or an overview. The generic stock
+    intents are dropped; any other intent the model found stays."""
+    if stock_named or my_or_that or "ranked_list" not in keyword_intents:
+        return list(intents)
+    rest = [i for i in intents if i not in ("decision_question", "stock_overview", "ranked_list")]
+    return ["ranked_list"] + rest
 
 
 def keyword_route(message: str) -> RouterResult:

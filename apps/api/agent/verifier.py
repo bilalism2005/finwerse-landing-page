@@ -17,11 +17,12 @@ from . import config
 from .schema import Fact
 from .text_rules import (
     DateToken, NumberToken, date_matches, extract_dates, extract_numbers, find_banned_wording,
-    find_horizon_violations, mask_protected, number_matches, parse_fact_date,
+    find_horizon_violations, has_table, mask_protected, normalize_text, number_matches, parse_fact_date, prepare_text,
 )
 
 HARD_CODES = ("number_not_in_facts", "date_not_in_facts", "banned_wording", "horizon_out_of_range", "input_too_long")
-SOFT_CODES = ("too_long", "missing_as_of", "repeated_sentence", "advice_phrasing")
+SOFT_CODES = ("too_long", "missing_as_of", "repeated_sentence", "advice_phrasing", "table_in_answer")
+TOO_LONG_WORDS = 150   # D7: the short answer shape is 60-120 words; a longer draft only logs a soft warning
 
 _BAND_NUMBERS = {40.0, 41.0, 65.0, 66.0, 100.0}
 _BAND_WORDS_RE = re.compile(r"\b(?:red|amber|green|band|scale|range|out of|bands)\b", re.IGNORECASE)
@@ -68,6 +69,7 @@ class VerifierContext:
         dates: List[Tuple[int, int, int]] = []
 
         def add_text_numbers(text: str) -> None:
+            text = normalize_text(text)
             for d in extract_dates(text):
                 if d.day is not None and d.year is not None:
                     dates.append((d.year, d.month, d.day))
@@ -91,7 +93,7 @@ class VerifierContext:
                     cands.append(float(v) * _SCALE_FACTORS[f.unit])
             elif isinstance(v, str):
                 try:
-                    cands.append(float(v.replace(",", "")))
+                    cands.append(float(normalize_text(v).replace(",", "")))
                 except ValueError:
                     pass
                 add_text_numbers(v)
@@ -99,10 +101,10 @@ class VerifierContext:
                 self._has_history = True
         add_text_numbers(self.user_message)
         for text in self.card_texts:
-            for t in extract_numbers(text):
+            for t in extract_numbers(normalize_text(text)):
                 cands.append(t.value)
         for ph in self.protected_phrases:
-            for t in extract_numbers(ph):
+            for t in extract_numbers(normalize_text(ph)):
                 cands.append(t.value)
         self._candidates = cands
         self._fact_dates = dates
@@ -147,7 +149,10 @@ def _number_allowed(tok: NumberToken, ctx: VerifierContext) -> bool:
 
 
 def check_text(text: str, ctx: VerifierContext) -> Tuple[List[Issue], List[Issue]]:
-    """(hard, soft) issues of `text`, with character spans for the hard ones."""
+    """(hard, soft) issues of `text`, with character spans for the hard ones (spans index the
+    normalised, table-flattened text, which is what `verify` returns and repairs)."""
+    raw_has_table = has_table(text)
+    text = prepare_text(text)
     if len(text) > config.VERIFIER_MAX_CHARS:
         # The number/date scanners are not linear on pathological input (long digit or comma runs);
         # an answer this long is never a valid one, so reject it without scanning (hard failure).
@@ -155,7 +160,7 @@ def check_text(text: str, ctx: VerifierContext) -> Tuple[List[Issue], List[Issue
     ctx.build()
     hard: List[Issue] = []
     soft: List[Issue] = []
-    masked = mask_protected(text, ctx.protected_phrases)   # company names may hold digits or banned stems
+    masked = mask_protected(text, [normalize_text(p) for p in ctx.protected_phrases])   # company names may hold digits or banned stems
     dates: List[DateToken] = extract_dates(masked)
     for d in dates:
         if not date_matches(d, ctx._fact_dates):
@@ -163,14 +168,14 @@ def check_text(text: str, ctx: VerifierContext) -> Tuple[List[Issue], List[Issue
     for tok in extract_numbers(masked, [(d.start, d.end) for d in dates]):
         if not _number_allowed(tok, ctx):
             hard.append(Issue("number_not_in_facts", "hard", tok.raw.strip(), tok.start, tok.end))
-    for hit in find_banned_wording(text, ctx.protected_phrases, ctx.user_message):
+    for hit in find_banned_wording(text, [normalize_text(p) for p in ctx.protected_phrases], normalize_text(ctx.user_message)):
         hard.append(Issue("banned_wording", "hard", hit.word, hit.start, hit.end))
     for word in find_horizon_violations(masked):
         i = masked.lower().find(word)
         hard.append(Issue("horizon_out_of_range", "hard", word, i, i + len(word)))
 
     words = len(text.split())
-    if words > 450:
+    if words > TOO_LONG_WORDS:
         soft.append(Issue("too_long", "soft", f"{words} words"))
     if ctx.facts and any(f.as_of for f in ctx.facts) and not dates and not re.search(r"\bas of\b", text, re.IGNORECASE):
         soft.append(Issue("missing_as_of", "soft"))
@@ -183,6 +188,8 @@ def check_text(text: str, ctx: VerifierContext) -> Tuple[List[Issue], List[Issue
         seen.add(key)
     if _ADVICE_RE.search(text):
         soft.append(Issue("advice_phrasing", "soft"))
+    if raw_has_table:
+        soft.append(Issue("table_in_answer", "soft", "flattened"))
     return hard, soft
 
 
@@ -233,6 +240,22 @@ def _extended_span(text: str, tok: NumberToken) -> Tuple[int, int]:
     return s, e
 
 
+def _clean_boundaries(text: str, s: int, e: int) -> bool:
+    """A substitution must replace a whole standalone number: never one glued to a neighbouring
+    digit through '-' or '/' (a range or a date), which would leave a broken token."""
+    before = text[max(0, s - 2):s]
+    after = text[e:e + 2]
+    if re.search(r"\d[-/]$", before) or re.match(r"^[-/]\d", after):
+        return False
+    return True
+
+
+def _tidy(text: str) -> str:
+    """Remove lines left holding only table or list punctuation; collapse blank runs."""
+    lines = [ln for ln in text.split("\n") if not (ln.strip() and re.fullmatch(r"[\s|:\-*#>]+", ln))]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines))
+
+
 def _repair_once(text: str, hard: Sequence[Issue], ctx: VerifierContext) -> Tuple[str, List[Dict[str, Any]], bool]:
     segs = _segments(text)
     if not segs:
@@ -246,7 +269,7 @@ def _repair_once(text: str, hard: Sequence[Issue], ctx: VerifierContext) -> Tupl
     repairs: List[Dict[str, Any]] = []
     dropped: Set[int] = set()
     edits: List[Tuple[int, int, str]] = []
-    toks_all = extract_numbers(mask_protected(text, ctx.protected_phrases))
+    toks_all = extract_numbers(mask_protected(text, [normalize_text(p) for p in ctx.protected_phrases]))
     for idx, issues in by_seg.items():
         s, e = segs[idx]
         sentence = text[s:e]
@@ -256,7 +279,7 @@ def _repair_once(text: str, hard: Sequence[Issue], ctx: VerifierContext) -> Tupl
         if only_numbers and len(number_issues) == 1:
             tok = next((t for t in toks_all if t.start == number_issues[0].start), None)
             fact = _fact_for_sentence(sentence, tok, ctx.facts) if tok else None
-            if fact is not None and fact.display:
+            if fact is not None and fact.display and _clean_boundaries(text, *_extended_span(text, tok)):
                 es, ee = _extended_span(text, tok)
                 edits.append((es, ee, fact.display))
                 repairs.append({"type": "substitute", "from": text[es:ee], "to": fact.display, "fact_id": fact.id})
@@ -289,7 +312,7 @@ def _repair_once(text: str, hard: Sequence[Issue], ctx: VerifierContext) -> Tupl
             seg_text = seg_text[:es - s] + rep + seg_text[ee - s:]
         pieces.append(seg_text)
     pieces.append(text[cursor:])
-    return "".join(pieces), repairs, ok
+    return _tidy("".join(pieces)), repairs, ok
 
 
 def verify(draft: str, ctx: VerifierContext, repair: bool = True) -> VerifierResult:
@@ -297,6 +320,7 @@ def verify(draft: str, ctx: VerifierContext, repair: bool = True) -> VerifierRes
     only when repair could not produce a clean text."""
     t0 = time.perf_counter()
     hard, soft = check_text(draft, ctx)
+    draft = prepare_text(draft)   # D6a: the text is normalised and tables flattened before checks and repair
     if not hard:
         return VerifierResult(True, draft, [], soft, [], False, False, (time.perf_counter() - t0) * 1000)
     if not repair or len(draft) > config.VERIFIER_MAX_CHARS:   # too long: nothing to repair in code, regenerate

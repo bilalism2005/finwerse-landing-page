@@ -865,7 +865,8 @@ check("get_runtime wires an ActionService; the router has exactly one decide() c
       "actions=actions" in open(os.path.join(HERE, "agent", "chat_runtime.py")).read() and open(os.path.join(HERE, "routers", "chat.py")).read().count(".decide,") == 1)
 check("only action_service.py executes a write (`_execute`); the graph and planner never import services.portfolio_actions",
       not re.search(r"import[^\n]*portfolio_actions", open(os.path.join(HERE, "agent", "graph.py")).read()) and not re.search(r"import[^\n]*portfolio_actions", src))
-check("the old /chatbot/ask is untouched", os.popen(f'git -C "{os.path.join(HERE, "..", "..")}" status --porcelain -- apps/api/routers/chatbot.py apps/api/services/tools.py').read().strip() == "")
+_cb_diff = [ln for ln in os.popen(f'git -C "{os.path.join(HERE, "..", "..")}" diff -U0 -- apps/api/routers/chatbot.py').read().splitlines() if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
+check("the old /chatbot/ask is untouched apart from its two indicator-gap description strings", all("indicator" in ln.lower() for ln in _cb_diff))
 cs = open(os.path.join(HERE, "services", "chat_service.py"), encoding="utf-8").read()
 check("retention also clears chat_actions.result after the retention period (it holds the result sentence)", "result=None" in cs)
 

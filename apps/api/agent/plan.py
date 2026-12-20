@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence
 
+from . import config
+
 STOCK_FULL = ("price", "scores", "indicators", "fundamentals", "news", "twitter", "filings")
 COMPARE_TOOLS = ("price", "scores", "indicators", "fundamentals")
 STOCK_INTENTS = frozenset({"stock_overview", "decision_question", "price", "pattern", "news", "compare"})
@@ -26,6 +28,31 @@ def _dedupe(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             seen.add(key)
             out.append(s)
     return out
+
+
+TAGS = "ABCDEFGHIJ"
+
+
+def is_loss(trade: Dict[str, Any]) -> bool:
+    """A closed trade that lost money, from the user's own saved prices (the Impulse Analyzer only looks at these)."""
+    try:
+        return float(trade["sold_price"]) < float(trade["avg_price"])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def trade_review_steps(trades: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Trade review (rule 26, D2): the deterministic facts of every chosen closed trade, profit or loss; one trade is given in full,
+    several as compact blocks (each tagged so its facts can be told apart); a losing trade also gets the Impulse Analyzer's own
+    evaluation as an extra fact. No "which trade?" step."""
+    steps: List[Dict[str, Any]] = []
+    many = len(trades) > 1
+    for i, t in enumerate(trades[:config.TRADE_REVIEW_MAX_TRADES]):
+        base = {"symbol": t.get("symbol"), "trade_id": t["id"], "compact": many, "tag": TAGS[i] if many else None}
+        steps.append({"tool": "trade_facts", **base})
+        if is_loss(t):
+            steps.append({"tool": "impulse", **base, "extra_only": True})
+    return steps
 
 
 def build_steps(intents: Sequence[str], symbols: Sequence[str], holding_symbols: Sequence[str],
@@ -59,8 +86,7 @@ def build_steps(intents: Sequence[str], symbols: Sequence[str], holding_symbols:
                 for s in (followup or {}).get("symbols", []):
                     steps += [{"tool": t, "symbol": s} for t in ("scores", "price", "indicators")]
         elif intent == "trade_review":
-            # one step per chosen trade (the "which trade?" pick); none chosen means no step: slot_check asks first
-            steps += [{"tool": "impulse", "symbol": t.get("symbol"), "trade_id": t["id"]} for t in trades[:1]]
+            steps += trade_review_steps(trades)
         elif intent == "market":
             steps.append({"tool": "market", "symbol": None})
         elif intent == "ranked_list":

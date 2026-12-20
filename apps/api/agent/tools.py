@@ -9,7 +9,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from . import calc, config
@@ -48,6 +48,7 @@ TOOL_LABELS = {
     "market": "Checking the Nifty 50...",
     "ranked": "Reading today's highest scores...",
     "impulse": "Reviewing your trade...",
+    "trade_facts": "Reviewing your trade...",
 }
 
 
@@ -75,6 +76,33 @@ def age_days(env: ToolEnv, as_of: Optional[str]) -> Optional[int]:
 def freshness(env: ToolEnv, as_of: Optional[str], stale_after_days: float) -> str:
     age = age_days(env, as_of)
     return "stale" if age is not None and age > stale_after_days else "fresh"
+
+
+def weekday_age(env: ToolEnv, as_of: Optional[str]) -> Optional[int]:
+    """Whole weekdays (Mon-Fri; no holiday calendar) after `as_of` up to and including today. The daily batch runs on weekdays,
+    so Friday's data read on Saturday or Sunday is 0 weekdays old, and read on Monday is 1."""
+    if not as_of:
+        return None
+    try:
+        d0 = date.fromisoformat(as_of[:10])
+    except ValueError:
+        return None
+    today = env.today()
+    n = (today - d0).days
+    if n <= 0:
+        return 0
+    full, extra = divmod(n, 7)
+    count = full * 5
+    for k in range(1, extra + 1):
+        if (d0 + timedelta(days=full * 7 + k)).weekday() < 5:
+            count += 1
+    return count
+
+
+def freshness_weekdays(env: ToolEnv, as_of: Optional[str], stale_after_weekdays: float) -> str:
+    """Freshness of daily-batch data: weekends do not age it (spec/capabilities/ask-ai-chatbot.md rule 12)."""
+    age = weekday_age(env, as_of)
+    return "stale" if age is not None and age > stale_after_weekdays else "fresh"
 
 
 async def _read(fn: Callable[..., Any], *args: Any, timeout: Optional[float] = None) -> Any:
@@ -122,7 +150,7 @@ async def tool_price(env: ToolEnv, symbol: str, **_: Any) -> ToolResult:
             # Owner decision 2026-12-20: a stock held for split review is under review for everything
             # derived from its price history (previous close, change); today's quote stays readable.
             "history_under_review": False}
-    status = freshness(env, as_of, config.STALE_PRICE_DAYS)
+    status = freshness_weekdays(env, as_of, config.STALE_PRICE_DAYS)
     return _result("price", symbol, data, status, as_of, "stock_candles", t0, 3)
 
 
@@ -137,7 +165,7 @@ async def tool_scores(env: ToolEnv, symbol: str, **_: Any) -> ToolResult:
     as_of = ist_date(row.get("computed_at"))
     data = {"scores": scores, "sector": row.get("sector"), "data_status": row.get("data_status"), "computed_at": as_of,
             "history": [{"date": ist_date(h["date"]), **{k: h.get(k) for k in ("technical_score_short", "technical_score_medium", "technical_score_long")}} for h in hist]}
-    status = freshness(env, as_of, config.STALE_SCORES_DAYS)
+    status = freshness_weekdays(env, as_of, config.STALE_SCORES_DAYS)
     if row.get("data_status") not in (None, "SUCCESS"):
         status = "stale"
     if under_review:
@@ -156,7 +184,7 @@ async def tool_indicators(env: ToolEnv, symbol: str, **_: Any) -> ToolResult:
         return _result("indicators", symbol, {}, "missing", None, "stock_indicator_values", t0, 4, reason="no_indicator_values")
     data = {"timeframes": {tf: {**{k: v for k, v in r.items() if k != "date"}, "date": ist_date(r["date"])} for tf, r in by_tf.items()}}
     as_of = (data["timeframes"].get("D") or next(iter(data["timeframes"].values())))["date"]
-    status = "under_review" if under_review else freshness(env, as_of, config.STALE_INDICATORS_DAYS)
+    status = "under_review" if under_review else freshness_weekdays(env, as_of, config.STALE_INDICATORS_DAYS)
     return _result("indicators", symbol, data, status, as_of, "stock_indicator_values", t0, 4)
 
 
@@ -257,7 +285,7 @@ async def tool_portfolio(env: ToolEnv, symbol: Optional[str] = None, user_id: st
             "overall_score": overall, "under_review": review,
         })
     as_of = max(price_dates) if price_dates else None
-    return _result("portfolio", symbol, {"count": len(enriched), "holdings": enriched}, freshness(env, as_of, config.STALE_PRICE_DAYS) if as_of else "stale",
+    return _result("portfolio", symbol, {"count": len(enriched), "holdings": enriched}, freshness_weekdays(env, as_of, config.STALE_PRICE_DAYS) if as_of else "stale",
                    as_of, "portfolio_holdings", t0, 1 + 3 * len(held))
 
 
@@ -279,7 +307,7 @@ async def tool_portfolio_health(env: ToolEnv, user_id: str = "", **_: Any) -> To
     flags = await asyncio.gather(*(_review_status(env, sym) for sym in symbols))
     under_review = [sym for sym, f in zip(symbols, flags) if f]
     data["under_review_symbols"] = under_review
-    status = freshness(env, as_of, config.STALE_SCORES_DAYS) if as_of else "stale"
+    status = freshness_weekdays(env, as_of, config.STALE_SCORES_DAYS) if as_of else "stale"
     if under_review:
         status = "under_review"
     return _result("portfolio_health", None, data, status, as_of, "portfolio_health", t0, 3 + len(symbols))
@@ -300,7 +328,7 @@ async def tool_market(env: ToolEnv, fast: bool = False, **_: Any) -> ToolResult:
         return _result("market", None, {}, "error", None, "live:angel_one", t0, 0, 1, reason="timeout")
     as_of = q.as_of[:10]
     data = {"index": "Nifty 50", "level": q.price, "prev_close": q.prev_close, "change_pct": calc.percent_change(q.price, q.prev_close), "date": as_of}
-    return _result("market", None, data, freshness(env, as_of, config.STALE_PRICE_DAYS), as_of, q.source, t0, 0, 1)
+    return _result("market", None, data, freshness_weekdays(env, as_of, config.STALE_PRICE_DAYS), as_of, q.source, t0, 0, 1)
 
 
 # ------------------------------------------------------------------------------------ highest scores
@@ -320,7 +348,7 @@ async def tool_ranked(env: ToolEnv, horizons: Optional[List[str]] = None, **_: A
     if not any(lists.values()):
         return _result("ranked", None, {"lists": lists}, "missing", None, "stock_scores", t0, len(wanted), reason="no_eligible_scores")
     as_of = min(dates) if dates else None
-    return _result("ranked", None, {"lists": lists, "horizons": wanted}, freshness(env, as_of, config.STALE_SCORES_DAYS) if as_of else "stale",
+    return _result("ranked", None, {"lists": lists, "horizons": wanted}, freshness_weekdays(env, as_of, config.STALE_SCORES_DAYS) if as_of else "stale",
                    as_of, "stock_scores", t0, len(wanted) * 2)
 
 
@@ -329,7 +357,8 @@ IMPULSE_RIGHT_BUY_LEVEL = 80       # routers/analyzer.py: a good purchase has a 
 IMPULSE_RIGHT_SELL_LEVEL = -80     # ... and a good sale at or below this (fixed absolute bands, impulse-analyzer.md)
 
 
-async def tool_impulse(env: ToolEnv, symbol: Optional[str] = None, trade_id: Optional[str] = None, user_id: str = "", **_: Any) -> ToolResult:
+async def tool_impulse(env: ToolEnv, symbol: Optional[str] = None, trade_id: Optional[str] = None, user_id: str = "",
+                       tag: Optional[str] = None, extra_only: bool = False, compact: bool = False, **_: Any) -> ToolResult:
     """The Impulse Analyzer's existing evaluation of ONE of the caller's closed trades (read only, stored scores and
     candles, `routers.analyzer.evaluate_single_trade`). The trade must belong to `user_id` (from the verified login):
     another user's trade id finds nothing."""
@@ -340,7 +369,87 @@ async def tool_impulse(env: ToolEnv, symbol: Optional[str] = None, trade_id: Opt
     if not info:
         return _result("impulse", symbol, {}, "missing", None, "impulse_analyzer", t0, 2, reason="trade_not_found")
     # No tool-level as-of date: the trade's own dates are facts, and the two score facts carry the date of the stored score.
+    # `extra_only`: the trade's own dates, prices and result are already facts of `trade_facts` (a trade review), so only the
+    # analyzer's own contribution becomes facts; `tag` tells the trades of one review apart in fact ids.
+    info = {**info, "tag": tag or None, "extra_only": bool(extra_only), "compact": bool(compact)}
     return _result("impulse", info.get("symbol") or symbol, info, "fresh", None, "impulse_analyzer", t0, 4)
+
+
+async def tool_trade_facts(env: ToolEnv, symbol: Optional[str] = None, trade_id: Optional[str] = None, user_id: str = "",
+                           compact: bool = False, tag: Optional[str] = None, **_: Any) -> ToolResult:
+    """Deterministic facts about ONE of the caller's closed trades, profit or loss (ask-ai-chatbot.md rule 26, D2): the user's own
+    saved dates, quantity and prices; days held and the holding bucket by days held; gain or loss in rupees and percent; the
+    technical score of that bucket on the purchase and the sale date (stock_historical_scores, the Impulse Analyzer's own lookup);
+    and how the sale price and the purchase price sat in the range of daily closes between the two dates (split-adjusted, rule
+    13 basis). Only dates, percents and ratios of that range leave the tool, never adjusted high or low prices. For a stock under
+    review the price-history facts (scores on the dates, range) are withheld; dates, quantity and the gain or loss from the user's
+    own prices are still given. Read only; the trade must belong to `user_id` (from the verified login)."""
+    t0 = time.perf_counter()
+    if not user_id or not trade_id:
+        return _result("trade_facts", symbol, {}, "missing", None, "portfolio_holdings", t0, reason="no_trade_chosen")
+    sold = await _read(env.repo.holdings, user_id, "sold")
+    t = next((x for x in sold if str(x["id"]) == str(trade_id)), None)
+    if t is None or t.get("sold_price") is None or t.get("sold_date") is None:
+        return _result("trade_facts", symbol, {}, "missing", None, "portfolio_holdings", t0, 1, reason="trade_not_found")
+    sym = t["symbol"]
+    qty = t.get("sold_quantity") or t["quantity"]
+    buy_d, sell_d = calc._as_date(t["purchase_date"]), calc._as_date(t["sold_date"])
+    days = calc.days_held(buy_d, sell_d)
+    bucket = calc.score_bucket(days)
+    data: Dict[str, Any] = {
+        "symbol": sym, "tag": tag or None, "compact": bool(compact), "quantity": qty,
+        "buy_date": buy_d.isoformat() if buy_d else None, "sell_date": sell_d.isoformat() if sell_d else None,
+        "buy_price": t["avg_price"], "sell_price": t["sold_price"], "days_held": days,
+        "holding_bucket": calc.holding_bucket(days), "score_bucket": bucket,
+        "gain_loss_rs": calc.gain_loss(t["sold_price"], t["avg_price"], qty), "gain_loss_pct": calc.percent_change(t["sold_price"], t["avg_price"]),
+        "history": None, "gap_codes": [],
+    }
+    reads = 1
+    if await _review_status(env, sym):
+        data["under_review"] = True
+        data["gap_codes"].append("trade_history_under_review")
+        return _result("trade_facts", sym, data, "fresh", None, "portfolio_holdings", t0, 2)
+    data["under_review"] = False
+    buy_score, sell_score, rows, groups = await asyncio.gather(
+        _read(env.repo.score_on_date, sym, buy_d, bucket, timeout=6.0), _read(env.repo.score_on_date, sym, sell_d, bucket, timeout=6.0),
+        _read(env.repo.candle_range, sym, buy_d, sell_d, timeout=6.0), _read(env.repo.applied_groups, sym), return_exceptions=True)
+    reads += 5
+    hist: Dict[str, Any] = {"buy_score": None, "buy_score_date": None, "sell_score": None, "sell_score_date": None,
+                            "range_capture_pct": None, "purchase_position_pct": None, "high_close_date": None, "low_close_date": None, "closes_read": 0}
+    for key, res in (("buy", buy_score), ("sell", sell_score)):
+        if isinstance(res, Exception):
+            data["gap_codes"].append("trade_scores_unreadable")
+        elif res is not None:
+            hist[f"{key}_score"], hist[f"{key}_score_date"] = res["value"], res.get("date")
+    if not isinstance(buy_score, Exception) and not isinstance(sell_score, Exception) and (buy_score is None or sell_score is None):
+        data["gap_codes"].append("trade_scores_not_stored")
+    if isinstance(rows, Exception) or isinstance(groups, Exception):
+        data["gap_codes"].append("trade_price_range_unreadable")
+    else:
+        series = list(rows)
+        if groups:
+            from services import price_adjustment as pa
+            series = list(pa.adjust_candle_rows(series, groups))     # prices on today's share basis, like all price history
+        closes = [(calc._as_date(ist_date(r[0])), float(r[4])) for r in series if r[4] is not None]
+        hist["closes_read"] = len(closes)
+        if len(closes) >= 2:
+            hi, lo = max(closes, key=lambda c: c[1]), min(closes, key=lambda c: c[1])
+            # The user's own saved prices are on the basis of their own dates: bring each to the same share basis as the series.
+            sale_adj = float(t["sold_price"]) * calc.cumulative_factor(sell_d, groups or [])
+            buy_adj = float(t["avg_price"]) * calc.cumulative_factor(buy_d, groups or [])
+            if calc.outside_range(sale_adj, lo[1], hi[1]) or calc.outside_range(buy_adj, lo[1], hi[1]):
+                # A saved price outside the recorded range: no 0% / 100% clamp, no position figures (spec/agent.md trade review).
+                hist["price_outside_range"] = True
+                data["gap_codes"].append("trade_price_outside_range")
+            else:
+                hist["range_capture_pct"] = calc.position_in_range(sale_adj, lo[1], hi[1])
+                hist["purchase_position_pct"] = calc.position_in_range(buy_adj, lo[1], hi[1])
+                if hist["range_capture_pct"] is not None:
+                    hist["high_close_date"], hist["low_close_date"] = hi[0].isoformat(), lo[0].isoformat()
+        if hist["range_capture_pct"] is None and not hist.get("price_outside_range"):
+            data["gap_codes"].append("trade_price_range_not_available")
+    data["history"] = hist
+    return _result("trade_facts", sym, data, "fresh", None, "portfolio_holdings", t0, reads)
 
 
 # ------------------------------------------------------------------------------------ unavailable products
@@ -354,7 +463,7 @@ TOOLS: Dict[str, ToolFn] = {
     "price": tool_price, "scores": tool_scores, "indicators": tool_indicators, "fundamentals": tool_fundamentals,
     "news": tool_news, "twitter": tool_twitter, "filings": tool_filings,
     "portfolio": tool_portfolio, "portfolio_health": tool_portfolio_health,
-    "market": tool_market, "ranked": tool_ranked, "impulse": tool_impulse,
+    "market": tool_market, "ranked": tool_ranked, "impulse": tool_impulse, "trade_facts": tool_trade_facts,
 }
 
 
@@ -367,7 +476,8 @@ async def run_step(env: ToolEnv, step: Dict[str, Any], user_id: str, fast: bool)
     try:
         if tool in UNAVAILABLE_REASONS:
             return await tool_unavailable(env, tool, symbol)
-        return await TOOLS[tool](env, symbol=symbol, user_id=user_id, fast=fast, horizons=step.get("horizons"), trade_id=step.get("trade_id"))
+        return await TOOLS[tool](env, symbol=symbol, user_id=user_id, fast=fast, horizons=step.get("horizons"), trade_id=step.get("trade_id"),
+                                    compact=step.get("compact"), tag=step.get("tag"), extra_only=step.get("extra_only"))
     except asyncio.TimeoutError:
         return _result(tool, symbol, {}, "error", None, "database", t0, reason="timeout")
     except Exception as e:   # noqa: BLE001  -- degrade, log the type only

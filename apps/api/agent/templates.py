@@ -4,11 +4,11 @@ banned-wording check is satisfied by construction (and still run by `verify`).
 """
 from __future__ import annotations
 
-import math
 import re
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import prompts
+from .facts import score_band
 
 STATUS_WORDS = {"fresh": "current", "stale": "older than usual", "missing": "not available", "under_review": "under review"}
 
@@ -19,6 +19,7 @@ UNAVAILABLE_SENTENCES = {
     "nifty_not_stored": "A market view is not available yet.",
     "base_rates_not_built": "Past-performance statistics are not available yet.",
     "ranked_lists_not_built": "Ranked lists are not available yet.",
+    "twitter_not_configured": "Recent social-media chatter is not available yet.",
 }
 
 # Labelled gaps that are not a missing data product but something that could not be done this turn. The answer states them
@@ -138,29 +139,43 @@ def market_answer(facts: Sequence[Dict[str, Any]], gaps: Sequence[Dict[str, Any]
 
 
 def score_band_word(value: Any) -> str:
-    """Platform rule 2 band in words (Red under 40, Amber 41-65, Green 66-100; the score is rounded first)."""
-    v = math.floor(float(value) + 0.5)
-    return "Red" if v < 40 else "Amber" if v <= 65 else "Green"
+    """Platform rule 2 band in words (Red under 40, Amber 41-65, Green above 65; the unrounded score, same as facts.score_band)."""
+    return score_band(value) or "Amber"
+
+
+RANKED_FIRST_SENTENCE = "Ask AI cannot pick a single best stock; these are the highest Finwerse scores for {period}."
+RANKED_SHORT_FOOTER = ("Highest Finwerse scores, not recommendations: a high score describes how the data reads today; it does not forecast a result. "
+                       "Finwerse's probability scores are not available yet, so today's overall scores are used.")
+BAND_MEANING = {
+    "Red": "a weak reading",
+    "Amber": "a mixed reading",
+    "Green": "a strong reading",
+}
+_PERIOD_WORDS = {"short": "the Short holding period", "medium": "the Medium holding period", "long": "the Long holding period"}
 
 
 def ranked_answer(facts: Sequence[Dict[str, Any]], horizons: Sequence[str], display) -> str:
-    """Highest stored scores per holding period, headed 'not recommendations' (ask-ai-chatbot.md rule 19).
-    `display(symbol)` gives the company name. Every number is a fact; no model writes this."""
+    """Highest stored scores per holding period (ask-ai-chatbot.md rules 15a and 19). Always starts with the one fixed
+    sentence that Ask AI cannot pick a single best stock. `display(symbol)` gives the company name. Every number is
+    a fact; no model writes this. No table."""
+    periods = [h for h in (horizons or ("short", "medium", "long"))]
+    period_text = _PERIOD_WORDS[periods[0]] if len(periods) == 1 and periods[0] in _PERIOD_WORDS else "each holding period"
+    first = RANKED_FIRST_SENTENCE.format(period=period_text)
     shown = [f for f in facts if f["tool"] == "ranked" and f["value"] is not None]
     if not shown:
-        return f"{RANKED_HEADING} {RANKED_NONE}"
-    blocks = [RANKED_HEADING]
-    for h in horizons or ("short", "medium", "long"):
+        return f"{first} {RANKED_NONE} {RANKED_HEADING}"
+    blocks = [first]
+    for h in periods:
         rows = [f for f in shown if (f.get("qualifier") or "").lower() == h]
         if not rows:
             continue
         when = str(rows[0].get("as_of") or "")[:10]
         lines = [f"**{h.capitalize()} holding period** (scores as of {when}):"]
         for i, f in enumerate(rows, 1):
-            lines.append(f"{i}. {display(f['symbol'])} ({f['symbol']}): {f['display']} ({score_band_word(f['value'])} band)")
+            band = score_band_word(f["value"])
+            lines.append(f"{i}. {display(f['symbol'])} ({f['symbol']}): {f['display']}, {band} band, {BAND_MEANING[band]}")
         blocks.append("\n".join(lines))
-    blocks.append(RANKED_FOOTER)
-    blocks.append(UNAVAILABLE_SENTENCES["probability_scores_not_built"] + " Today's overall scores are used instead.")
+    blocks.append(RANKED_SHORT_FOOTER)
     return "\n\n".join(blocks)
 
 
@@ -178,26 +193,136 @@ def education_answer(card: Dict[str, Any]) -> str:
     return "\n\n".join(blocks)
 
 
-def safe_template(facts: Sequence[Dict[str, Any]], names: Dict[str, str], gaps: Sequence[Dict[str, Any]]) -> str:
-    """Plain list of the facts fetched this turn: name, value, as-of, status. No generated prose and
-    no outside text (headlines, tweets and filing text are left out by design)."""
-    shown = [f for f in facts if not f.get("external")]
+SAFE_MAX_FACTS = 8
+_SAFE_PRIORITY = (("price", "close"), ("scores", "overall_score_"), ("scores", "technical_score_"), ("scores", "safety_score_"),
+                  ("scores", "sentiment_score_"), ("indicators", "rsi_value"), ("indicators", "macd_crossover"), ("fundamentals", "pe_ratio"))
+DECISION_NOTE = "Ask AI cannot advise whether to act on a stock. Here {is_are} the {periods} for {name} and what {it_means}."
+SAFE_NO_ADVICE_FOOTER = "Scores run from -100 to +100. This describes the data on record; it is not a recommendation or a forecast."
+GENERIC_GAP_NOTES = {"tool_error": "Some data could not be read right now, so this picture may be incomplete."}
+
+
+def _meaning(f: Dict[str, Any], readings: Dict[str, str]) -> str:
+    """Plain-language meaning of one fact: the explainer card's reading when one was attached, else the score band in words."""
+    if f.get("status") == "under_review":
+        return "This is under review, so it is held back and not explained as reliable."
+    r = readings.get(f["id"])
+    if r:
+        return r
+    if f["field"].startswith(("overall_score_", "technical_score_", "safety_score_", "sentiment_score_")) and isinstance(f["value"], (int, float)):
+        band = score_band_word(f["value"])
+        return f"{band} band, {BAND_MEANING[band]}."
+    return ""
+
+
+def _key_facts(facts: Sequence[Dict[str, Any]], periods: Sequence[str], decision: bool) -> List[Dict[str, Any]]:
+    """At most SAFE_MAX_FACTS facts for the stated period(s), most useful first. A decision question gets the three overall scores."""
+    usable = [f for f in facts if not f.get("external") and f.get("value") is not None and f.get("status") != "missing"]
+    per = {p.lower() for p in periods}
+
+    def in_period(f: Dict[str, Any]) -> bool:
+        q = (f.get("qualifier") or "").lower()
+        return not q or q not in ("short", "medium", "long") or q in per
+
+    picked: List[Dict[str, Any]] = []
+    if decision:
+        order = ("overall_score_",)
+    else:
+        order = tuple(p[1] for p in _SAFE_PRIORITY)
+    for prefix in order:
+        for f in usable:
+            if f["field"].startswith(prefix) and f not in picked and in_period(f):
+                if f["tool"] == "indicators" and (f.get("qualifier") or "") != "D":
+                    continue   # the daily chart only
+                if "_on_" in f["field"]:
+                    continue
+                picked.append(f)
+    return picked[:SAFE_MAX_FACTS]
+
+
+def _periods_phrase(shown: Sequence[str]) -> Tuple[str, str, str]:
+    """('the three period scores', 'are', 'they mean') worded for the periods actually shown."""
+    names = []
+    for q in shown:
+        if q and q not in names:
+            names.append(q)
+    if len(names) >= 3:
+        return "three period scores", "are", "they mean"
+    if len(names) == 2:
+        return f"{names[0]} and {names[1]} period scores", "are", "they mean"
+    if len(names) == 1:
+        return f"{names[0]} period score", "is", "it means"
+    return "scores", "are", "they mean"
+
+
+def _fact_line(f: Dict[str, Any], readings: Dict[str, str]) -> str:
+    when = f", as of {str(f['as_of'])[:10]}" if f.get("as_of") else ""
+    if f.get("status") == "under_review":
+        head = f"{f['label']}: under review{when}."
+    else:
+        tail = f" ({STATUS_WORDS[f['status']]})" if f.get("status") == "stale" else ""
+        head = f"{f['label']}: {f['display']}{when}{tail}."
+    meaning = _meaning(f, readings)
+    return head + (f" {meaning}" if meaning else "")
+
+
+def safe_template(facts: Sequence[Dict[str, Any]], names: Dict[str, str], gaps: Sequence[Dict[str, Any]],
+                  cards: Optional[Sequence[Dict[str, Any]]] = None, horizon: Optional[Dict[str, Any]] = None,
+                  intents: Optional[Sequence[str]] = None) -> str:
+    """Compact safe answer (spec/agent.md D6e, ask-ai-chatbot.md rule 10g: the first line is the direct answer).
+    A decision question opens with the decision note (worded for the periods shown), then a short line saying a written
+    summary was not available, then the scores. Any other question opens with its first key fact as the one-line answer
+    (for scores: the period score with its band), then at most 8 key facts in all each with a plain-language meaning, then the
+    short 'written summary was not available' line and the gaps. No generated prose and no outside text; no table."""
     gap_notes = sorted({GAP_SENTENCES[g["code"]] for g in gaps if g["code"] in GAP_SENTENCES})
-    if not shown:
+    if not [f for f in facts if not f.get("external")]:
         return " ".join([prompts.SAFE_TEMPLATE_NO_FACTS] + gap_notes)
-    lines = [prompts.SAFE_TEMPLATE_INTRO, ""]
-    last_symbol: Any = object()
-    for f in shown[:60]:
-        sym = f.get("symbol")
-        if sym != last_symbol:
-            last_symbol = sym
-            if sym:
-                lines.append(f"**{names.get(sym, sym)}**")
-        when = f", as of {str(f['as_of'])[:10]}" if f.get("as_of") else ""
-        lines.append(f"- {f['label']}: {f['display']} ({STATUS_WORDS.get(f['status'], f['status'])}{when})")
+    hz = horizon or {}
+    stated = [b for b in (hz.get("buckets") or []) if hz.get("source") == "user_words"]
+    periods = stated or ["short", "medium", "long"]
+    decision = "decision_question" in (intents or ())
+    readings = {r["fact_id"]: r["reading"] for c in (cards or []) for r in c.get("fact_readings", []) if r.get("reading")}
+    symbols: List[str] = []
+    for f in facts:
+        if f.get("symbol") and f["symbol"] not in symbols and not f.get("external"):
+            symbols.append(f["symbol"])
+    decision = decision and bool(symbols)
+    if decision:
+        symbols = symbols[:1]
+    blocks: List[Tuple[Optional[str], List[Dict[str, Any]]]] = []
+    for sym in (symbols or [None]):
+        sub = [f for f in facts if f.get("symbol") == sym] if sym else [f for f in facts if not f.get("symbol")]
+        key = _key_facts(sub, periods, decision)
+        if key:
+            blocks.append((sym, key))
+    lines: List[str] = []
+    if decision and blocks:
+        sym, key = blocks[0]
+        p, is_are, it_means = _periods_phrase([f.get("qualifier") or "" for f in key])
+        lines.append(DECISION_NOTE.format(name=names.get(sym, sym), periods=p, is_are=is_are, it_means=it_means))
+        lines.append(prompts.SAFE_TEMPLATE_INTRO)
+    elif blocks:
+        sym, key = blocks[0]
+        lead = _fact_line(key[0], readings)
+        lines.append(f"{names.get(sym, sym)}: {lead}" if sym else lead)
+        blocks[0] = (sym, key[1:])           # the first key fact is the answer line, not repeated as a bullet
+    for sym, key in blocks:
+        if not key:
+            continue
+        lines.append("")
+        if sym and len(symbols) > 1:
+            lines.append(f"**{names.get(sym, sym)}**")
+        lines += [f"- {_fact_line(f, readings)}" for f in key]
+    if not blocks:
+        lines.append(prompts.SAFE_TEMPLATE_NO_FACTS)
+    elif not decision:
+        lines.append("")
+        lines.append(prompts.SAFE_TEMPLATE_INTRO)
     notes = sorted({unavailable_sentence(g["code"].split(":", 1)[1]) for g in gaps if g["code"].startswith("unavailable:")}
-                   | {GAP_SENTENCES[g["code"]] for g in gaps if g["code"] in GAP_SENTENCES})
+                   | {GAP_SENTENCES[g["code"]] for g in gaps if g["code"] in GAP_SENTENCES}
+                   | {GENERIC_GAP_NOTES["tool_error"] for g in gaps if g["code"].startswith("tool_error:")})
     if notes:
         lines.append("")
         lines += notes
+    lines.append("")
+    lines.append(SAFE_NO_ADVICE_FOOTER)
     return "\n".join(lines)

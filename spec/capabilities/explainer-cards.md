@@ -87,7 +87,7 @@ Each card has these fields (the file serialisation is chosen at build):
 | Group | Cards | Exists today |
 |---|---|---|
 | **A. Scores** | Overall, Technical, Safety, Sentiment (each Short, Medium, Long); the new probability of profit and probability of beating Nifty 50; score colour bands; "data status" and "as of"; what "Not Available" means | Existing scores today; probability scores later |
-| **B. Technical indicators** | RSI (value bands, its 9-period average, crossover, slope); CCI (30 and 60 settings, bands, crossover); MACD (line, signal, histogram, above or below zero, crossover); crossover freshness in days; each on Daily, Weekly and Monthly charts. Later: moving-average trend, ADX, Bollinger bands, ATR, volatility, relative strength vs Nifty, 52-week-high distance | RSI, CCI, MACD today; the rest later |
+| **B. Technical indicators** | RSI (value bands, its 9-period average, "RSI minus its average", slope); CCI (30 and 60 settings, bands, "CCI minus its average"); MACD (line, signal, histogram, above or below zero, "MACD gap (MACD line minus signal line)"); each on Daily, Weekly and Monthly charts. See "Indicator gap labels" below: the stored `*_crossover` fields are not a crossover age in days. Later: moving-average trend, ADX, Bollinger bands, ATR, volatility, relative strength vs Nifty, 52-week-high distance | RSI, CCI, MACD today; the rest later |
 | **C. Volume** | RVOL (relative volume); later: OBV and accumulation, delivery percentage | RVOL today; the rest later |
 | **D. The 11 Safety parts** | FII activity, PE ratio, RVOL, 52-week high gap, operating profit margin, EPS 3-year growth, revenue growth, ROCE, ROE, debt to equity, market cap; each with its banding and weight in plain words | Today |
 | **E. Fundamentals** | PE, EPS, sales, operating margin, ROCE, ROE, debt to equity, market cap, FII holding, reporting period; later: dividend yield, promoter holding, mutual fund holding, analyst view if used | Core today; extras later |
@@ -103,7 +103,7 @@ Each card has these fields (the file serialisation is chosen at build):
 | **O. Basics** | Short, Medium and Long timeframes and why they are fixed; market cap classes; bull and bear; candle anatomy; what a score band colour means; the standing statement that scores describe past patterns and are not a recommendation | Today |
 
 ## Card text decided by the owner (2026-12-20): `label.under_review`
-"Under review" now covers a stock's scores, indicators **and** price history (an unconfirmed or unprocessed split or other corporate action); its live quote and news are unaffected (`ask-ai-chatbot.md` rule 13). The card file `apps/api/agent/cards/label_under_review.json` is to be updated by the `code-generator` to this wording and its `version` bumped to 2 (status stays `draft` until the owner reviews it; rule 10):
+"Under review" now covers a stock's scores, indicators **and** price history (a split or bonus not yet fully processed: an applied action awaiting re-score, or a quarantined split or bonus-type action with an ex-date in the last 120 days; it does not apply to old or unsupported-type quarantines, D4, `ask-ai-chatbot.md` rule 13 and C25); its live quote and news are unaffected. The card file `apps/api/agent/cards/label_under_review.json` is to be updated by the `code-generator` to this wording and its `version` bumped to 2 (status stays `draft` until the owner reviews it; rule 10):
 
 | Field | Wording |
 |---|---|
@@ -113,6 +113,17 @@ Each card has these fields (the file serialisation is chosen at build):
 | `common_mistake` | "Relying on the scores, indicators or past prices of a stock that is under review." |
 
 `how_to_read`, `base_rate_ref`, `applies_to`, `aliases` (add "price history review" as an alias), `learn_more` are unchanged.
+
+## Indicator gap labels (decided 2026-12-20, D3; label fix)
+The facts and the cards for `rsi_crossover`, `cci_crossover` and `macd_crossover` (`spec/data.md` -> StockIndicatorValue) used to call them a "crossover age in days". That is wrong: they are **value minus average** for RSI and CCI (the indicator value minus its own moving average) and **MACD line minus signal line** for MACD, and they have **no unit** (not days). The labels and readings become:
+
+| Stored field | Label shown | Reading (plain words) |
+|---|---|---|
+| `rsi_crossover` | "RSI minus its average" | Positive: RSI is above its own average. Negative: it is below. The size says how far apart the two are; it is a number on the RSI scale, not a count of days |
+| `cci_crossover` | "CCI minus its average" | Positive: CCI is above its own average. Negative: below. The size is on the CCI scale, not days |
+| `macd_crossover` | "MACD gap (MACD line minus signal line)" | Positive gap: the MACD line is above its signal line. Negative gap: it is below. It has no unit and is not days |
+
+The card library notes for group B carry this fix: the cards for these three fields (card ids to be updated by the `code-generator`, `version` bumped, status stays `draft` until the owner reviews) use the labels and readings above, and no card or fact label calls them an age or a number of days. The writer may state a threshold or a count of days for them only if it is a fact or card text (`agent.md` node 12).
 
 ## Standing Platform Rules
 1. No buy / sell / avoid / invest wording in card text (rule 1; there is no exception anywhere since 2026-12-19, C9). Cards for the Bottleneck Report items (group J) describe what each item means, not what to do.
@@ -126,6 +137,7 @@ Each card has these fields (the file serialisation is chosen at build):
 - [ ] A `draft`, `dormant` (data not yet available) or `retired` card is never attached to a fact at run time.
 - [ ] Every score band in a card matches platform rule 2 (Red under 40, Amber 41-65, Green 66-100) and names the band in words.
 - [ ] For each of the inventory groups A, B, D, E, F, J, K, L, M and O (data that exists today), at least the listed items have a `reviewed` card before launch; the remaining items are either `dormant` or listed by the build-time script.
+- [ ] No fact label or card text calls `rsi_crossover`, `cci_crossover` or `macd_crossover` a "crossover age" or a number of days; they read "RSI minus its average", "CCI minus its average" and "MACD gap (MACD line minus signal line)", and a positive gap is described as the line being above its signal line (or its average).
 - [ ] A fact with a matching `reviewed` card gets that card attached, and the answer's meaning for it uses only card text (checked on the fixed question set).
 - [ ] A shown fact with no card is still shown, the run completes, and `chat_runs.missing_cards` contains its `(tool, field)` exactly once for that run.
 - [ ] After a day with missing cards, `v_chat_cards_to_write` returns each `(tool, field)` with a run count and an example question, ordered by count, and the daily log line is emitted.

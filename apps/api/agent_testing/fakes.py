@@ -172,6 +172,11 @@ ALERTS: Dict[str, List[Dict[str, Any]]] = {
 }
 
 
+def fake_close(d: "StockData", day: date) -> float:
+    """The fake daily close of a stock on a date: its base close plus a fixed pseudo-random offset between -10 and 10."""
+    return round(d.close + ((day.toordinal() * 37) % 21) - 10, 2)
+
+
 class FakeRepository:
     """In-memory Repository. `delay` makes every read sleep (to prove parallel tools overlap);
     `fail` makes the named methods raise; `calls` records (method, thread name)."""
@@ -183,6 +188,8 @@ class FakeRepository:
         self.extra = list(extra_symbol_rows)
         self.delay = delay
         self.fail = fail or {}
+        self.history_start: date = date(2000, 1, 1)           # score history older than this is "not stored"
+        self.no_close_days: set = set()                         # (symbol, date) pairs with no daily candle (a data gap)
         self.calls: List[Tuple[str, str]] = []
         self.spans: List[Tuple[str, float, float]] = []
         self._lock = threading.Lock()
@@ -333,6 +340,41 @@ class FakeRepository:
             return {**base, **fx, "verdict": "Flagged as an impulse trade: other dates, when the technical score was at its fixed strong or weak level, would have done better"}
         return self._run("impulse_trade", go)
 
+    # --- trade review and sale-price reads (D2, D5). Deterministic, so a test can recompute every figure.
+    def score_on_date(self, symbol, day, bucket):
+        def go():
+            d = self.world.get(symbol)
+            if d is None or not d.scored or day < self.history_start:
+                return None
+            idx = ("short", "medium", "long").index(bucket)
+            return {"value": float(d.technical[idx]) + (day.toordinal() % 5), "date": day.isoformat()}
+        return self._run("score_on_date", go)
+
+    def candle_range(self, symbol, start, end):
+        def go():
+            if symbol not in self.world:
+                return []
+            rows, day = [], start
+            while day <= end:
+                if day.weekday() < 5:
+                    px = fake_close(self.world[symbol], day)
+                    rows.append((ist_midnight_utc(day), px, px + 1, px - 1, px, 1000.0))
+                day += timedelta(days=1)
+            return rows
+        return self._run("candle_range", go)
+
+    def close_on_or_before(self, symbol, day, lookback_days=10):
+        def go():
+            if symbol not in self.world:
+                return None
+            d = day
+            for _ in range(lookback_days + 1):
+                if d.weekday() < 5 and (symbol, d) not in self.no_close_days:
+                    return {"close": fake_close(self.world[symbol], d), "date": d.isoformat()}
+                d -= timedelta(days=1)
+            return None
+        return self._run("close_on_or_before", go)
+
     def angel_token(self, symbol):
         return self._run("angel_token", lambda: self.world[symbol].angel_token if symbol in self.world else None)
 
@@ -428,11 +470,22 @@ def grounded_draft(meta: Dict[str, Any], style: str = "plain") -> str:
         port = _f(facts, "portfolio", "gain_loss_pct", s)
         if port and port["value"] is not None:
             lines.append(f"Your holding in {s} shows {_num(port, style)} against your average price.")
+    seen_trades = []
+    for f in facts:                       # a trade review (rule 26): one block per closed trade, from the trade_facts facts
+        key = (f.get("symbol"), f.get("qualifier"))
+        if f["tool"] == "trade_facts" and key not in seen_trades:
+            seen_trades.append(key)
+            g = lambda fld, k=key: _f(facts, "trade_facts", fld, k[0], k[1])
+            held, pct, cap = g("days_held"), g("gain_loss_pct"), g("sale_capture_pct")
+            lines.append(f"Your closed trade in {key[0]} began on {g('purchase_date')['value']} and ended on {g('sale_date')['value']}: {held['display']} held, the {g('holding_bucket')['value']} holding period, "
+                         f"with a gain or loss of {pct['display']} on your own prices.")
+            if cap and cap["value"] is not None:
+                lines.append(f"Your sale price sat {cap['display']} of the way up the range of daily closes while you held.")
     for s in symbols:
         verdict = _f(facts, "impulse", "verdict", s)
         if verdict:
             profit = _f(facts, "impulse", "profit", s)
-            lines.append(f"Your closed trade in {s}: the Impulse Analyzer result reads: {verdict['value']}. The trade's profit or loss was {_num(profit, style)}.")
+            lines.append(f"Your closed trade in {s}: the Impulse Analyzer result reads: {verdict['value']}." + (f" The trade's profit or loss was {_num(profit, style)}." if profit else ""))
             cost = _f(facts, "impulse", "avoidable_cost", s)
             if cost and cost["value"] is not None:
                 lines.append(f"The analyzer puts the avoidable cost of the timing at {_num(cost, style)}.")

@@ -72,6 +72,7 @@ class AgentState(TypedDict, total=False):
     pending: Optional[Dict[str, Any]]
     resolved_answer: Optional[Dict[str, Any]]
     pause_resolution: Optional[str]
+    prior_ask: bool            # a 'which stock?' question was already asked for this question (ask at most once, rule 17a)
     # planning and tools
     plan: Dict[str, Any]
     step: int
@@ -273,6 +274,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         if not res.ok:
             return {"refusal": {"code": res.code, "message": res.message}, "outcome": "refused", "trace": []}
         return {**_fresh_turn(), "pause_resolution": state.get("pause_resolution") if state.get("route_kind") == "restart" else None,
+                "prior_ask": bool(state.get("prior_ask")) if state.get("route_kind") == "restart" else False,
                 "message": res.clean_message, "refusal": None, "turn_id": str(uuid.uuid4()),
                 "started_at": _now(deps).isoformat(), "budget": {"tokens_in": 0, "tokens_out": 0, "external_calls": 0, "db_reads": 0}}
 
@@ -315,6 +317,19 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         unresolved = [p for p in rr.stock_mentions if resolver.resolve_phrase(p).kind == "none"]
 
         intents = list(rr.intents)
+        # D1: with no stock named, the keyword router's ranked_list signal is merged in and wins over decision_question / stock_overview.
+        stock_named = bool(mentions) or bool(unresolved)
+        intents = router_mod.merge_ranked_signal(intents, router_mod.keyword_route(message).intents, stock_named, rr.uses_my_stock or rr.uses_that_stock)
+        # D3: "my <stock> trace / trade / trades" is a trade review when the stock is one the user holds or has sold.
+        if "trade_review" not in intents and "action" not in intents and "education" not in intents and "out_of_scope" not in intents \
+                and router_mod.MY_TRADE_RE.search(message) and any(m.kind == "clear" and m.chosen for m in mentions):
+            owned = {h["symbol"] for h in state.get("holdings", [])}
+            try:
+                owned |= {t["symbol"] for t in await asyncio.to_thread(deps.repo.holdings, state["user_id"], "sold")}
+            except Exception:   # noqa: BLE001  -- an unreadable list simply leaves the model's reading
+                logger.warning("intent_router: closed-trade read failed")
+            if any(m.kind == "clear" and m.chosen and m.chosen.symbol in owned for m in mentions):
+                intents = ["trade_review"]
         horizon = router_mod.parse_horizon(message, rr.horizon_words)
         flags = {"guarantee": rr.guarantee, "non_english": rr.non_english, "unresolved_phrases": unresolved,
                  "beyond_12_months": bool(horizon and horizon.beyond_12_months), "topic": rr.topic}
@@ -397,7 +412,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         def review(symbol: str) -> bool:
             return any((deps.repo.review_flags(symbol) or {}).values())
 
-        planner = actions_mod.ActionPlanner(resolver, held, alert_rows, actions_mod.ist_today(_now(deps)), review)
+        def close_lookup(symbol: str, day: Any) -> Optional[Dict[str, Any]]:
+            return deps.repo.close_on_or_before(symbol, day)         # runs in the planner's worker thread; a bounded read (rule 21d)
+
+        planner = actions_mod.ActionPlanner(resolver, held, alert_rows, actions_mod.ist_today(_now(deps)), review, close_lookup)
         draft, ans = state.get("action_draft"), state.get("action_answer")
         if draft and ans:
             res, draft = await asyncio.to_thread(planner.answer, draft, ans.get("text") or "", ans.get("option_id"))
@@ -463,7 +481,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         rr = state.get("router", {})
         memory = state.get("context", {}).get("entity_memory", {}).get("stocks", [])
         clear = [m for m in mentions if m["kind"] == "clear"]
-        ambiguous = [m for m in mentions if m["kind"] == "choices"]
+        gave_up = bool(ra and ra.get("gave_up"))          # the user's reply named no stock we can find: do not ask again (rule 17a)
+        ambiguous = [] if gave_up else [m for m in mentions if m["kind"] == "choices"]
         stocks = []
         seen = set()
         for m in clear:
@@ -477,14 +496,26 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 ents["others_not_shown"] = extra
             elif rr.get("uses_that_stock") and memory:
                 stocks = [_stock_entry(resolver, memory[0], "memory", confidence="medium")]
+            elif "ranked_list" in intents:
+                pass                      # a ranked question needs no stock (rule 15a): the highest-scores answer
+            elif state.get("prior_ask") or gave_up:
+                # Ask at most once (D1, rule 17a): the question was already asked, so answer with what is known: the ranked answer for a
+                # decision question with no stock, otherwise the plain "tell me a stock" text.
+                if "decision_question" in intents:
+                    out["intents"] = ["ranked_list"]
+                else:
+                    out["fixed"] = {"text": templates.CLARIFY, "outcome": "asked"}
             elif state.get("flags", {}).get("unresolved_phrases") or any(m["kind"] == "none" for m in mentions):
                 pending = make_pending(deps, "stock", templates.NOT_FOUND_STOCK, [], True, "resolve_entities")
+                out["prior_ask"] = True
             else:
                 pending = make_pending(deps, "stock", templates.STOCK_QUESTION, [], True, "resolve_entities")
+                out["prior_ask"] = True
         elif ambiguous and (not stocks or "compare" in intents):
             m = ambiguous[0]
             opts = [{"id": c["symbol"], "label": resolver.display(c["symbol"]), "sublabel": c["symbol"]} for c in m["candidates"]]
             pending = make_pending(deps, "stock", f"Which one do you mean by \"{m['phrase']}\"?", opts, True, "resolve_entities")
+            out["prior_ask"] = True
         ents["stocks"] = stocks
         out["entities"] = ents
         out["pending"] = pending
@@ -552,22 +583,33 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             if not state.get("holdings"):
                 fixed = {"text": templates.NO_HOLDINGS, "outcome": "answered"}
         if "trade_review" in intents:
+            # Rule 26 (D2): every closed trade, profit or loss; a named stock narrows it; no forced "which trade?" question.
             sold = await asyncio.to_thread(deps.repo.holdings, state["user_id"], "sold")
-            if sold and not ents.get("trades"):
-                # A stock named in the question narrows the list; a single closed trade in it needs no question.
-                named = {m["chosen"] for m in state.get("mentions", []) if m.get("kind") == "clear" and m.get("chosen")}
-                narrowed = [t for t in sold if t["symbol"] in named] if named else sold
-                if len(narrowed) == 1 and named:
-                    ents = {**ents, "trades": [narrowed[0]], "stocks": [_stock_entry(resolver, narrowed[0]["symbol"], "chosen", confidence="user")]}
-                    out["entities"] = ents
-                else:
-                    sold = narrowed or sold
-            need("trade", bool(ents.get("trades")))
-            if not sold:
+            named_m = [m for m in state.get("mentions", []) if m.get("kind") == "clear" and m.get("chosen")]
+            named = {m["chosen"] for m in named_m}
+            chosen = list(ents.get("trades") or [])
+            if not chosen:
+                chosen = [t for t in sold if t["symbol"] in named] if named else list(sold)
+                chosen = sorted(chosen, key=lambda t: str(t.get("sold_date") or ""), reverse=True)[:config.TRADE_REVIEW_MAX_TRADES]
+            need("trade", bool(chosen))
+            if not chosen and named:
+                names = " and ".join(resolver.display(sym) for sym in sorted(named))
+                fixed = {"text": f"I could not find a closed trade of yours in {names}. Trade review reads closed trades only, so a stock that is still in your holdings has not been closed yet.",
+                         "outcome": "answered"}
+            elif not sold:
                 fixed = {"text": templates.NO_SOLD_TRADES, "outcome": "answered"}
-            elif not ents.get("trades"):
-                opts = [{"id": t["id"], "label": f"{resolver.display(t['symbol'])}", "sublabel": _trade_sublabel(t)} for t in sold[:10]]
-                pending = make_pending(deps, "trade", templates.TRADE_QUESTION, opts, False, "slot_check")
+            else:
+                stocks, seen = [], set()
+                for m in named_m:
+                    if m["chosen"] not in seen and any(t["symbol"] == m["chosen"] for t in chosen):
+                        seen.add(m["chosen"])
+                        stocks.append(_stock_entry(resolver, m["chosen"], "matched", m["phrase"], m["assumed"], "high" if not m["assumed"] else "medium"))
+                for t in chosen:
+                    if t["symbol"] not in seen:
+                        seen.add(t["symbol"])
+                        stocks.append(_stock_entry(resolver, t["symbol"], "trade", confidence="user"))
+                ents = {**ents, "trades": chosen, "stocks": stocks}
+                out["entities"] = ents
         out["slots"] = {"required": required, "filled": filled, "missing": missing}
         if pending:
             out["pending"] = pending
@@ -626,6 +668,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 opts = [{"id": c.symbol, "label": resolver.display(c.symbol), "sublabel": c.symbol} for c in amb[0].candidates]
                 newp = make_pending(deps, "stock", f"Which one do you mean by \"{amb[0].phrase}\"?", opts, True, p["resume_at"])
                 return {"pending": newp, "trace": trace}
+            elif p["kind"] == "stock":
+                # Ask at most once (D1, rule 17a): a typed reply with no stock we can find is not asked about again; the original
+                # question is answered with what is known.
+                return {"pending": None, "pause_resolution": "answered", "resolved_answer": {"symbols": [], "gave_up": True}, "trace": trace}
             else:
                 rr = await router_mod.route(deps.models.router, text, state.get("context", {}).get("messages", []), "", p["prompt"])
                 if rr.answers_pending:
@@ -859,12 +905,12 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             return {"draft": _with_prefix(state, " ".join(sentences) or "That information is not available yet."), "outcome": "partial"}
         if intents == ["market"]:
             return {"draft": _with_prefix(state, templates.market_answer(facts, state.get("gaps", []))), "outcome": "partial"}
-        if intents == ["ranked_list"]:
+        if "ranked_list" in intents and set(intents) <= {"ranked_list", "decision_question", "stock_overview"} and not symbols:
             hz = (state.get("horizon") or {})
             order = [b for b in (hz.get("buckets") or []) if hz.get("source") == "user_words"] or ["short", "medium", "long"]
             has_rows = any(f["tool"] == "ranked" and f["value"] is not None for f in facts)
             return {"draft": _with_prefix(state, templates.ranked_answer(facts, order, resolver.display)), "outcome": "answered" if has_rows else "partial"}
-        if intents == ["trade_review"] and not any(f["tool"] == "impulse" for f in facts):
+        if intents == ["trade_review"] and not any(f["tool"] in ("trade_facts", "impulse") for f in facts):
             failed = any(g["code"].startswith("tool_error:") for g in state.get("gaps", []))
             return {"draft": _with_prefix(state, templates.TRADE_REVIEW_FAILED if failed else templates.TRADE_NOT_FOUND), "outcome": "partial"}
         if intents == ["price"] and symbols:
@@ -881,7 +927,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         user_msg = prompts.build_writer_user_message(state["message"], facts, state.get("cards", []), state.get("gaps", []),
                                                      state.get("horizon") or {}, notes, state.get("context", {}).get("summary", ""))
         msgs = _alternate([{"role": m["role"], "content": m["text"]} for m in window] + [{"role": "user", "content": user_msg}])
-        req = LLMRequest(role="writer", system=system, messages=msgs, max_tokens=900 if complex_ else 400,
+        req = LLMRequest(role="writer", system=system, messages=msgs, max_tokens=config.WRITER_MAX_TOKENS_COMPLEX if complex_ else config.WRITER_MAX_TOKENS_SIMPLE,
+                         reasoning_effort=config.WRITER_REASONING_EFFORT,
                          timeout_s=config.WRITER_MODEL_TIMEOUT_SECONDS, meta={"facts": facts, "cards": state.get("cards", []), "gaps": state.get("gaps", []),
                                                                                "intents": intents, "question": state["message"], "attempt": state.get("compose_attempt", 0),
                                                                                "notes": notes})
@@ -912,6 +959,11 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 out.append(dict(m))
         return out
 
+    def _is_alias(resolver: EntityResolver, entry: Dict[str, Any]) -> bool:
+        """True when the phrase the user wrote is not the symbol or the company's own name (an old name such as Zomato for Eternal)."""
+        known = {normalize(entry["symbol"]), normalize(entry.get("name") or ""), normalize(resolver.name_of(entry["symbol"]) or "")} - {""}
+        return normalize(entry["phrase"]) not in known
+
     def _notes(state: AgentState, resolver: EntityResolver) -> List[str]:
         notes: List[str] = []
         ents = state.get("entities", {})
@@ -921,11 +973,22 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             notes.append("The user asked for a guarantee: say plainly that no one can know.")
         if state.get("horizon", {}) and state["horizon"].get("beyond_12_months"):
             notes.append("The user asked beyond 12 months: read it as Long and say 12 months is the longest period covered.")
+        for s_ in ents.get("stocks", []):
+            if s_.get("phrase") and (s_.get("assumed") or _is_alias(resolver, s_)):
+                notes.append(f'The user wrote "{s_["phrase"]}"; this is {s_["symbol"]} ({s_["name"]}). All facts below are about it.')
         if "trade_review" in state.get("intents", []):
-            notes.append("This is the Impulse Analyzer's result for one closed trade. It only looks at losing trades. It compares the user's purchase "
-                         "and sale dates with the nearest dates where the technical score was at a fixed strong level (a well-timed purchase) or a fixed weak level "
-                         "(a well-timed sale), using the same money. Say what the result means and what it does not: it is not a judgment of the company, "
-                         "not a forecast, and a profit-making trade is simply not analysed. Use only the facts given.")
+            many = len(ents.get("trades") or []) > 1
+            notes.append("These are facts about the user's own closed trades, profit or loss alike. Describe them: when the trade started and ended, how long it was "
+                         "held and its holding period, the gain or loss from the user's own prices, how the technical score read on the purchase and sale dates, "
+                         "and how far up the range of daily closes the sale price was (and where the purchase sat). Say what each number means in plain words. "
+                         "Never judge the user or say what they should have done; this is not advice and not a forecast. "
+                         "Where an Impulse Analyzer result is given (losing trades only), say what it compared and what it does not mean. Use only the facts given.")
+            if any(f.get("field") == "price_range_check" for f in state.get("facts", [])):
+                notes.append("For a trade where a saved price is outside the recorded price range: say plainly that the saved price is outside the price range "
+                             "recorded for that period and that saved prices may differ from market prices. Do not describe where the price sat in the range "
+                             "(never say bottom or top of the range).")
+            if many:
+                notes.append("Several closed trades are given: one short block each, then offer to go deeper on one of them.")
         for g in state.get("gaps", []):
             if g["code"] == "step_limit_reached":
                 notes.append("The agent stopped gathering more data; say the picture may be incomplete.")
@@ -955,7 +1018,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             out["compose_attempt"] = state.get("compose_attempt", 0) + 1
             out["compose_failed"] = False
             return out
-        safe = templates.safe_template(state.get("facts", []), names, state.get("gaps", []))
+        safe = templates.safe_template(state.get("facts", []), names, state.get("gaps", []), cards=state.get("cards"),
+                                       horizon=state.get("horizon"), intents=state.get("intents"))
         out.update({"draft": safe, "safe_template_used": True, "compose_failed": False, "outcome": "partial"})
         return out
 
@@ -1037,18 +1101,36 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
 
     # ------------------------------------------------------------ answer prefix (assumed names, language, guarantee)
     def _with_prefix(state: AgentState, text: str, skip_guarantee: bool = False) -> str:
-        parts: List[str] = []
+        """Answer first (owner decision 2026-12-20): the first line of the answer always comes first. The required notes follow the
+        first paragraph (or the first line when there is no paragraph break): the language note, the no-guarantee sentence and the
+        beyond-12-months note; the 'Assuming you mean ...' line closes the answer as a small line. Every sentence is kept."""
+        after_first: List[str] = []
+        closing: List[str] = []
         flags = state.get("flags", {})
         if flags.get("non_english"):
-            parts.append(templates.NON_ENGLISH)
+            after_first.append(templates.NON_ENGLISH)
         for s in state.get("entities", {}).get("stocks", []):
             if s.get("assumed"):
-                parts.append(f"Assuming you mean {s['name']}.")
+                closing.append(f"Assuming you mean {s['name']}.")
         if flags.get("guarantee") and not skip_guarantee and state.get("route_kind") == "stock":
-            parts.append(templates.GUARANTEE)
+            after_first.append(templates.GUARANTEE)
         if flags.get("beyond_12_months") and state.get("route_kind") == "stock":
-            parts.append(templates.BEYOND_12_MONTHS)
-        return (" ".join(parts) + "\n\n" + text) if parts else text
+            after_first.append(templates.BEYOND_12_MONTHS)
+        if not after_first and not closing:
+            return text
+        body = text.strip("\n")
+        for sep in ("\n\n", "\n"):
+            first, found, rest = body.partition(sep)
+            if found:
+                break
+        blocks = [first]
+        if after_first:
+            blocks.append(" ".join(after_first))
+        if found and rest.strip():
+            blocks.append(rest.strip("\n"))
+        if closing:
+            blocks.append(" ".join(closing))
+        return "\n\n".join(blocks)
 
     # ============================================================ assemble
     g = StateGraph(AgentState)

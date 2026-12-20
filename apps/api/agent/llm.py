@@ -104,8 +104,12 @@ class GroqModel:
             resp = await self._get_client().chat.completions.create(**kwargs)
         except Exception as e:
             raise ModelError(f"groq call failed: {type(e).__name__}") from e
-        text = (resp.choices[0].message.content or "").strip()
+        choice = resp.choices[0]
+        text = (choice.message.content or "").strip()
         usage = getattr(resp, "usage", None)
+        # D6b: a reply cut off by the token limit (reasoning tokens count against it) is a failed attempt, never a draft.
+        if getattr(choice, "finish_reason", None) == "length":
+            raise ModelError("groq response was cut off by the token limit")
         if not text:
             raise ModelError("groq returned an empty answer")
         return LLMResponse(text, self.name, getattr(usage, "prompt_tokens", 0) or 0,
@@ -146,6 +150,8 @@ class AnthropicModel:
         except Exception as e:
             raise ModelError(f"anthropic call failed: {type(e).__name__}") from e
         text = "".join(getattr(b, "text", "") for b in resp.content).strip()
+        if getattr(resp, "stop_reason", None) == "max_tokens":
+            raise ModelError("anthropic response was cut off by the token limit")
         if not text:
             raise ModelError("anthropic returned an empty answer")
         usage = getattr(resp, "usage", None)
@@ -160,22 +166,24 @@ class ChainResult:
 
 
 class ModelChain:
-    """Try models in order; the first that answers wins. `start` lets the verifier-driven
-    regeneration begin at the next model (gpt-oss-120b, then Claude)."""
+    """Try models in order; the first that answers wins. A cut-off or empty reply raises ModelError and
+    counts as a failed attempt, so the next model is tried. `start` is the compose attempt number
+    (0 first try, 1 the verifier-driven regeneration): it never skips a model, so a regeneration
+    starts at the primary model again and only then falls to the fallback (spec/agent.md D6c)."""
 
     def __init__(self, models: Sequence[ChatModel]):
         self.models = list(models)
 
     async def complete(self, req: LLMRequest, start: int = 0) -> ChainResult:
         attempts: List[Dict[str, Any]] = []
-        order = self.models[min(start, max(len(self.models) - 1, 0)):] if self.models else []
+        order = list(self.models)
         for model in order:
             if not model.enabled:
                 attempts.append({"model": model.name, "outcome": "disabled"})
                 continue
             try:
                 resp = await model.complete(req)
-                attempts.append({"model": model.name, "outcome": "ok", "tokens_in": resp.tokens_in, "tokens_out": resp.tokens_out})
+                attempts.append({"model": model.name, "outcome": "ok", "tokens_in": resp.tokens_in, "tokens_out": resp.tokens_out, "attempt": start})
                 return ChainResult(resp, attempts)
             except ModelError as e:
                 logger.warning("model %s failed: %s", model.name, e)

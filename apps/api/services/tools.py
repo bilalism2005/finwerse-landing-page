@@ -184,14 +184,14 @@ async def tool_stock_data(db: Session, stock_symbol: str, limit_days: int = 10):
             indicators[tf] = {
                 "rsi_value": round(ind.rsi_value, 1) if ind.rsi_value else None,
                 "rsi_slope": rsi_slope,
-                "rsi_crossover_days": round(ind.rsi_crossover, 1) if ind.rsi_crossover else None,
+                "rsi_minus_average": round(ind.rsi_crossover, 1) if ind.rsi_crossover else None,
                 "cci_value": round(ind.cci_value, 1) if ind.cci_value else None,
                 "cci_slope": cci_slope,
-                "cci_crossover_days": round(ind.cci_crossover, 1) if ind.cci_crossover else None,
+                "cci_minus_average": round(ind.cci_crossover, 1) if ind.cci_crossover else None,
                 "macd_line": round(ind.macd_line, 2) if ind.macd_line else None,
                 "macd_signal": round(ind.macd_signal, 2) if ind.macd_signal else None,
                 "macd_hist_slope": macd_hist_slope,
-                "macd_crossover_days": round(ind.macd_crossover, 1) if ind.macd_crossover else None,
+                "macd_line_minus_signal": round(ind.macd_crossover, 1) if ind.macd_crossover else None,
             }
 
     # FIX 2: queried_as + resolved_to in every response
@@ -229,7 +229,7 @@ async def tool_stock_data(db: Session, stock_symbol: str, limit_days: int = 10):
 
 async def tool_indicator_values(db: Session, stock_symbol: str, timeframe: str = None):
     """
-    Retrieves raw indicator values (CCI, RSI, MACD) and crossover freshness.
+    Retrieves raw indicator values (CCI, RSI, MACD) and each indicator's gap to its own average (MACD line minus signal line); these gaps are not a number of days.
     Use for: RSI overbought/oversold, MACD crossover queries, specific technical questions.
     """
     queried_as = stock_symbol
@@ -247,12 +247,12 @@ async def tool_indicator_values(db: Session, stock_symbol: str, timeframe: str =
             indicators[tf] = {
                 "date": str(ind.date)[:10],
                 "cci_value": round(ind.cci_value, 2) if ind.cci_value else None,
-                "cci_crossover_days": round(ind.cci_crossover, 1) if ind.cci_crossover else None,
+                "cci_minus_average": round(ind.cci_crossover, 1) if ind.cci_crossover else None,
                 "rsi_value": round(ind.rsi_value, 2) if ind.rsi_value else None,
-                "rsi_crossover_days": round(ind.rsi_crossover, 1) if ind.rsi_crossover else None,
+                "rsi_minus_average": round(ind.rsi_crossover, 1) if ind.rsi_crossover else None,
                 "macd_line": round(ind.macd_line, 4) if ind.macd_line else None,
                 "macd_signal": round(ind.macd_signal, 4) if ind.macd_signal else None,
-                "macd_crossover_days": round(ind.macd_crossover, 1) if ind.macd_crossover else None,
+                "macd_line_minus_signal": round(ind.macd_crossover, 1) if ind.macd_crossover else None,
             }
 
     if not indicators:
@@ -445,7 +445,7 @@ async def tool_comprehensive_stock_analysis(db: Session, stock_symbol: str):
     """
     [UNIFIED 4-IN-1 ENGINE] Fetches complete multi-pillar data for a stock:
     1. Composite Scores (Overall, Technical, Safety, Sentiment across Short, Medium, Long terms)
-    2. Multi-Timeframe Technical Indicators (RSI, CCI, MACD with crossover freshness and 3-day directional slopes)
+    2. Multi-Timeframe Technical Indicators (RSI, CCI, MACD with the gap to their averages and 3-day directional slopes)
     3. 10-day historical scores
     4. Recent News Articles with Sentiment and Source URLs
     5. Real-Time Twitter Community Pulse & Sentiment

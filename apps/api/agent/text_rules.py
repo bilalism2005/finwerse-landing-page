@@ -8,9 +8,79 @@ Pure code, no model call, no network. Three groups:
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Iterable, List, Optional, Sequence, Tuple
+
+# --------------------------------------------------------------------------------------------
+# Normalisation (spec/agent.md node 13, D6a; ask-ai-chatbot.md rule 10e)
+# --------------------------------------------------------------------------------------------
+_DASHES = dict.fromkeys(list(range(0x2010, 0x2016)) + [0x2212], "-")        # U+2010-2015 and the minus sign
+_SPACES = dict.fromkeys([0x202F, 0x00A0, 0x2009, 0x200A, 0x2008, 0x2007, 0x2006, 0x2005, 0x2004, 0x2003, 0x2002, 0x2000, 0x2001, 0x205F, 0x3000], " ")
+_ZERO_WIDTH = dict.fromkeys([0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x00AD, 0x200E, 0x200F], None)
+_NORMALISE_TABLE = {**_DASHES, **_SPACES, **_ZERO_WIDTH}
+
+
+def normalize_text(text: str) -> str:
+    """NFKC; non-ASCII hyphens and the minus sign to '-'; no-break and thin spaces to a space;
+    zero-width characters removed. Applied before any number, date or wording extraction."""
+    if not text:
+        return text
+    return unicodedata.normalize("NFKC", text).translate(_NORMALISE_TABLE)
+
+
+_TABLE_ROW_RE = re.compile(r"^\s*\|.*\|\s*$")
+_TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$")
+
+
+def has_table(text: str) -> bool:
+    return any(_TABLE_ROW_RE.match(line) for line in text.split("\n"))
+
+
+def flatten_tables(text: str) -> str:
+    """Markdown tables are not allowed in answers: every table row becomes one whole bullet line
+    ("- first cell: Header value, Header value"); the separator line is removed. Nothing is dropped
+    half-way, so no bare '|' is left behind."""
+    if "|" not in text:
+        return text
+    lines = text.split("\n")
+    out: List[str] = []
+    i = 0
+    while i < len(lines):
+        if not _TABLE_ROW_RE.match(lines[i]):
+            out.append(lines[i])
+            i += 1
+            continue
+        block: List[str] = []
+        while i < len(lines) and (_TABLE_ROW_RE.match(lines[i]) or _TABLE_SEP_RE.match(lines[i]) and "|" in lines[i]):
+            block.append(lines[i])
+            i += 1
+        header: Optional[List[str]] = None
+        rows: List[List[str]] = []
+        for k, ln in enumerate(block):
+            if _TABLE_SEP_RE.match(ln):
+                if k == 1 and rows:
+                    header, rows = rows[0], []
+                continue
+            rows.append([c.strip() for c in ln.strip().strip("|").split("|")])
+        for cells in rows:
+            if not any(cells):
+                continue
+            head = cells[0]
+            rest = []
+            for j, c in enumerate(cells[1:], 1):
+                if not c:
+                    continue
+                label = header[j] if header and j < len(header) and header[j] else ""
+                rest.append(f"{label} {c}".strip())
+            out.append("- " + (f"{head}: " if head and rest else head) + ", ".join(rest))
+    return "\n".join(out)
+
+
+def prepare_text(text: str) -> str:
+    """The form every check and repair works on: normalised, tables flattened."""
+    return flatten_tables(normalize_text(text))
 
 # --------------------------------------------------------------------------------------------
 # Banned wording
@@ -35,6 +105,56 @@ _RECOMMENDATION_CUE_RE = re.compile(
     re.IGNORECASE,
 )
 _QUOTED_RE = re.compile(r"[\"“”']([^\"“”']{3,120})[\"“”']")
+# A quotation of the user's words is masked only when it is a phrase of at least two words that the user
+# really wrote AND either it is the user's whole message or it follows a lead-in such as "you asked".
+# A single bare banned word is never masked (it would let any draft say 'buy' in quotes).
+_LEAD_IN_RE = re.compile(
+    r"\b(?:you\s+(?:asked|wrote|said|mentioned|typed|put|told\s+me)|your\s+(?:question|message|words))\b"
+    r"[\s:,\-]*(?:me\s+|that\s+|about\s+|whether\s+)?$",
+    re.IGNORECASE,
+)
+_WORD_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
+
+# Look-alike letters (Cyrillic, Greek, Armenian and a few Latin variants) folded to the Latin letter they imitate.
+# Used for the banned-wording check only; numbers and dates keep the plain normalisation above.
+_CONFUSABLES = {
+    # Cyrillic
+    "а": "a", "в": "b", "е": "e", "ѕ": "s", "і": "i", "ј": "j", "к": "k", "ӏ": "l", "м": "m", "н": "h", "о": "o",
+    "р": "p", "с": "c", "т": "t", "у": "y", "х": "x", "ԁ": "d", "ѵ": "v", "ԛ": "q", "һ": "h", "ԍ": "g", "ѡ": "w",
+    "ь": "b", "ё": "e", "ї": "i",
+    # Greek
+    "α": "a", "β": "b", "γ": "y", "ε": "e", "η": "n", "ι": "i", "κ": "k", "μ": "u", "ν": "v", "ο": "o", "ρ": "p",
+    "τ": "t", "υ": "u", "χ": "x", "ς": "s", "ω": "w",
+    # Armenian
+    "ս": "u", "ո": "n", "օ": "o", "ց": "g", "ɡ": "g",
+    # Latin variants that NFKD does not decompose
+    "ł": "l", "ø": "o", "đ": "d", "ı": "i", "ß": "s", "ᴀ": "a", "ʙ": "b", "ᴅ": "d", "ᴇ": "e", "ɪ": "i", "ʟ": "l",
+    "ɴ": "n", "ᴜ": "u", "ᴠ": "v", "ʏ": "y", "ꜱ": "s", "ᴏ": "o", "ᴛ": "t", "ʀ": "r",
+}
+
+
+def fold_for_wording(text: str):
+    """(folded, index_map) for the banned-wording check only. NFKD, then marks and format characters
+    (categories Mn, Me, Cf: accents, combining marks, variation selectors, tag characters, zero-width and
+    Mongolian free variation characters) are dropped, look-alike letters are folded to Latin and the text is
+    lower-cased. index_map[i] is the offset in `text` of folded character i, so hits map back to the caller's
+    text. Pure ASCII text is returned unchanged with index_map None."""
+    if not text or text.isascii():
+        return text, None
+    out: List[str] = []
+    idx: List[int] = []
+    for i, ch in enumerate(text):
+        for c in unicodedata.normalize("NFKD", ch):
+            if unicodedata.category(c) in ("Mn", "Me", "Cf"):
+                continue
+            for c2 in c.lower():
+                out.append(_CONFUSABLES.get(c2, c2))
+                idx.append(i)
+    return "".join(out), idx
+
+
+def _words(s: str) -> List[str]:
+    return _WORD_TOKEN_RE.findall(s.lower())
 
 
 @dataclass(frozen=True)
@@ -52,9 +172,24 @@ def _mask(text: str, spans: Iterable[Tuple[int, int]]) -> str:
     return "".join(chars)
 
 
+def _is_users_phrase(quoted: str, user_message: str, lead_in: bool) -> bool:
+    words = _words(quoted)
+    if len(words) < 2:
+        return False
+    folded, _ = fold_for_wording(quoted)
+    if all(BANNED_ANY_RE.fullmatch(w) for w in _words(folded)):
+        return False                                   # nothing but banned words is never a quotation worth masking
+    um_words = _words(user_message)
+    n = len(words)
+    if not any(um_words[i:i + n] == words for i in range(len(um_words) - n + 1)):
+        return False                                   # not the user's own words
+    return lead_in or um_words == words
+
+
 def mask_protected(text: str, protected_phrases: Sequence[str] = (), user_message: str = "") -> str:
     """Blank out text that may legitimately contain a banned word: a company name that contains one
-    ("... Investments Limited"), and a quotation of the user's own words (the one allowed use)."""
+    ("... Investments Limited"), and a quotation of the user's own words (the one allowed use): a phrase of
+    two or more words the user wrote, either their whole message or after a lead-in ("you asked ...")."""
     spans: List[Tuple[int, int]] = []
     lowered = text.lower()
     for phrase in protected_phrases:
@@ -69,34 +204,44 @@ def mask_protected(text: str, protected_phrases: Sequence[str] = (), user_messag
             spans.append((i, i + len(p)))
             start = i + len(p)
     if user_message:
-        um = user_message.lower()
         for m in _QUOTED_RE.finditer(text):
-            if m.group(1).lower().strip() in um:
+            lead_in = bool(_LEAD_IN_RE.search(text[max(0, m.start() - 40):m.start()]))
+            if _is_users_phrase(m.group(1), user_message, lead_in):
                 spans.append((m.start(), m.end()))
     return _mask(text, spans) if spans else text
 
 
 def find_banned_wording(text: str, protected_phrases: Sequence[str] = (), user_message: str = "") -> List[WordingHit]:
     """Recommendation-style use of buy / sell / avoid / invest in an ANSWER. Conservative: an
-    unrecognised use of a base form is treated as a recommendation."""
-    body = mask_protected(text, protected_phrases, user_message)
+    unrecognised use of a base form is treated as a recommendation. Look-alike letters, accents, combining
+    marks and invisible characters are folded first; hit offsets index `text` as given."""
+    masked = mask_protected(text, protected_phrases, user_message)
+    body, imap = fold_for_wording(masked)
     hits: List[WordingHit] = []
+
+    def span(m) -> Tuple[int, int]:
+        if imap is None:
+            return m.start(), m.end()
+        return imap[m.start()], imap[m.end() - 1] + 1
+
     for m in _STRICT_FORM_RE.finditer(body):
         if _DESCRIPTIVE_AFTER_RE.match(body[m.end():m.end() + 12]):
             continue
-        hits.append(WordingHit(m.group(0).lower(), m.start(), m.end()))
+        a, b = span(m)
+        hits.append(WordingHit(m.group(0).lower(), a, b))
     for m in _SOFT_FORM_RE.finditer(body):
         before = body[max(0, m.start() - 40):m.start()]
         after = body[m.end():m.end() + 12]
         if _RECOMMENDATION_CUE_RE.search(before) and not _DESCRIPTIVE_AFTER_RE.match(after):
-            hits.append(WordingHit(m.group(0).lower(), m.start(), m.end()))
+            a, b = span(m)
+            hits.append(WordingHit(m.group(0).lower(), a, b))
     hits.sort(key=lambda h: h.start)
     return hits
 
 
 def find_banned_any_form(text: str) -> List[str]:
     """Strict authoring-time check for cards, prompts, fixed messages and the safe template."""
-    return [m.group(0).lower() for m in BANNED_ANY_RE.finditer(text)]
+    return [m.group(0).lower() for m in BANNED_ANY_RE.finditer(fold_for_wording(text)[0])]
 
 
 # --------------------------------------------------------------------------------------------
@@ -208,7 +353,8 @@ _SCALES = {
     "thousand": 1e3, "k": 1e3,
     "million": 1e6, "mn": 1e6, "billion": 1e9, "bn": 1e9,
 }
-_NUMBER_RE = re.compile(r"(\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?)")
+# A figure grouped with spaces ("368 044.39": what a no-break or narrow no-break space becomes after normalisation) is one number.
+_NUMBER_RE = re.compile(r"(\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d{1,3}(?: \d{3})+(?:\.\d+)?(?!\d)|\d+(?:\.\d+)?)")
 _SCALE_AFTER_RE = re.compile(r"^\s?(lakhs?|lacs?|crores?|cr|thousand|million|mn|billion|bn|k)(?![A-Za-z])", re.IGNORECASE)
 _PCT_AFTER_RE = re.compile(r"^\s?(?:%|per\s?cent\b|percent\b|pct\b)", re.IGNORECASE)
 _CURRENCY_BEFORE_RE = re.compile(r"(?:rs\.?|inr|₹)\s?$", re.IGNORECASE)
@@ -236,7 +382,7 @@ class NumberToken:
 
 
 def _sig_figs(literal: str) -> int:
-    digits = literal.replace(",", "").replace(".", "")
+    digits = literal.replace(",", "").replace(" ", "").replace(".", "")
     stripped = digits.lstrip("0")
     if "." not in literal:
         stripped = stripped.rstrip("0")
@@ -273,7 +419,7 @@ def extract_numbers(text: str, exclude_spans: Sequence[Tuple[int, int]] = ()) ->
             else:
                 continue
         literal = m.group(1)
-        written = float(literal.replace(",", ""))
+        written = float(literal.replace(",", "").replace(" ", ""))
         scale = _SCALES[scale_m.group(1).lower()] if scale_m else 1.0
         end = e + (scale_m.end() if scale_m else 0)
         pct = bool(pct_m) if not scale_m else bool(_PCT_AFTER_RE.match(body[end:end + 12]))

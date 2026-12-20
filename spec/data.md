@@ -94,9 +94,9 @@ Raw indicator values per stock/date/timeframe — backs `tool_indicator_values` 
 |---|---|---|---|
 | id | Integer | yes | Autoincrement PK |
 | stock_symbol, date, timeframe | — | yes | Unique together (`D`/`W`/`M`) |
-| cci_value, cci_sma, cci_crossover | Float | no | |
-| rsi_value, rsi_sma, rsi_crossover | Float | no | |
-| macd_line, macd_signal, macd_crossover | Float | no | |
+| cci_value, cci_sma, cci_crossover | Float | no | `cci_crossover` = `cci_value` minus `cci_sma` (no unit; not an age in days) |
+| rsi_value, rsi_sma, rsi_crossover | Float | no | `rsi_crossover` = `rsi_value` minus `rsi_sma` (no unit; not an age in days) |
+| macd_line, macd_signal, macd_crossover | Float | no | `macd_crossover` = `macd_line` minus `macd_signal` (no unit; not an age in days). User-facing labels: `capabilities/explainer-cards.md` -> "Indicator gap labels" |
 
 ### Entity: PortfolioHolding
 A user's position — held or sold, with partial-sell support (split into two rows).

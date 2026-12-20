@@ -956,22 +956,31 @@ check("an ordinary portfolio: tools portfolio, portfolio_health and the weakest 
       rec["steps"] == 2 and {"portfolio", "portfolio_health", "scores"} <= {t["tool"] for t in rec["tools_used"]} and any(f["field"] == "holding_share" for f in rec["facts"]) and all(f["status"] != "under_review" for f in rec["facts"] if f["tool"] == "portfolio_health"))
 
 evs, agent, deps = agent_run("u_loss", "review my trades", thread="tr1")
-ch = next(e for e in evs if e.event == "choices")
-check("'which trade?': a choice list of the caller's closed trades with the symbol, dates and the result", len(ch.data["options"]) == 2 and ch.data["options"][0]["label"].startswith("State Bank") and "bought 2026-06-01, sold 2026-09-01, ended in a loss of 8.89%" in ch.data["options"][0]["sublabel"])
+rec = last_rec(deps)
+check("'review my trades' (D2): no 'which trade?' choice list; both closed trades are reviewed as compact blocks, newest sale first, and both losing trades also get the Impulse Analyzer's result",
+      not any(e.event == "choices" for e in evs) and [f["id"] for f in rec["facts"] if f["tool"] == "trade_facts" and f["field"] == "sale_date"] == ["trade_facts.SBIN.sale_date.A", "trade_facts.MRF.sale_date.B"]
+      and {f["symbol"] for f in rec["facts"] if f["tool"] == "impulse" and f["field"] == "verdict"} == {"SBIN", "MRF"} and rec["steps"] == 1)
 evs, agent, deps = agent_run("u_loss", "was my trade in SBIN a good one?", thread="tr2")
 rec = last_rec(deps)
 imp = {f["field"]: f for f in rec["facts"] if f["tool"] == "impulse"}
-check("'was my trade in SBIN a good one?': a single closed trade in it needs no question; the Impulse Analyzer's verdict and numbers come back as facts",
-      not any(e.event == "choices" for e in evs) and "Flagged as an impulse trade" in imp["verdict"]["value"] and imp["avoidable_cost"]["value"] == 1450.0 and imp["profit"]["value"] == -800.0)
+tf = {f["field"]: f for f in rec["facts"] if f["tool"] == "trade_facts"}
+check("'was my trade in SBIN a good one?': a single closed trade in it needs no question; it is given in full: its own dates, days held and bucket, loss in rupees and percent, and the Impulse Analyzer's verdict and cost as extra facts",
+      not any(e.event == "choices" for e in evs) and "Flagged as an impulse trade" in imp["verdict"]["value"] and imp["avoidable_cost"]["value"] == 1450.0
+      and tf["gain_loss_rs"]["value"] == -800.0 and tf["gain_loss_pct"]["value"] == -8.89 and tf["days_held"]["value"] == 92 and tf["holding_bucket"]["value"] == "Medium"
+      and tf["purchase_date"]["value"] == "2026-06-01" and tf["sale_date"]["value"] == "2026-09-01" and "profit" not in imp)
 check("... the answer explains the verdict with the real numbers and no trading-instruction wording", "Impulse Analyzer" in text_of(evs) and "Rs 1,450.00" in text_of(evs) and not find_banned_wording(text_of(evs), [], "was my trade in SBIN a good one?"))
 check("... the analysis facts name what 'good' means here: the fixed score levels 80 and -80, and the facts avoid the word forms the wording rule bans",
       imp["good_purchase_level"]["value"] == 80 and imp["good_sale_level"]["value"] == -80 and not any(find_banned_any_form(f["label"]) for f in rec["facts"]))
-check("... the writer is told what the analyzer does and does not mean (note in the prompt), and the run used the complex writer", any("Impulse Analyzer" in n for n in [m for r in [deps.models.complex_writer.models[0].requests[-1]] for m in r.meta["notes"]]))
+check("... the writer is told what the trade facts are and what the analyzer does and does not mean (notes in the prompt), the 'profit is not analysed' note is gone, and the run used the complex writer",
+      any("closed trades" in n for n in deps.models.complex_writer.models[0].requests[-1].meta["notes"]) and any("Impulse Analyzer" in n for n in deps.models.complex_writer.models[0].requests[-1].meta["notes"])
+      and not any("not analysed" in n or "profit-making trade" in n for n in deps.models.complex_writer.models[0].requests[-1].meta["notes"]))
 evs, agent, deps = agent_run("u_loss", "review my trades", thread="tr3")
-evs2 = run(collect(agent, user_id="u_loss", message="2", thread_id="tr3", client_message_id="tr3b"))
-check("a closed trade with no stored score history says so as a labelled result, not a guess", "no stored score history" in text_of(evs2) and last_rec(deps)["tools_used"][-1]["tool"] == "impulse")
+check("a closed trade with no stored score history says so as a labelled result, not a guess", "no stored score history" in text_of(evs) and "impulse" in {t["tool"] for t in last_rec(deps)["tools_used"]})
 evs, agent, deps = agent_run("u_sold", "was my trade in INFY a good one?", thread="tr4")
-check("a profitable closed trade: the analyzer only looks at losing trades and the answer says so", "only looks at losing trades" in text_of(evs))
+rec = last_rec(deps)
+check("a profitable closed trade (D2) IS reviewed: its dates, days held and gain in percent come back as facts; the Impulse Analyzer is not run for it and no 'not analysed' sentence appears",
+      any(f["tool"] == "trade_facts" and f["field"] == "gain_loss_pct" and f["value"] == 10.0 for f in rec["facts"]) and not any(f["tool"] == "impulse" for f in rec["facts"])
+      and "only looks at losing trades" not in text_of(evs) and "gain or loss of 10%" in text_of(evs))
 agent_x, deps_x, _ = make_agent()
 env_x = deps_x.tool_env
 res_other = run(tool_impulse(env_x, symbol="SBIN", trade_id="l1", user_id="u_none"))
@@ -1023,8 +1032,8 @@ rec = last_rec(deps)
 check("highest scores: headed 'not recommendations', all three holding periods, as-of date, stored scores, no model call", "Highest Finwerse scores, not recommendations" in txt and all(h in txt for h in ("Short holding period", "Medium holding period", "Long holding period")) and "2026-12-18" in txt
       and not any(m.get("role") == "writer" for m in rec["models"]) and {f["source"] for f in rec["facts"] if f["tool"] == "ranked"} == {"stock_scores"})
 check("... restricted to liquid, training-eligible stocks: the ETF, the thinly traded stock and the stock under review are left out", not any(s in txt for s in ("GOLDETF", "THINCO", "SPLITCO", "NEWCO")) and "TCS" in txt)
-check("... descriptive wording only: no 'best', no banned word, each score has its band in words, and it says probability scores are not available yet",
-      "best" not in txt.lower() and not find_banned_wording(txt, [], "highest scores today") and "Green band" in txt and "Amber band" in txt and "probability scores are not available yet" in txt)
+check("... descriptive wording only: starts with the fixed 'cannot pick a single best stock' sentence (D1), no banned word, each score has its band in words, and it says probability scores are not available yet",
+      txt.startswith("Ask AI cannot pick a single best stock;") and txt.lower().count("best") == 1 and not find_banned_wording(txt, [], "highest scores today") and "Green band" in txt and "Amber band" in txt and "probability scores are not available yet" in txt)
 rows_short = [f for f in rec["facts"] if f["tool"] == "ranked" and f["field"] == "overall_score_short"]
 check("... ranked by today's stored overall score, highest first, at most 5 per period", [f["symbol"] for f in rows_short][:2] == ["TCS", "RELIANCE"] and len(rows_short) <= config.RANKED_LIST_SIZE == 5 and [f["value"] for f in rows_short] == sorted([f["value"] for f in rows_short], reverse=True))
 evs, agent, deps = agent_run("u_none", "top stocks for the long term")
@@ -1040,7 +1049,10 @@ def top_responder(kind, sql, *a):
     if kind == "all" and "FROM stock_scores JOIN symbol_mapping" in sql:
         return cand
     if kind == "all" and "FROM corporate_actions" in sql:
-        return [("CCC",)]
+        _t = datetime.now(UTC).date()
+        return [("CCC", "quarantined", "split", _t - timedelta(days=10), None),        # recent quarantined split: under review
+                ("EEE", "quarantined", "other", _t - timedelta(days=10), None),        # quarantined 'other': not under review (D4)
+                ("AAA", "quarantined", "split", _t - timedelta(days=200), None)]       # old quarantined split: not under review (D4)
     if kind == "all" and "percentile_cont" in sql:
         return [("AAA", 9.0e7, 60), ("BBB", 1.0e6, 60), ("CCC", 9.0e7, 60), ("DDD", 9.0e7, 5), ("EEE", 9.0e7, 60)]
     return None
@@ -1051,8 +1063,8 @@ out = SqlRepository(session_factory=lambda: sessT).top_scores("medium", 5, 60)
 sqls = " || ".join(s for _, s in sessT.log)
 check("SqlRepository.top_scores: candidates are training-eligible, not ETFs, data_status SUCCESS, highest first, limited to the pool", "symbol_mapping.training_eligible IS true" in sqls and "symbol_mapping.instrument_type != 'etf'" in sqls and "stock_scores.data_status = 'SUCCESS'" in sqls
       and "ORDER BY stock_scores.overall_score_medium DESC" in sqls and "LIMIT 60" in sqls)
-check("... under-review stocks (quarantined, or applied and not re-scored), the illiquid (median traded value below the floor), and those with too little history are excluded", [r["symbol"] for r in out] == ["AAA", "EEE"]
-      and "corporate_actions.status = 'quarantined'" in sqls and "rescored_at IS NULL" in sqls and "percentile_cont(0.5) WITHIN GROUP" in sqls and "stock_candles.close * stock_candles.volume" in sqls and "stock_candles.timeframe = 'D'" in sqls)
+check("... under-review stocks (D4: a quarantined split or bonus within 120 days, or applied and not re-scored; old and 'other' quarantines stay), the illiquid (median traded value below the floor), and those with too little history are excluded", [r["symbol"] for r in out] == ["AAA", "EEE"]
+      and "corporate_actions.status IN ('applied', 'quarantined')" in sqls and "corporate_actions.rescored_at" in sqls and "percentile_cont(0.5) WITHIN GROUP" in sqls and "stock_candles.close * stock_candles.volume" in sqls and "stock_candles.timeframe = 'D'" in sqls)
 check("... it reads only (no write statement), and the liquidity floor is the 50 lakh proposal", not sessT.writes and config.LIQUIDITY_FLOOR_RS == 5_000_000.0 and config.LIQUIDITY_DAYS == 60)
 
 # SqlRepository.impulse_trade (the analyzer functions are the real ones; only their database reads are scripted)
@@ -1084,7 +1096,7 @@ check("none of the new repository reads writes: no add/delete/commit/insert/upda
 print("--- 9. wiring: plan templates, step limit 6, timeouts, labelled gaps")
 check("plan: market, ranked list and trade review have real steps; sector and past performance stay unavailable-only",
       build_steps(["market"], [], [], 0) == [{"tool": "market", "symbol": None}] and build_steps(["ranked_list"], [], [], 0, horizons=["long"]) == [{"tool": "ranked", "symbol": None, "horizons": ["long"]}]
-      and build_steps(["trade_review"], [], [], 0, trades=[{"id": "l1", "symbol": "SBIN"}]) == [{"tool": "impulse", "symbol": "SBIN", "trade_id": "l1"}] and build_steps(["trade_review"], [], [], 0) == []
+      and build_steps(["trade_review"], [], [], 0, trades=[{"id": "l1", "symbol": "SBIN", "avg_price": 900.0, "sold_price": 820.0}]) == [{"tool": "trade_facts", "symbol": "SBIN", "trade_id": "l1", "compact": False, "tag": None}, {"tool": "impulse", "symbol": "SBIN", "trade_id": "l1", "compact": False, "tag": None, "extra_only": True}] and build_steps(["trade_review"], [], [], 0) == []
       and set(UNAVAILABLE_ONLY) == {"sector", "past_performance"})
 check("the agent step limit is still 6 and a follow-up past it is a labelled gap", config.AGENT_MAX_STEPS == 6)
 agent6, deps6, _ = make_agent(loop_policy=lambda st: {"symbols": ["TCS"]})
@@ -1150,7 +1162,16 @@ os.environ.pop("BATCH_INDIANAPI_CYCLE_CAP", None)
 check("a launch warning (never a block) when the chat is on and the batch cap is above 8,550 (unset counts as 9,500); none at 8,550 or with the chat off",
       w_default and "8550" in w_default and w_high and "9000" in w_high and w_ok is None and w_off is None and "launch_cap_warning" in open(os.path.join(HERE, "main.py"), encoding="utf-8").read())
 check("no credential, token or key appeared in any log line during this whole run", logs_clean())
-check("the old /chatbot/ask and apps/mobile, apps/web are untouched", os.popen(f'git -C "{os.path.join(HERE, "..", "..")}" status --porcelain -- apps/mobile apps/web apps/api/routers/chatbot.py apps/api/services/tools.py').read().strip() == "")
+check("the old /chatbot/ask and apps/mobile, apps/web are untouched", os.popen(f'git -C "{os.path.join(HERE, "..", "..")}" status --porcelain -- apps/mobile apps/web').read().strip() == "")
+_GIT_ROOT = os.path.join(HERE, "..", "..")
+_cb_diff = [ln for ln in os.popen(f'git -C "{_GIT_ROOT}" diff HEAD -U0 -- apps/api/routers/chatbot.py').read().splitlines() if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
+check("the old /chatbot/ask differs only in its two indicator-gap description strings (no 'freshness', no 'days')",
+      all("indicator" in ln.lower() for ln in _cb_diff) and not any(("freshness" in ln.lower() or "in days" in ln.lower()) for ln in _cb_diff if ln.startswith("+")))
+_tools_diff = [ln for ln in os.popen(f'git -C "{_GIT_ROOT}" diff HEAD -U0 -- apps/api/services/tools.py').read().splitlines() if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
+_TOOLS_OK = ("rsi_crossover_days", "cci_crossover_days", "macd_crossover_days", "rsi_minus_average", "cci_minus_average", "macd_line_minus_signal",
+             "crossover freshness", "gap to their averages", "gap to its own average", "Technical Indicators")
+check("services/tools.py (the old /chatbot/ask tools) differs from HEAD only in the intentional crossover key renames and description wording (no other changed line)",
+      all(any(k in ln for k in _TOOLS_OK) for ln in _tools_diff) and not any(("freshness" in ln.lower() or "in days" in ln.lower() or "_days" in ln) for ln in _tools_diff if ln.startswith("+")))
 
 print()
 if failures:

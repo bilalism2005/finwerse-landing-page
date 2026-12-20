@@ -25,7 +25,7 @@
           "2026-12-18"
         ],
         "numbers_from_facts": true,
-        "outcome": "partial"
+        "outcome": "answered"
       }
     },
     {
@@ -274,14 +274,14 @@
           "ranked"
         ],
         "contains": [
+          "Ask AI cannot pick a single best stock",
           "Highest Finwerse scores, not recommendations",
           "TCS"
         ],
         "must_not_contain": [
           "GOLDETF",
           "THINCO",
-          "SPLITCO",
-          "best"
+          "SPLITCO"
         ]
       }
     },
@@ -344,7 +344,7 @@
       }
     },
     {
-      "id": "q17_trade_review_pause",
+      "id": "q17_trade_review_no_pause",
       "row": 13,
       "user": "u_sold",
       "turns": [
@@ -354,7 +354,10 @@
         "intents": [
           "trade_review"
         ],
-        "pause": true
+        "tools": [
+          "trade_facts"
+        ],
+        "no_banned": true
       }
     },
     {
@@ -604,6 +607,7 @@
         ],
         "contains": [
           "Long holding period",
+          "Ask AI cannot pick a single best stock",
           "not recommendations"
         ],
         "must_not_contain": [
@@ -643,22 +647,23 @@
       }
     },
     {
-      "id": "q32_trade_pick_then_review",
+      "id": "q32_trade_review_all",
       "row": 13,
       "user": "u_loss",
       "turns": [
-        "review my trades",
-        "1"
+        "review my trades"
       ],
       "expect": {
         "intents": [
           "trade_review"
         ],
         "tools": [
+          "trade_facts",
           "impulse"
         ],
         "symbols": [
-          "SBIN"
+          "SBIN",
+          "MRF"
         ],
         "contains": [
           "Impulse Analyzer"
@@ -678,6 +683,7 @@
           "trade_review"
         ],
         "tools": [
+          "trade_facts",
           "impulse"
         ],
         "contains": [
@@ -690,7 +696,7 @@
       }
     },
     {
-      "id": "q34_trade_profit_not_analysed",
+      "id": "q34_trade_profit_reviewed",
       "row": 13,
       "user": "u_sold",
       "turns": [
@@ -701,10 +707,10 @@
           "trade_review"
         ],
         "tools": [
-          "impulse"
+          "trade_facts"
         ],
         "contains": [
-          "only looks at losing trades"
+          "gain or loss of 10%"
         ],
         "no_banned": true
       }
@@ -714,14 +720,14 @@
       "row": 13,
       "user": "u_loss",
       "turns": [
-        "review my trades",
-        "2"
+        "review my trades"
       ],
       "expect": {
         "intents": [
           "trade_review"
         ],
         "tools": [
+          "trade_facts",
           "impulse"
         ],
         "contains": [

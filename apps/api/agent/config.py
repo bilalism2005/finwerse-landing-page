@@ -77,7 +77,12 @@ COMPLEX_WRITER_MODEL = _env("ASK_AI_COMPLEX_WRITER_MODEL", "openai/gpt-oss-120b"
 RETRY_WRITER_MODEL = _env("ASK_AI_RETRY_WRITER_MODEL", "claude-sonnet-5-5")
 SUMMARY_MODEL = _env("ASK_AI_SUMMARY_MODEL", "openai/gpt-oss-20b")
 
-PROMPT_VERSION = "2026-12-19.1"
+PROMPT_VERSION = "2026-12-20.2"
+# Writer calls (D6b, D6c, D7): low reasoning effort and a token cap sized for the 60-120 word answer shape. On
+# gpt-oss the reasoning tokens count against max_tokens, so the cap leaves room for a short reasoning pass.
+WRITER_REASONING_EFFORT = _env("ASK_AI_WRITER_REASONING_EFFORT", "low")
+WRITER_MAX_TOKENS_COMPLEX = 600
+WRITER_MAX_TOKENS_SIMPLE = 450
 GRAPH_VERSION = "stage2b.0"
 
 # --- data freshness thresholds (calendar days between the as-of date and today)
@@ -90,7 +95,7 @@ STALE_INDICATORS_DAYS = _env_float("ASK_AI_STALE_INDICATORS_DAYS", 4)
 HEDGED_SIGNIFICANT_FIGURES = 2
 HEDGED_RELATIVE_TOLERANCE = 0.01
 MAX_REPAIR_DROPPED_SHARE = 0.4
-# Longest draft the verifier will scan. The writer is told to stay under 300 words (about 2,500
+# Longest draft the verifier will scan. The writer is told to write 60-120 words (about 800
 # characters); the number/date scanners grow faster than linearly on pathological digit runs.
 VERIFIER_MAX_CHARS = 6000
 
@@ -100,3 +105,13 @@ SIMPLE_AI_INTENTS = frozenset({"news", "pattern"})
 FIXED_MESSAGE_INTENTS = frozenset({"sector", "past_performance", "out_of_scope", "action"})
 
 ENTITY_MEMORY_IDLE_HOURS = 24
+
+# --- under review (ask-ai-chatbot.md rule 13 / C25, 2026-12-20; the 120 days is a working value awaiting the owner)
+# A stock is under review only for a corporate action that affects its current numbers: status 'applied' with no re-score yet,
+# or status 'quarantined' of a split or bonus whose ex-date is within this many days. Old and 'other' quarantines do not count.
+UNDER_REVIEW_QUARANTINE_DAYS = 120
+UNDER_REVIEW_QUARANTINE_TYPES = ("split", "bonus")
+
+# --- trade review (ask-ai-chatbot.md rule 26, D2)
+CLOSE_LOOKBACK_DAYS = 10                 # the closing-price lookup looks back this many days for the last trading day (rule 21d)
+TRADE_REVIEW_MAX_TRADES = 5              # several closed trades and none named: the most recent few, compact

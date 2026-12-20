@@ -191,7 +191,7 @@ lib_default = CardLibrary.load()
 check("all checked-in cards load and validate (no errors)", len(lib_all.cards) == 14 and not lib_all.errors)
 check("every card is marked draft and says pending owner review", all(c.status == "draft" and "pending owner review" in c.raw["review_note"].lower() for c in lib_all.cards))
 check("required inventory is covered", {"score.overall", "score.technical", "score.safety", "score.sentiment", "indicator.rsi", "indicator.cci", "indicator.macd",
-                                         "indicator.crossover_freshness", "label.as_of", "label.stale", "label.missing", "label.under_review",
+                                         "indicator.average_gap", "label.as_of", "label.stale", "label.missing", "label.under_review",
                                          "basics.timeframes", "basics.not_a_recommendation"} == {c.card_id for c in lib_all.cards})
 check("no card contains buy, sell, avoid or invest in any form", all(not find_banned_any_form(c.all_text()) for c in lib_all.cards))
 check("score cards: bands match platform rule 2 and name the band", all({b["band_id"] for b in c.bands} >= {"red", "amber", "green"} and "band" in " ".join(b["reading"] for b in c.bands).lower() for c in lib_all.cards if c.raw["kind"] == "score"))
@@ -366,8 +366,9 @@ check("decision question never produces buy/sell wording (and is still descripti
 bad_writer = ScriptedModel("bad", lambda req: "Buy Reliance now, it is a good investment. The overall score is 80.")
 evs, agent, deps, clock = agent_run("u_none", "Should I buy Reliance?", _agent=make_agent(writer_chain=[bad_writer]))
 rec = last_record(deps)
-check("a writer that produces buy wording is blocked: safe template, no banned wording, regeneration used once", rec["safe_template_used"] and rec["regenerations"] == 1 and not find_banned_wording(text_of(evs)) and "could not be produced safely" in text_of(evs))
-check("safe template lists facts with value, as-of and status", "overall score (short): 74.6 (current, as of 2026-12-18)" in text_of(evs).lower())
+check("a writer that produces buy wording is blocked: safe template, no banned wording, regeneration used once", rec["safe_template_used"] and rec["regenerations"] == 1 and not find_banned_wording(text_of(evs)) and "written summary was not available" in text_of(evs))
+check("safe template shows key facts with value, as-of and a plain meaning, and is compact (D6e)",
+      "overall score (short): 74.6, as of 2026-12-18" in text_of(evs).lower() and "amber band" in text_of(evs).lower() and text_of(evs).count("\n- ") <= 8)
 
 evs, agent, deps, clock = agent_run("u_single", "Should I sell my stock?")
 rec = last_record(deps)
@@ -431,12 +432,14 @@ check("under 7 days gets the fixed message and no invented bucket", "7 days or m
 evs, agent, deps, clock = agent_run("u_none", "add 10 TCS to my portfolio at 3500")
 check("action intent is declined in Stage 1 (actions are Stage 3) and offers the app screens", "not available yet" in text_of(evs) and last_record(deps)["outcome"] == "declined")
 evs, agent, deps, clock = agent_run("u_none", "kya hai Reliance ka price, mujhe batao")
-check("Hindi/Hinglish gets an English answer that says so", text_of(evs).startswith("I answer in English for now."))
+check("Hindi/Hinglish gets an English answer that says so", "I answer in English for now." in text_of(evs) and not text_of(evs).startswith("I answer in English for now."))
 evs, agent, deps, clock = agent_run("u_none", "should I sell tcs for 10 years")
 check("beyond 12 months is read as Long with the 12-month note", "Twelve months" in text_of(evs) and last_record(deps)["horizon"]["buckets"] == ["long"])
 evs, agent, deps, clock = agent_run("u_sold", "review my trades")
-ch = next(e for e in evs if e.event == "choices")
-check("trade review pauses with the user's sold trades only", ch.data["kind"] == "trade" and [o["id"] for o in ch.data["options"]] == ["s1", "s2"])
+rec = last_record(deps)
+check("trade review (D2) needs no 'which trade?' question: both closed trades are reviewed, each from its own trade_facts, and the held stock is left out",
+      not any(e.event == "choices" for e in evs) and evs[-1].event == "done" and rec["intents"] == ["trade_review"]
+      and sorted({f["symbol"] for f in rec["facts"] if f["tool"] == "trade_facts"}) == ["INFY", "TCS"] and not any(f["tool"] == "impulse" for f in rec["facts"]))
 evs, agent, deps, clock = agent_run("u_none", "review my trades")
 check("no sold trades is said plainly", "no closed trades" in text_of(evs))
 
@@ -555,7 +558,8 @@ w120 = ScriptedModel("gpt-oss-120b", lambda req: "You should buy Reliance now.")
 claude = grounded_writer("claude-sonnet-5-5")
 evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[w120, claude]))
 rec = last_record(deps)
-check("verifier rejection regenerates once on the next model (120b -> Sonnet) and passes", rec["regenerations"] == 1 and w120.calls == 1 and claude.calls == 1 and not rec["safe_template_used"])
+check("verifier rejection regenerates once and the retry starts at the PRIMARY model again (D6c); a primary rejected twice goes to the safe template",
+      rec["regenerations"] == 1 and w120.calls == 2 and claude.calls == 0 and rec["safe_template_used"])
 
 
 def _down(req):
@@ -563,7 +567,7 @@ def _down(req):
 
 
 evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[ScriptedModel("a", _down), ScriptedModel("b", _down)]))
-check("all writer models down -> safe template listing facts, an answer not an error", last_record(deps)["safe_template_used"] and evs[-1].event == "done" and "could not be produced safely" in text_of(evs))
+check("all writer models down -> safe template listing facts, an answer not an error", last_record(deps)["safe_template_used"] and evs[-1].event == "done" and "written summary was not available" in text_of(evs))
 disabled = ScriptedModel("claude", lambda r: "unused", enabled=False)
 evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[w120, disabled]))
 check("a disabled Claude (no key) is skipped; second rejection goes straight to the safe template", last_record(deps)["safe_template_used"] and disabled.calls == 0)
@@ -886,6 +890,15 @@ for r, rec in facts_by_q:
 rate = blocked / total if total else 1.0
 print(f"      {blocked} blocked or repaired out of {total} synthetic grounded drafts ({rate * 100:.2f}%); this is NOT a measurement of real model output (that needs the real-provider run, Stage 2)")
 check("synthetic false-rejection rate on template-written grounded drafts is below 2% (not a real-model figure)", total >= 60 and rate < 0.02)
+
+# The old /chatbot/ask must stay untouched apart from the intentional crossover key renames and description wording.
+_GIT_ROOT = os.path.join(HERE, "..", "..")
+_old_diff = [ln for f in ("routers/chatbot.py", "services/tools.py") for ln in os.popen(f'git -C "{_GIT_ROOT}" diff HEAD -U0 -- apps/api/{f}').read().splitlines()
+             if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
+_OLD_OK = ("rsi_crossover_days", "cci_crossover_days", "macd_crossover_days", "rsi_minus_average", "cci_minus_average", "macd_line_minus_signal", "crossover", "indicator",
+           "gap to", "Technical Indicators")
+check("the old /chatbot/ask (routers/chatbot.py, services/tools.py) differs from HEAD only in the intentional crossover key renames and description wording",
+      all(any(k in ln for k in _OLD_OK) for ln in _old_diff))
 
 print()
 if failures:

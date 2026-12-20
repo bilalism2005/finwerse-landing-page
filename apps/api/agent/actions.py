@@ -22,7 +22,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import config
-from .text_rules import BANNED_ANY_RE, mask_protected
+from .text_rules import BANNED_ANY_RE, fold_for_wording, mask_protected
 
 IST = timezone(timedelta(hours=5, minutes=30))
 ACTION_TYPES = ("add_holding", "edit_holding", "remove_holding", "record_sale", "create_alert", "edit_alert", "delete_alert")
@@ -155,6 +155,9 @@ _QTY_RES = (
     re.compile(NUM + r"\s*(?:shares?|qty|units?|stocks?)\b", re.IGNORECASE),
     re.compile(r"\b(?:qty|quantity|shares?|units?)\s*(?:of|is|to|as|=|:)?\s*" + NUM, re.IGNORECASE),
 )
+# A closing-price phrase given instead of a number (rule 21d): "at the day close", "closing price", "closed at", "end of day price",
+# "whatever it closed at", "day end price".
+_CLOSE_RE = re.compile(r"\b(?:day[- ]?(?:close|end)|(?:closing|close|day[- ]end|eod)\s+price|closing|closed|end[- ]of[- ]day|eod|at\s+(?:the\s+)?close|market\s+close)\b", re.IGNORECASE)
 _ISO_RE = re.compile(r"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)")
 _DMY_RE = re.compile(r"(?<!\d)(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?!\d)")
 _D_MON_Y_RE = re.compile(r"(?<!\d)(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?,?\s+(\d{4})(?!\d)", re.IGNORECASE)
@@ -257,7 +260,7 @@ def detect_type(message: str) -> Optional[str]:
         if re.search(r"\b(change|edit|update|modify|adjust|move|raise|lower)\b", m):
             return "edit_alert"
         return "create_alert"
-    if re.search(r"\b(sold|record (?:a |the )?sale|sale of)\b", m):
+    if re.search(r"\b(sold|record (?:a |the )?sale|sale of)\b|^\s*(?:please\s+)?sell\b", m):
         return "record_sale"
     if re.search(r"\b(remove|delete|drop)\b", m):
         return "remove_holding"
@@ -272,7 +275,7 @@ _NOISE_RE = re.compile(
     r"\b(add|remove|delete|edit|change|update|set|create|record|mark|save|modify|alert|alerts|me|my|holding|holdings|position|sale|sold|bought|purchased|"
     r"quantity|qty|shares?|price|avg|average|at|for|on|to|of|when|goes|go|above|below|over|under|crosses?|rises?|falls?|drops?|score|overall|technical|safety|"
     r"sentiment|short|medium|long|term|threshold|stock|stocks|the|a|an|i|please|can|you|could|new|portfolio|today|yesterday|it|that|this|from|and|is|as|was|"
-    r"rs|inr|units?|my|cancel|stop|any|all|every|market|wide)\b", re.IGNORECASE)
+    r"rs|inr|units?|my|cancel|stop|any|all|every|market|wide|day|close|closing|closed|end|eod|trades?|whatever|sell)\b", re.IGNORECASE)
 
 
 def _stock_text(message: str, extra_spans: Sequence[Tuple[int, int]] = ()) -> str:
@@ -284,8 +287,12 @@ def _stock_text(message: str, extra_spans: Sequence[Tuple[int, int]] = ()) -> st
 class ActionPlanner:
     """One instance per call; all memory lives in the `draft` dict the graph keeps in its state."""
 
-    def __init__(self, resolver: Any, held: Sequence[Dict[str, Any]], alerts: Sequence[Dict[str, Any]], today: date, review_check: Any = None):
+    def __init__(self, resolver: Any, held: Sequence[Dict[str, Any]], alerts: Sequence[Dict[str, Any]], today: date, review_check: Any = None,
+                 close_lookup: Any = None):
         self.resolver, self.today = resolver, today
+        # callable(symbol, date) -> {"close": raw close, "date": ISO date of that daily candle} or None: the raw close on the date or the
+        # last trading day on or before it (rule 21d). Injected so this module stays free of the database; None = no lookup available.
+        self._close_lookup = close_lookup
         self._review_check = review_check          # callable(symbol) -> bool: is the stock under review (rule 13)? None = never
         self.held = [self._norm_holding(h) for h in held if h.get("status", "held") == "held"]
         self.alerts = [dict(a) for a in alerts]
@@ -383,6 +390,8 @@ class ActionPlanner:
                 draft["pending_qty"] = to_number(qty_raw)
             if price is not None:
                 put("sold_price", price)
+            elif _CLOSE_RE.search(work):
+                draft["use_close"] = True              # the price is filled from the day's close once the stock, quantity and date are known
             if df.value is not None:
                 draft["pending_date"] = df.value.isoformat()
             elif df.problem:
@@ -633,7 +642,20 @@ class ActionPlanner:
             return self._edit_value(draft, text, option_id)
         if slot in ("quantity", "sold_quantity"):
             return self._put(draft, slot, first_number(text))
-        if slot in ("avg_price", "sold_price", "threshold_value"):
+        if slot == "sold_price":
+            df = find_date(text, self.today)
+            work = _blank(text, df.spans)
+            pm = _PRICE_RE.search(work)
+            typed = to_number(pm.group(1)) if pm else None
+            if typed is None and _CLOSE_RE.search(work):
+                if df.value is not None and "sold_date" not in p and not draft.get("pending_date"):
+                    draft["pending_date"] = df.value.isoformat()
+                elif df.problem and "sold_date" not in p:
+                    draft["note"] = self._date_problem_text(df.problem)       # "18 December" with no year: asked again, never guessed
+                draft["use_close"] = True              # "whatever it closed at": look the close up, never guess it
+                return None
+            return self._put(draft, slot, typed if typed is not None else first_number(work))
+        if slot in ("avg_price", "threshold_value"):
             return self._put(draft, slot, first_number(text))
         if slot in ("purchase_date", "sold_date"):
             df = find_date(text, self.today)
@@ -736,6 +758,10 @@ class ActionPlanner:
                 if "sold_quantity" not in p:
                     opts = [{"id": str(h["quantity"]), "label": f"All {fmt_shares(h['quantity'])}"}] if h else []
                     return self._ask(draft, "sold_quantity", f"How many shares does this sale cover? You have {fmt_shares(h['quantity'])} of {self.name(h['symbol'])} recorded.", "option", opts, True)
+            if "sold_price" not in p and draft.get("use_close"):
+                asked = self._fill_close_price(draft)
+                if asked is not None:
+                    return asked
             if "sold_price" not in p:
                 return self._ask(draft, "sold_price", "At what price per share was the sale, in rupees?", "option", [], True)
             if "sold_date" not in p:
@@ -790,6 +816,40 @@ class ActionPlanner:
             return self._ready(draft)
         return Reply("I could not work out what to change, so I have not changed anything.", "declined", "unknown")
 
+    def _fill_close_price(self, draft: Dict[str, Any]) -> Optional[Ask]:
+        """Rule 21d (D5): fill `sold_price` from the raw daily close on the sale date, or the last trading day on or before it.
+        Returns an Ask only when the sale date is still needed; otherwise None (the price is filled, or the lookup found nothing and
+        the caller asks for a number). The price is never guessed and the user still confirms."""
+        p = draft["p"]
+        if "sold_date" not in p:
+            if draft.get("pending_date"):
+                e = self._put(draft, "sold_date", date.fromisoformat(draft["pending_date"]))
+                draft.pop("pending_date", None)
+                if e:
+                    draft["note"] = e
+            if "sold_date" not in p:
+                return self._ask(draft, "sold_date", f"On what date was the sale? I need it to look up that day's closing price. For example {self.today.isoformat()}.", "option", [], True)
+        draft["use_close"] = False
+        h = self._holding(p.get("holding_id"))
+        asked = date.fromisoformat(p["sold_date"])
+        found = None
+        if h is not None and self._close_lookup is not None:
+            try:
+                found = self._close_lookup(h["symbol"], asked)
+            except Exception:   # noqa: BLE001  -- a failed read is "no price found": the user is asked for a number
+                found = None
+        close = to_number(found.get("close")) if isinstance(found, dict) else None
+        used = str(found.get("date"))[:10] if isinstance(found, dict) and found.get("date") else None
+        if close is None or used is None:
+            draft["note"] = f"I could not find a closing price for {self.name(h['symbol']) if h else 'that stock'} on or before {fmt_date(asked)}, so I have not filled one in."
+            return None
+        e = self._put(draft, "sold_price", close)
+        if e:
+            draft["note"] = e
+            return None
+        p["price_source"] = {"kind": "close", "date": used, "asked_date": asked.isoformat()}
+        return None
+
     def _ask_edit_value(self, draft: Dict[str, Any]) -> Ask:
         f = draft["edit_field"]
         prompts = {"quantity": "What is the new quantity?", "avg_price": "What is the new purchase price per share, in rupees?",
@@ -830,14 +890,19 @@ class ActionPlanner:
                        {"label": "Purchase date", "value": fmt_date(date.fromisoformat(h["purchase_date"]))}]
         elif t == "record_sale":
             h = self._holding(p["holding_id"])
+            src = p.get("price_source")
             params = {"holding_id": p["holding_id"], "stock_symbol": h["symbol"], "display_name": nm, "sold_quantity": p["sold_quantity"],
                       "sold_price": p["sold_price"], "sold_date": p["sold_date"]}
             rest = h["quantity"] - p["sold_quantity"]
             body = (f"a sale of {fmt_shares(p['sold_quantity'])} of {nm} at {fmt_money(p['sold_price'])} each on {fmt_date(date.fromisoformat(p['sold_date']))}"
                     + (f"; the other {fmt_shares(rest)} stay in your holdings" if rest > 0 else "; this closes the holding"))
             fields += [{"label": "Stock", "value": f"{nm} ({h['symbol']})"}, {"label": "Shares in the sale", "value": fmt_shares(p["sold_quantity"])},
-                       {"label": "Sale price per share", "value": fmt_money(p["sold_price"])}, {"label": "Sale date", "value": fmt_date(date.fromisoformat(p["sold_date"]))},
+                       {"label": "Sale price per share", "value": fmt_money(p["sold_price"]) + (f" (Closing price on {fmt_date(date.fromisoformat(src['date']))})" if src else "")},
+                       {"label": "Sale date", "value": fmt_date(date.fromisoformat(p["sold_date"]))},
                        {"label": "Shares left in the holding", "value": fmt_shares(rest) if rest > 0 else "None"}]
+            if src:
+                body += ". " + self._close_note(src).rstrip(".")
+                fields.append({"label": "Price source", "value": self._close_note(src)})
         elif t == "edit_holding":
             h = self._holding(p["holding_id"])
             ch = dict(p["changes"])
@@ -906,6 +971,14 @@ class ActionPlanner:
                 return Reply("I could not prepare that change safely, so I have not changed anything.", "declined", "wording")
         return Ready(t, params, text, fields)
 
+    def _close_note(self, src: Dict[str, Any]) -> str:
+        used, asked = date.fromisoformat(src["date"]), date.fromisoformat(src["asked_date"])
+        note = f"The price is the closing price on {fmt_date(used)}, as the market traded, not adjusted for splits."
+        if used != asked:
+            note += (f" There is no closing price stored for {fmt_date(asked)} (a weekend, a market holiday or a missing day), "
+                     f"so this is the last trading day before it, {fmt_date(used)}.")
+        return note
+
     def _under_review(self, symbol: str) -> bool:
         try:
             return bool(self._review_check(symbol)) if self._review_check else False
@@ -919,7 +992,7 @@ def clean_text(text: str, protected: Sequence[str] = ()) -> Optional[str]:
     name that contains one. The card, questions and results are written by this module, so a hit means a template mistake or a
     company name used as text; the caller then replaces the whole text with a safe one."""
     masked = mask_protected(text, [p for p in protected if p])
-    return None if BANNED_ANY_RE.search(masked) else text
+    return None if BANNED_ANY_RE.search(fold_for_wording(masked)[0]) else text
 
 
 def result_sentence(action_type: str, params: Dict[str, Any], result: Dict[str, Any]) -> str:

@@ -11,6 +11,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple
 
+from . import config
+
 IST_OFFSET = timedelta(hours=5, minutes=30)
 
 
@@ -25,6 +27,45 @@ def ist_date(value: Any) -> Optional[str]:
     if isinstance(value, date):
         return value.isoformat()
     return str(value)[:10]
+
+
+def ist_midnight_utc(d: date) -> datetime:
+    """The stored candle timestamp of an IST trading date: the UTC instant of IST midnight."""
+    return datetime(d.year, d.month, d.day, tzinfo=timezone.utc) - IST_OFFSET
+
+
+def ist_today() -> date:
+    return (datetime.now(timezone.utc) + IST_OFFSET).date()
+
+
+def as_date(value: Any) -> Optional[date]:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def review_counts(rows: Sequence[Tuple[Any, Any, Any, Any]], today: date) -> Dict[str, int]:
+    """Under review (ask-ai-chatbot.md rule 13 / C25, D4), from one stock's corporate_actions rows
+    (status, action_type, ex_date, rescored_at):
+      pending_rescore: status 'applied' with no re-score yet;
+      quarantined: status 'quarantined' of a split or bonus whose ex-date is within the last
+        config.UNDER_REVIEW_QUARANTINE_DAYS days.
+    Quarantined 'other' / 'unexplained' rows and older quarantined rows do not count."""
+    cutoff = today - timedelta(days=config.UNDER_REVIEW_QUARANTINE_DAYS)
+    pending = quarantined = 0
+    for status, action_type, ex_date, rescored_at in rows:
+        if status == "applied" and rescored_at is None:
+            pending += 1
+        elif status == "quarantined" and action_type in config.UNDER_REVIEW_QUARANTINE_TYPES:
+            ex = as_date(ex_date)
+            if ex is not None and ex >= cutoff:
+                quarantined += 1
+    return {"quarantined": quarantined, "pending_rescore": pending}
 
 
 class Repository(Protocol):
@@ -46,6 +87,9 @@ class Repository(Protocol):
     def impulse_trade(self, user_id: str, trade_id: str) -> Optional[Dict[str, Any]]: ...
     def angel_token(self, symbol: str) -> Optional[str]: ...
     def batch_running_today(self) -> bool: ...
+    def score_on_date(self, symbol: str, day: Any, bucket: str) -> Optional[Dict[str, Any]]: ...
+    def candle_range(self, symbol: str, start: Any, end: Any) -> List[Tuple[Any, float, float, float, float, float]]: ...
+    def close_on_or_before(self, symbol: str, day: Any, lookback_days: int = ...) -> Optional[Dict[str, Any]]: ...
 
 
 class SqlRepository:
@@ -200,15 +244,16 @@ class SqlRepository:
         return self._q(run)
 
     def review_flags(self, symbol):
-        """Stocks under a split review: corporate_actions quarantined, or applied but not yet re-scored
-        (ask-ai-chatbot.md rule 13)."""
+        """Is the stock under review (ask-ai-chatbot.md rule 13 / C25, D4)? Counts per `review_counts`: an applied action
+        not yet re-scored, or a quarantined split/bonus whose ex-date is within config.UNDER_REVIEW_QUARANTINE_DAYS days.
+        Old and 'other' quarantines do not count. Read only."""
         import models
         CA = models.CorporateAction
 
         def run(db):
-            quarantined = db.query(CA.id).filter(CA.stock_symbol == symbol, CA.status == "quarantined").count()
-            pending = db.query(CA.id).filter(CA.stock_symbol == symbol, CA.status == "applied", CA.rescored_at.is_(None)).count()
-            return {"quarantined": quarantined, "pending_rescore": pending}
+            rows = db.query(CA.status, CA.action_type, CA.ex_date, CA.rescored_at).filter(
+                CA.stock_symbol == symbol, CA.status.in_(("applied", "quarantined"))).all()
+            return review_counts([tuple(r) for r in rows], ist_today())
         return self._q(run)
 
     def portfolio_health(self, user_id, timeframe):
@@ -251,7 +296,6 @@ class SqlRepository:
         daily job's stored scores."""
         import models
         from sqlalchemy import func, or_
-        from . import config
         S, M, C, CA = models.StockScore, models.SymbolMapping, models.StockCandle, models.CorporateAction
         col = getattr(S, f"overall_score_{horizon}")
 
@@ -264,9 +308,12 @@ class SqlRepository:
             symbols = [r[0] for r in cand]
             if not symbols:
                 return []
-            review = {r[0] for r in db.query(CA.stock_symbol).filter(
-                CA.stock_symbol.in_(symbols),
-                or_(CA.status == "quarantined", (CA.status == "applied") & CA.rescored_at.is_(None))).distinct().all()}
+            by_symbol: Dict[str, list] = {}
+            for sym, status, action_type, ex_date, rescored_at in db.query(CA.stock_symbol, CA.status, CA.action_type, CA.ex_date, CA.rescored_at).filter(
+                    CA.stock_symbol.in_(symbols), CA.status.in_(("applied", "quarantined"))).all():
+                by_symbol.setdefault(sym, []).append((status, action_type, ex_date, rescored_at))
+            today = ist_today()
+            review = {sym for sym, rows in by_symbol.items() if any(review_counts(rows, today).values())}   # the same definition as review_flags
             rn = func.row_number().over(partition_by=C.stock_symbol, order_by=C.date.desc()).label("rn")
             sub = (db.query(C.stock_symbol.label("sym"), (C.close * C.volume).label("tv"), rn)
                    .filter(C.stock_symbol.in_(symbols), C.timeframe == "D").subquery())
@@ -322,4 +369,52 @@ class SqlRepository:
                    "verdict": ("Flagged as an impulse trade: other dates, when the technical score was at its fixed strong or weak level, would have done better"
                                if ev.get("is_impulse") else "Not flagged as an impulse trade: those better-timed dates would not have done better")}
             return out
+        return self._q(run)
+
+    # ------------------------------------------------------------------ trade review and sale price reads (D2, D5)
+    def score_on_date(self, symbol, day, bucket):
+        """The stored technical score of `bucket` on or before `day`, by the Impulse Analyzer's own lookup
+        (routers.analyzer.get_historical_score), plus the IST date of the stored row. Read only; None when no history."""
+        import models
+        from sqlalchemy import desc
+        from routers import analyzer as an
+        H = models.StockHistoricalScore
+        d = as_date(day)
+
+        def run(db):
+            canonical = an.resolve_symbol(db, symbol)
+            value = an.get_historical_score(db, canonical, d, bucket)
+            if value is None:
+                return None
+            row_date = db.query(H.date).filter(H.stock_symbol == canonical, H.date <= d).order_by(desc(H.date)).limit(1).scalar()
+            return {"value": float(value), "date": ist_date(row_date)}
+        return self._q(run)
+
+    def candle_range(self, symbol, start, end):
+        """Daily candles (date, open, high, low, close, volume) whose IST date lies in [start, end], oldest first, as stored
+        (not adjusted; the caller adjusts). Read only."""
+        import models
+        C = models.StockCandle
+        a, b = as_date(start), as_date(end)
+
+        def run(db):
+            rows = (db.query(C.date, C.open, C.high, C.low, C.close, C.volume)
+                    .filter(C.stock_symbol == symbol, C.timeframe == "D", C.date >= ist_midnight_utc(a), C.date < ist_midnight_utc(b + timedelta(days=1)))
+                    .order_by(C.date.asc()).all())
+            return [tuple(r) for r in rows]
+        return self._q(run)
+
+    def close_on_or_before(self, symbol, day, lookback_days=config.CLOSE_LOOKBACK_DAYS):
+        """The raw (as traded, not split-adjusted) daily close on `day` or the last trading day before it, with that day's
+        IST date: {"close", "date"}; None when no daily candle exists within `lookback_days` days. Read only."""
+        import models
+        C = models.StockCandle
+        d = as_date(day)
+
+        def run(db):
+            r = (db.query(C.date, C.close)
+                 .filter(C.stock_symbol == symbol, C.timeframe == "D", C.close.isnot(None),
+                         C.date < ist_midnight_utc(d + timedelta(days=1)), C.date >= ist_midnight_utc(d - timedelta(days=lookback_days)))
+                 .order_by(C.date.desc()).limit(1).first())
+            return None if r is None else {"close": float(r[1]), "date": ist_date(r[0])}
         return self._q(run)

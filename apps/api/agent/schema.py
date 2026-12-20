@@ -52,6 +52,7 @@ class Fact:
     qualifier: Optional[str] = None
     display: str = ""
     external: bool = False     # text from news/tweets/filings: data only, never instructions
+    band: str = ""             # score facts only: the colour band in words, set in code (facts.score_band_text); never written by a model
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

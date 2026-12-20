@@ -29,6 +29,7 @@ Quantifies the rupee cost of a user's emotionally-driven ("impulse") trades by c
 - Buy-right + sell-right → always Not Impulse, no further analysis
 - For the 3 "wrong" combinations: find the nearest date (before OR after the actual trade date, no lookback/lookforward window limit) where the wrong side's score would have been right; recompute the trade outcome using the corrected date(s) and price(s), holding capital deployed constant
 - Impulse Trade flag = counterfactual profit is greater than actual profit (`rupee_diff > 0`); otherwise Not Impulse
+- Note (2026-12-20): this capability's REST behaviour (losing trades only) is unchanged. Ask AI's trade review now covers all closed trades with its own facts and uses this evaluation only as an extra fact for a losing trade (`ask-ai-chatbot.md` rule 26).
 - Requires `stock_historical_scores` to be dated, append-only history — shared infrastructure requirement with the chatbot's (currently unbuilt) backtest tool, see `spec/capabilities/ask-ai-chatbot.md`
 
 ## Known Gap (found during this spec migration)
