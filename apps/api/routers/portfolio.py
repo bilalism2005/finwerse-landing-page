@@ -8,10 +8,11 @@ import uuid
 from database import get_db
 import models
 from auth import get_current_user
+from services import portfolio_actions as actions
 
 router = APIRouter(prefix="/portfolio", tags=["portfolio"])
 
-VALID_HOLDING_PERIODS = {"short", "medium", "long"}
+VALID_HOLDING_PERIODS = actions.VALID_HOLDING_PERIODS
 
 # Pydantic Schemas
 class PortfolioHoldingBase(BaseModel):
@@ -51,34 +52,13 @@ def create_holding(
     db: Session = Depends(get_db),
     user_id: str = Depends(get_current_user)
 ):
-    if holding.quantity <= 0:
-        raise HTTPException(status_code=400, detail="Quantity must be greater than 0")
-    if holding.avg_price <= 0:
-        raise HTTPException(status_code=400, detail="Average buy price must be greater than 0")
-    if holding.intended_holding_period not in VALID_HOLDING_PERIODS:
-        raise HTTPException(status_code=400, detail="Invalid intended_holding_period")
-
-    # Normalize case before lookup/storage -- SymbolMapping.stock_symbol is
-    # stored uppercase, and every other query in this API matches on the
-    # uppercase form (see stocks.py's symbol.upper()). Without this, a caller
-    # sending lowercase would either fail the mapping lookup, or (if it
-    # somehow matched) store a differently-cased row than every other write
-    # path produces, breaking later exact-match filters on stock_symbol.
-    symbol = holding.stock_symbol.strip().upper()
-
-    # Verify stock symbol exists in mapping (fuzzy search resolved on frontend, but validate here)
-    mapping = db.query(models.SymbolMapping).filter(models.SymbolMapping.stock_symbol == symbol).first()
-    if not mapping:
-        raise HTTPException(status_code=400, detail="Invalid stock symbol")
-
-    holding_data = holding.model_dump()
-    holding_data["stock_symbol"] = symbol
-    db_holding = models.PortfolioHolding(
-        **holding_data,
-        user_id=user_id,
-        status="held"
-    )
-    db.add(db_holding)
+    # The checks and the write live in services/portfolio_actions.py so the Ask AI chat's confirmed actions run the
+    # same code (spec/capabilities/ask-ai-chatbot.md rule 22). Messages and status codes are unchanged.
+    try:
+        db_holding = actions.create_holding(db, user_id, holding.stock_symbol, holding.quantity, holding.avg_price,
+                                            holding.purchase_date, holding.intended_holding_period)
+    except actions.ServiceError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
     db.commit()
     db.refresh(db_holding)
     return db_holding
@@ -102,25 +82,10 @@ def update_holding(
     db: Session = Depends(get_db),
     user_id: str = Depends(get_current_user)
 ):
-    db_holding = db.query(models.PortfolioHolding).filter(
-        models.PortfolioHolding.id == holding_id,
-        models.PortfolioHolding.user_id == user_id
-    ).first()
-    
-    if not db_holding:
-        raise HTTPException(status_code=404, detail="Holding not found")
-
-    update_data = holding_update.model_dump(exclude_unset=True)
-    if "quantity" in update_data and update_data["quantity"] <= 0:
-        raise HTTPException(status_code=400, detail="Quantity must be greater than 0")
-    if "avg_price" in update_data and update_data["avg_price"] <= 0:
-        raise HTTPException(status_code=400, detail="Average buy price must be greater than 0")
-    if "intended_holding_period" in update_data and update_data["intended_holding_period"] not in VALID_HOLDING_PERIODS:
-        raise HTTPException(status_code=400, detail="Invalid intended_holding_period")
-
-    for key, value in update_data.items():
-        setattr(db_holding, key, value)
-
+    try:
+        db_holding = actions.update_holding(db, user_id, holding_id, holding_update.model_dump(exclude_unset=True))
+    except actions.ServiceError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
     db.commit()
     db.refresh(db_holding)
     return db_holding
@@ -131,15 +96,10 @@ def delete_holding(
     db: Session = Depends(get_db),
     user_id: str = Depends(get_current_user)
 ):
-    db_holding = db.query(models.PortfolioHolding).filter(
-        models.PortfolioHolding.id == holding_id,
-        models.PortfolioHolding.user_id == user_id
-    ).first()
-    
-    if not db_holding:
-        raise HTTPException(status_code=404, detail="Holding not found")
-        
-    db.delete(db_holding)
+    try:
+        actions.delete_holding(db, user_id, holding_id)
+    except actions.ServiceError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
     db.commit()
     return None
 
@@ -150,69 +110,11 @@ def sell_holding(
     db: Session = Depends(get_db),
     user_id: str = Depends(get_current_user)
 ):
-    if sell_data.sold_quantity <= 0:
-        raise HTTPException(status_code=400, detail="Sell quantity must be greater than 0")
-    if sell_data.sold_price < 0:
-        raise HTTPException(status_code=400, detail="Selling price must be valid")
-
-    # Row-level lock: without this, two concurrent sell requests for the same
-    # holding (e.g. a double-tap before the UI disables the button) could both
-    # read the same pre-sale quantity, both pass the "not selling more than
-    # held" check below, and both commit -- overselling the position or
-    # crashing on a second delete of an already-deleted row. FOR UPDATE makes
-    # the second request block until the first commits, then re-read the
-    # row's post-sale state (status='sold' or reduced quantity).
-    db_holding = db.query(models.PortfolioHolding).filter(
-        models.PortfolioHolding.id == holding_id,
-        models.PortfolioHolding.user_id == user_id,
-        models.PortfolioHolding.status == "held"
-    ).with_for_update().first()
-
-    if not db_holding:
-        raise HTTPException(status_code=404, detail="Held position not found")
-
-    if sell_data.sold_quantity > db_holding.quantity:
-        raise HTTPException(status_code=400, detail="Cannot sell more than held quantity")
-
-    if sell_data.sold_quantity == db_holding.quantity:
-        # Full sell
-        db_holding.status = "sold"
-        db_holding.sold_quantity = sell_data.sold_quantity
-        db_holding.sold_price = sell_data.sold_price
-        db_holding.sold_date = sell_data.sold_date
-        db.commit()
-        db.refresh(db_holding)
-        return [db_holding]
-    else:
-        # Partial sell: close original row and create two new ones
-        row_a = models.PortfolioHolding(
-            user_id=user_id,
-            stock_symbol=db_holding.stock_symbol,
-            quantity=sell_data.sold_quantity,
-            avg_price=db_holding.avg_price,
-            purchase_date=db_holding.purchase_date,
-            intended_holding_period=db_holding.intended_holding_period,
-            status="sold",
-            sold_quantity=sell_data.sold_quantity,
-            sold_price=sell_data.sold_price,
-            sold_date=sell_data.sold_date
-        )
-        
-        row_b = models.PortfolioHolding(
-            user_id=user_id,
-            stock_symbol=db_holding.stock_symbol,
-            quantity=db_holding.quantity - sell_data.sold_quantity,
-            avg_price=db_holding.avg_price,
-            purchase_date=db_holding.purchase_date,
-            intended_holding_period=db_holding.intended_holding_period,
-            status="held"
-        )
-        
-        db.delete(db_holding)
-        db.add(row_a)
-        db.add(row_b)
-        db.commit()
-        
-        db.refresh(row_a)
-        db.refresh(row_b)
-        return [row_a, row_b]
+    try:
+        rows = actions.sell_holding(db, user_id, holding_id, sell_data.sold_quantity, sell_data.sold_price, sell_data.sold_date)
+    except actions.ServiceError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+    db.commit()
+    for row in rows:
+        db.refresh(row)
+    return rows

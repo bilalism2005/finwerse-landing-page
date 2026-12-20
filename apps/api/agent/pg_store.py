@@ -241,9 +241,9 @@ class PostgresPersister(_Base):
                 answer = rec.get("answer")
                 asst_id = None
                 if answer is not None and answer != "":
-                    asst_id = assistant_message_id(run_id, "choices" if kind == "choices" else "answer")
+                    asst_id = assistant_message_id(run_id, "choices" if kind in ("choices", "confirm") else "answer")
                     if db.execute(pg_insert(models.ChatMessage).values(
-                            id=asst_id, thread_id=tid, user_id=uid, role="assistant", kind="choices" if kind == "choices" else "text",
+                            id=asst_id, thread_id=tid, user_id=uid, role="assistant", kind=kind if kind in ("choices", "confirm") else "text",
                             content=answer, payload=rec.get("payload"), run_id=run_id, created_at=now + timedelta(milliseconds=1))
                             .on_conflict_do_nothing(index_elements=[models.ChatMessage.id]).returning(models.ChatMessage.id)).scalar_one_or_none():
                         added += 1

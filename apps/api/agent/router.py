@@ -98,7 +98,7 @@ _HINGLISH_RE = re.compile(r"\b(kya|hai|hain|mujhe|batao|bataiye|kaise|nahi|nahin
 _DEVANAGARI_RE = re.compile(r"[ऀ-ॿ]")
 
 _RULES: List[tuple] = [
-    ("action", re.compile(r"\b(add|remove|delete|edit|change|update|set|create|record|mark)\b.*\b(holding|holdings|alert|alerts|portfolio|sold|position)\b|\bi (sold|bought|exited)\b.*\b(at|for)\b|\bset an? alert\b|\balert me\b", re.IGNORECASE)),
+    ("action", re.compile(r"\b(add|remove|delete|edit|change|update|set|create|record|mark)\b.*\b(holding|holdings|alert|alerts|portfolio|sold|position)\b|\bi (sold|bought|exited)\b.*\b(at|for)\b|\bset an? alert\b|\balert me\b|\badd\s+\d[\d,]*\s+\w+.*\b(at|@|for)\b", re.IGNORECASE)),
     ("education", re.compile(r"\b(what is|what's|what does|what are|explain|define|meaning of|how does .* work)\b.*\b(rsi|cci|macd|crossover|score|band|amber|green|red|timeframe|short term|medium term|long term|stale|as of|under review|sentiment|safety|technical|overall)\b|\b(rsi|cci|macd)\b.*\b(mean|means|work|works)\b", re.IGNORECASE)),
     ("trade_review", re.compile(r"\b(my (closed )?trades?|review my trades?|was my trade|my last trade)\b", re.IGNORECASE)),
     ("portfolio_review", re.compile(r"\b(my portfolio|my holdings|portfolio (health|weak|review)|why is my portfolio)\b", re.IGNORECASE)),

@@ -28,7 +28,7 @@ def choices(pending: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def confirm(pending_id: str, action_id: str, confirmation_token: str, summary: str, fields: List[Dict[str, str]], expires_at: str) -> Dict[str, Any]:
-    """Shape only; the action branch (propose, confirm, execute) is Stage 3."""
+    """The confirmation card (spec/api.md). `confirmation_token` is shown to the app once; only its hash is stored."""
     return {"event": "confirm", "data": {"pending_id": pending_id, "action_id": action_id, "confirmation_token": confirmation_token,
                                          "summary": summary, "fields": fields, "expires_at": expires_at}}
 

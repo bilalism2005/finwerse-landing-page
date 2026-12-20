@@ -7,6 +7,7 @@ import uuid
 import models
 from database import get_db
 import auth
+from services import portfolio_actions as actions
 
 router = APIRouter(prefix="", tags=["alerts"])
 
@@ -27,27 +28,13 @@ def create_alert(
     current_user_id: str = Depends(auth.get_current_user),
     db: Session = Depends(get_db)
 ):
-    # Validate type and symbol
-    if alert_data.alert_type == 'specific_stock' and not alert_data.stock_symbol:
-        raise HTTPException(status_code=400, detail="stock_symbol is required for specific_stock alerts")
-    
-    if alert_data.alert_type != 'specific_stock' and alert_data.stock_symbol:
-        alert_data.stock_symbol = None
-        
-    if alert_data.stock_symbol:
-        alert_data.stock_symbol = alert_data.stock_symbol.upper()
-        
-    db_alert = models.Alert(
-        user_id=current_user_id,
-        alert_type=alert_data.alert_type,
-        stock_symbol=alert_data.stock_symbol,
-        score_type=alert_data.score_type,
-        timeframe=alert_data.timeframe,
-        threshold_value=alert_data.threshold_value,
-        direction=alert_data.direction,
-        status='active'
-    )
-    db.add(db_alert)
+    # The checks and the write live in services/portfolio_actions.py so the Ask AI chat's confirmed actions run the
+    # same code (spec/capabilities/ask-ai-chatbot.md rule 22).
+    try:
+        db_alert = actions.create_alert(db, current_user_id, alert_data.alert_type, alert_data.stock_symbol, alert_data.score_type,
+                                        alert_data.timeframe, alert_data.threshold_value, alert_data.direction)
+    except actions.ServiceError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
     db.commit()
     db.refresh(db_alert)
     return db_alert
@@ -84,15 +71,10 @@ def delete_alert(
     current_user_id: str = Depends(auth.get_current_user),
     db: Session = Depends(get_db)
 ):
-    alert = db.query(models.Alert).filter(
-        models.Alert.id == alert_id,
-        models.Alert.user_id == current_user_id
-    ).first()
-    
-    if not alert:
-        raise HTTPException(status_code=404, detail="Alert not found")
-        
-    db.delete(alert)
+    try:
+        actions.delete_alert(db, current_user_id, alert_id)
+    except actions.ServiceError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
     db.commit()
     return {"message": "Alert deleted successfully"}
 

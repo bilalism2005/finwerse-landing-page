@@ -20,7 +20,7 @@ _MESSAGE_NS = uuid.UUID("5f1c9f0e-6a63-4d0e-9a52-0c4f7a1b2d33")
 def assistant_message_id(run_id: str, kind: str = "answer") -> str:
     """The id of the assistant message a run produces. Deterministic, so the `done` event's message_id (used by
     POST /chat/feedback) is exactly the id the persister stores, with no extra round trip."""
-    return str(uuid.uuid5(_MESSAGE_NS, f"{run_id}:{'choices' if kind == 'choices' else 'answer'}"))
+    return str(uuid.uuid5(_MESSAGE_NS, f"{run_id}:{'choices' if kind in ('choices', 'confirm') else 'answer'}"))
 
 
 @dataclass

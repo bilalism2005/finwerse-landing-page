@@ -7,7 +7,7 @@ REST (FastAPI). All routers mounted in `apps/api/main.py`. CORS currently open (
 ## Authentication
 
 Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
-- `get_current_user` — **required**. Used by `portfolio.py`, `alerts.py`, `analyzer.py` (impulse), `health.py` (portfolio health), and (built on `staging` 2026-12-20 behind `CHAT_V2_ENABLED`, switch off; `/chat/confirm` not yet) every `/chat/*` endpoint of the rebuilt Ask AI chatbot (see "Ask AI chatbot (rebuild)" below).
+- `get_current_user` — **required**. Used by `portfolio.py`, `alerts.py`, `analyzer.py` (impulse), `health.py` (portfolio health), and (built on `staging` 2026-12-20 behind `CHAT_V2_ENABLED`, on for the staging service only) every `/chat/*` endpoint of the rebuilt Ask AI chatbot (see "Ask AI chatbot (rebuild)" below).
 - `get_current_user_optional` — same verification, but returns `"anonymous"` instead of raising when no token is present. Used by `chatbot.py` (`/ask`, **to be superseded**, `ask-ai-chatbot.md` C21) and `sentiment.py` (`/portfolio`) so those endpoints degrade gracefully for anonymous users.
 
 **Required behaviour (spec'd 2026-12-19, not built — `spec/capabilities/login-verification.md`, which is the authority for every detail):**
@@ -66,7 +66,8 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 
 ### `PATCH /portfolio/holdings/{holding_id}` (auth required)
 **Purpose:** Partial update to a holding (quantity/avg_price/purchase_date/intended_holding_period).
-**Error cases:** `404` if not found or not owned by the caller.
+**Error cases:** `404` if not found or not owned by the caller; `400` if `quantity` or `avg_price` is sent as null.
+**Implementation note:** the holding and alert write routes are thin wrappers over the shared functions in `apps/api/services/portfolio_actions.py`, which the Ask AI actions also call (`ask-ai-chatbot.md` rule 22), so behaviour is identical on both paths, except the stricter chat-only validation (`ask-ai-chatbot.md` rule 21c) and the sell endpoint below, which keeps its own looser checks.
 
 ### `DELETE /portfolio/holdings/{holding_id}` (auth required)
 **Purpose:** Remove a holding.
@@ -77,7 +78,7 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 **Purpose:** Record a full or partial sell.
 **Request:** `{sold_quantity, sold_price, sold_date}`
 **Response:** list of 1 (full sell) or 2 (partial — original row closed, remainder split into a new `held` row) holdings.
-**Error cases:** `400` if `sold_quantity` exceeds held quantity; `404` if no matching held position.
+**Error cases:** `400` if `sold_quantity` exceeds held quantity, unchanged by the Ask AI build (a `sold_price` of 0 is still accepted here). The stricter sale checks (price above 0, date not in the future, date not before the purchase date, quantity at most the held quantity) apply to the Ask AI chat path only (`ask-ai-chatbot.md` rule 21c); `404` if no matching held position.
 
 ### `GET /portfolio/health` (auth required)
 **Purpose:** Weighted portfolio health — backs Portfolio Health screen (Feature 3).
@@ -106,7 +107,7 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 ### `POST /alerts` (auth required)
 **Purpose:** Create a threshold alert.
 **Request:** `{alert_type, stock_symbol?, score_type, timeframe, threshold_value, direction}`
-**Error cases:** `400` if `alert_type=specific_stock` and no `stock_symbol` given.
+**Error cases:** `400` if `alert_type=specific_stock` and no `stock_symbol` given; `400` for an unknown value of `alert_type`, `score_type`, `timeframe` or `direction`, and for a non-finite `threshold_value`. There is no REST endpoint to edit an alert; the Ask AI chat edits one through a service function (owner-checked; editable fields: threshold, direction, timeframe, score type; alert type and stock are not editable; a fired alert is refused with `409 alert_triggered` and never re-armed).
 
 ### `GET /alerts` (auth required)
 **Purpose:** List the user's active alerts plus alerts triggered in the last 5 days.
@@ -144,19 +145,19 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 **External call:** Groq, two-node pattern (routing → tool execution → synthesis).
 **Retirement (C21, closed 2026-12-19): no transition period.** The endpoint is removed in the same release in which the new chatbot replaces it and the app changes. An app build without the new chat then calls a route that no longer exists and receives `404`/`410` (the build returns `410 Gone` with `{"detail": "Ask AI has been updated. Please update the app."}` from a stub route if the owner wants a clean message; Assumed); the app shows its own plain message (`spec/ui.md`: "Ask AI is being updated. Please update the app to keep using it.") instead of a raw error, which only works for app versions that already contain that handling, so older builds will simply show their existing "Sorry, I encountered an error" message until updated. Until that release, the endpoint is unchanged. Its text-stream behaviour is not carried into the new contract: the new endpoint sends typed server-sent events, holds history on the server, and takes no `history` field.
 
-## Ask AI chatbot (rebuild) — Stage 1 and Stage 2a built on `staging` 2026-12-20 (switch off); `POST /chat/confirm` is Stage 3 (not built)
+## Ask AI chatbot (rebuild) — Stages 1, 2a, 2b and 3a built on `staging` 2026-12-20 (switch on for staging only)
 
-**Status.** The endpoints below marked "built" exist in `apps/api` on `staging` behind the switch `CHAT_V2_ENABLED` (default off; see "Configuration" at the end of this section). The whole `/chat` family returns `404` while the switch is off, before authentication is checked. `POST /chat/confirm` (actions) belongs to Stage 3 and does not exist yet. The old `POST /chatbot/ask` is unchanged and still in use.
+**Status.** Every endpoint below exists in `apps/api` on `staging` behind the switch `CHAT_V2_ENABLED` (default off; on for the staging service only; see "Configuration" at the end of this section). The whole `/chat` family returns `404` while the switch is off, before authentication is checked. The old `POST /chatbot/ask` is unchanged and still in use (production and the shipped app); it is removed after the app update is out (C21; owner: once the new chat is built).
 
 Design: `spec/agent.md`; behaviour: `spec/capabilities/ask-ai-chatbot.md`; log/privacy: `spec/capabilities/ask-ai-query-log.md`; tables: `spec/data.md` -> Ask AI rebuild. Path names are **Assumed** (the research fixes the behaviour and event types, not the URLs); change them here first if the owner prefers others.
 
 **Authentication (all `/chat/*` endpoints): strict login required** through `get_current_user` (`spec/capabilities/login-verification.md`; that capability must be built first). A missing or invalid token gives `401` with `{"detail": "Not authenticated"}` and `WWW-Authenticate: Bearer`; there is no anonymous mode (`ask-ai-chatbot.md` C4). The user id is always the verified token's `sub`; no request field carries a user id. A thread, message, run, pending item or action that is not the caller's returns `404` (never `403`, so existence is not revealed).
 
-**Notice gate.** Every endpoint that runs the agent (`/chat/stream`, and `/chat/confirm` once built) returns `403 {"code": "notice_required", "current_notice_version": "..."}` until the caller's `user_profiles.notice_version_accepted` equals the current notice version (`PUT /chat/consent`). Read-only list/load/delete/feedback/profile/consent endpoints work without it, so a user can always delete their data. The default notice version is `draft-1` (setting `CHAT_NOTICE_VERSION`; a proposal, the real text and version need the owner and Sai Krishna, `ask-ai-query-log.md` Q2).
+**Notice gate.** Every endpoint that runs the agent (`/chat/stream` and `/chat/confirm`) returns `403 {"code": "notice_required", "current_notice_version": "..."}` until the caller's `user_profiles.notice_version_accepted` equals the current notice version (`PUT /chat/consent`). Read-only list/load/delete/feedback/profile/consent endpoints work without it, so a user can always delete their data. The default notice version is `draft-1` (setting `CHAT_NOTICE_VERSION`; a proposal, the real text and version need the owner and Sai Krishna, `ask-ai-query-log.md` Q2).
 
 **Ids and bodies.** Every id (path, query or body) is normalised to a lower-case UUID; an id that is not a UUID gives `422`. A request body that contains `user_id` is rejected with `422` (the user is always the verified login).
 
-**Endpoint summary (as built, Stages 1 and 2a):**
+**Endpoint summary (as built, Stages 1, 2a, 2b and 3a):**
 | Endpoint | Status |
 |---|---|
 | `POST /chat/stream` (a reply to a pending question is sent inside it as `resume`) | built |
@@ -166,7 +167,7 @@ Design: `spec/agent.md`; behaviour: `spec/capabilities/ask-ai-chatbot.md`; log/p
 | `POST /chat/feedback` | built |
 | `GET /chat/profile`, `PATCH /chat/profile` | built |
 | `GET /chat/consent`, `PUT /chat/consent` | built |
-| `POST /chat/confirm` | **Stage 3 (actions), not built** |
+| `POST /chat/confirm` | built (Stage 3a) |
 
 ### `POST /chat/stream` (auth required, server-sent events)
 **Purpose:** Send a message, or answer an open question, and receive the agent's progress and answer as a stream.
@@ -218,15 +219,18 @@ There is no `history` field: history is held on the server.
 | per user write endpoints (feedback, profile, consent, delete) and `/chat/stream` attempts (`user_minute`) | 30 per minute | **proposal** |
 | read endpoints (`GET /chat/threads*`, `GET /chat/profile`, `GET /chat/consent`) (`user_minute`) | 60 per minute per user | **proposal** |
 | per user daily AI budget (`ai_budget`) | 0.50 USD per user per day, a placeholder: there is no price table yet, so `chat_runs.cost_usd` stays NULL and the budget cannot trip until costs are recorded | **proposal** |
-| per user live IndianAPI fetches | 3 per day (also a global chat-lane cap, `spec/architecture.md`); not yet used, live news is not built | C2 |
+| per user live IndianAPI fetches | 3 per day soft cap, plus a global soft cap of 4 per hour and the chat lane's 950 calls per 30-day cycle (`spec/architecture.md`); live news is built (Stage 2b) | C2 |
+| per user action proposals (`CHAT_ACTION_PROPOSALS_PER_HOUR`) | 20 per hour | **proposal** (placeholder) |
 
 A gate check that fails after the rate-limit step (for example the notice check, an unconfigured server, or a busy thread) **still counts** against the turn limits (proposal). A `429` carries a `Retry-After` header.
 
-### `POST /chat/confirm` (auth required, server-sent events) — **Stage 3 (actions), not built**
-**Purpose:** Answer a `confirm` card by a tap: execute or cancel the proposed action. A typed "yes" is the other way to confirm (C16, closed): it is sent as an ordinary `/chat/stream` message and the agent treats it as a confirmation only under the safeguards in `ask-ai-chatbot.md` rule 21a (within 15 minutes, one pending action, exactly "yes" or "confirm"); this endpoint records `confirmed_via = tapped`, the typed path records `typed`.
-**Request:** `{thread_id: UUID, pending_id: UUID, action_id: UUID, confirmation_token: string, decision: "confirm" | "cancel"}`.
-**Response `200`:** the same event stream as `/chat/stream` (`tool_status`, a short result sentence as `token`, `done`; or `error`). The action runs at most once (idempotency key); a repeat returns the stored result without re-executing.
-**Error cases:** `404` not the caller's; `410 pending_expired` (older than 15 minutes, already used, or token invalid); `422` bad shape; `429`.
+### `POST /chat/confirm` (auth required, server-sent events) — built (Stage 3a)
+**Purpose:** Answer a `confirm` card by a tap: execute or cancel the proposed action. A typed "yes" is the other way to confirm (C16, closed): it is sent as an ordinary `/chat/stream` message and the agent treats it as a confirmation only under the safeguards in `ask-ai-chatbot.md` rules 21a-21b (the single live proposal of that thread, within 15 minutes, exactly "yes" or "confirm"); this endpoint records `confirmed_via = tapped`, the typed path records `typed`. There is no `via` field in the request.
+**Request:** `{thread_id: UUID, pending_id: UUID, action_id: UUID, confirmation_token: string, decision: "confirm" | "cancel"}`. The token is delivered only in the `confirm` SSE event; only its SHA-256 hash is stored and the comparison is constant-time. The action's idempotency key equals the proposal's `pending_id`.
+**Response `200`:** the same event stream as `/chat/stream` (`tool_status`, a short result sentence as `token`, `done`; or `error`). The action runs at most once (idempotency key); a repeat returns the stored result without re-executing. The card itself is stored as a `chat_messages` row of kind `confirm`.
+**Error cases:** `404` wrong owner, thread or pending id; `410 pending_expired` (a bad token, older than 15 minutes, or already used); `422` bad shape; `429`.
+**Typed replies to a live card (via `/chat/stream`):** "no" or "cancel" cancels the card and replies "OK, nothing was changed."; any other typed text drops the card and is processed as a new message.
+**Known limit:** the token is not stored, so a card cannot be tapped again after an app restart (typing yes still works while the proposal is live); a re-issue endpoint is an open item.
 
 ### `GET /chat/threads` (auth required)
 **Purpose:** List the caller's threads, newest activity first.
@@ -240,7 +244,7 @@ A gate check that fails after the rate-limit step (for example the notice check,
 **Error cases:** `404`.
 
 ### `DELETE /chat/threads/{thread_id}` (auth required), `DELETE /chat/threads` and `DELETE /chat/data` (alias of `DELETE /chat/threads`)
-**Purpose:** Delete-my-chat: one thread, or all of the caller's data (`ask-ai-query-log.md` rule 9; owner confirmed 2026-12-20). Removes the chats, their messages, the feedback content, summary, entity memory and checkpoints, and **redacts** the matching `chat_runs` rows: `query_text`, `answer_text`, `entities`, `interrupt` and `gaps` are nulled, `user_id` and `thread_id` are set NULL and `content_deleted_at` is set. A counts-only pseudonymous row remains (its legal status is an open question, `ask-ai-query-log.md` Q6). The notice and consent record in `user_profiles` is **kept** (proof of consent). Takes effect immediately.
+**Purpose:** Delete-my-chat: one thread, or all of the caller's data (`ask-ai-query-log.md` rule 9; owner confirmed 2026-12-20). Removes the chats, their messages, the feedback content, summary, entity memory and checkpoints, and **redacts** the matching `chat_runs` rows: `query_text`, `answer_text`, `entities`, `interrupt` and `gaps` are nulled, `user_id` and `thread_id` are set NULL and `content_deleted_at` is set. A counts-only pseudonymous row remains (its legal status is an open question, `ask-ai-query-log.md` Q6). The user's `chat_actions` rows keep the audit row but have `params`, `summary` and `result` nulled (Stage 3a default, pending owner and legal confirmation, `ask-ai-query-log.md` Q1). The notice and consent record in `user_profiles` is **kept** (proof of consent). Takes effect immediately.
 **Failed first turns:** a turn that failed before its thread was created leaves a `chat_runs` row with `thread_id` set and no `chat_threads` row (an orphan id). Delete-all covers these rows. `DELETE /chat/threads/{id}` for such an orphan id (a run of the caller's with no thread row) redacts it and returns `204`.
 **Response:** `204`, returned only after the deletion has committed. **Error cases:** `404` (single thread not the caller's and no run of the caller's with that id); `409 thread_busy` if a turn is running on the thread (single) or on any of the caller's threads (delete-all). Idempotency: a second delete of the same thread is `404`.
 **Not built:** a separate delete-account path (the trigger is open, `ask-ai-query-log.md` Q12).
@@ -253,7 +257,7 @@ A gate check that fails after the rate-limit step (for example the notice check,
 ### `GET /chat/profile`, `PATCH /chat/profile` (auth required)
 **Purpose:** Show and edit what the agent remembers about the user's preferences.
 **`GET` response:** `{usual_horizon: "short"|"medium"|"long"|null, risk_comfort: "low"|"moderate"|"high"|null, watchlist: [symbol], language: "en", setting_sources: {...}}`.
-**`PATCH` request:** any subset of `usual_horizon`, `risk_comfort`, `watchlist` (each symbol must exist in `symbol_mapping`; max 50, Assumed), `language` (only `en` in v1). A value set here is recorded with source `user_edited`.
+**`PATCH` request:** any subset of `usual_horizon`, `risk_comfort`, `watchlist` (each symbol must exist in `symbol_mapping`; max 50, Assumed), `language` (only `en` in v1). A value set here is recorded with source `user_edited`; a value the agent wrote from a first-person statement in chat carries source `stated_in_chat` (questions and hypotheticals write nothing; no confirmation card, `ask-ai-chatbot.md` rule 27).
 
 ### `GET /chat/consent`, `PUT /chat/consent` (auth required)
 **Purpose:** The notice and the separate consent for improvement use (`ask-ai-query-log.md`).
@@ -271,6 +275,8 @@ A reply to a pending question is sent as `resume` in `/chat/stream`; there is no
 | `CHECKPOINT_DATABASE_URL` | **secret** | the checkpointer's connection: a session connection on port 5432, never the 6543 transaction pooler; falls back to `DATABASE_URL` only if that is not a transaction pooler |
 | `REDIS_URL` or `KEY_VALUE_URL` | **secret** | Render Key Value connection (cache, rate-limit counters) |
 | `CHAT_QUERY_LOG_ENABLED` | setting, default off | the query log; stays off until the notice and consent screen ship |
+| `CHAT_ACTION_PROPOSALS_PER_HOUR` | setting, default 20 (placeholder) | per-user action proposals per hour |
+| `BATCH_INDIANAPI_CYCLE_CAP` | setting, default 9,500 | the batch's IndianAPI cap per cycle; set 8,550 on the news cron when the chat opens to real users (the API logs a warning while the chat is on and the cap is above 8,550) |
 | `CHAT_PSEUDO_SECRET` (also reads `ANALYTICS_PSEUDONYM_KEY`) | **secret** | pseudonymisation key; no default, logging fails closed without it |
 | `CHAT_NOTICE_VERSION` | setting | current notice version, default `draft-1` |
 | `CHAT_DAILY_AI_BUDGET_USD`, `CHAT_COST_PER_1K_IN_USD`, `CHAT_COST_PER_1K_OUT_USD` | settings | daily AI budget (placeholder 0.50) and the cost price table (not yet filled) |

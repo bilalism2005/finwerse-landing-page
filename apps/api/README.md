@@ -134,6 +134,22 @@ venv/Scripts/python.exe verify_chat_tools.py
 
 Exit code 1 on any failure; prints `ALL CHECKS PASSED`. It also runs the whole fixed question set (`agent_testing/question_set.json`, a growing fixed set of about 50 planned) against the fakes. It cannot prove real Angel One, IndianAPI, Postgres or Redis behaviour; the owner runs the live smoke tests.
 
+### Ask AI Stage 3a: actions with confirmation (switch still off)
+
+- **Planner** (`agent/actions.py`): code only. The model never writes; parameters (stock, quantity, price, date, alert condition) are read from the user's own message and answers, validated, and shown on a confirmation card (`confirm` event). Missing fields are asked with the existing `choices` pause.
+- **`ActionService`** (`agent/action_service.py`): `chat_actions` audit rows (propose, decide, cancel) and the only place a write is executed, through `services/portfolio_actions.py` (the REST routes' own code, moved there unchanged), inside one transaction with a savepoint.
+- **`POST /chat/confirm`** (`routers/chat.py`): body `{thread_id, pending_id, action_id, confirmation_token, decision}`; a typed "yes" arrives through `/chat/stream` and is handled by the graph.
+- New alert-edit function `edit_alert` (active alerts only; a fired alert is not re-armed).
+
+New environment variable name: `CHAT_ACTION_PROPOSALS_PER_HOUR` (optional, default 20).
+
+```bash
+# working directory: apps/api
+venv/Scripts/python.exe verify_chat_actions.py
+```
+
+Exit code 1 on any failure; prints `ALL CHECKS PASSED`. Fake models, an in-memory fake session with real savepoint/rollback semantics, no network, no database. It cannot prove PostgreSQL row locks, CHECK constraints or two taps at the same instant; the owner runs the live smoke test.
+
 ## Notes
 - The app's `startup_event` starts the background scheduler. In production use the cron trigger; locally the batch only runs once at 10:15 UTC unless you call `seed_and_run.py`.
 - `scratch/` and the `test_*.py` / `verify_*.py` scripts are developer probes — safe to ignore for normal operation.

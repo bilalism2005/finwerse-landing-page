@@ -164,6 +164,14 @@ HOLDINGS: Dict[str, List[Dict[str, Any]]] = {
 }
 
 
+# Alerts the fake repository returns (the action branch's "which alert?" list); the keys mirror SqlRepository.alerts.
+ALERTS: Dict[str, List[Dict[str, Any]]] = {
+    "u_single": [{"id": "a1", "alert_type": "specific_stock", "symbol": "TCS", "score_type": "overall", "timeframe": "medium", "threshold": 70.0, "direction": "above", "status": "active"}],
+    "u_many": [{"id": "a2", "alert_type": "specific_stock", "symbol": "INFY", "score_type": "technical", "timeframe": "short", "threshold": 40.0, "direction": "below", "status": "active"},
+               {"id": "a3", "alert_type": "universe_wide", "symbol": None, "score_type": "overall", "timeframe": "long", "threshold": 90.0, "direction": "above", "status": "active"}],
+}
+
+
 class FakeRepository:
     """In-memory Repository. `delay` makes every read sleep (to prove parallel tools overlap);
     `fail` makes the named methods raise; `calls` records (method, thread name)."""
@@ -274,6 +282,9 @@ class FakeRepository:
 
     def holdings(self, user_id, status="held"):
         return self._run("holdings", lambda: [dict(h) for h in self._holdings.get(user_id, []) if h["status"] == status])
+
+    def alerts(self, user_id):
+        return self._run("alerts", lambda: [dict(a) for a in ALERTS.get(user_id, [])])
 
     def review_flags(self, symbol):
         return self._run("review_flags", lambda: dict(self.world[symbol].review) if symbol in self.world else {"quarantined": 0, "pending_rescore": 0})

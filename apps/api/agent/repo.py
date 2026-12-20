@@ -39,6 +39,7 @@ class Repository(Protocol):
     def news(self, symbol: str, n: int = 3) -> List[Dict[str, Any]]: ...
     def filings(self, symbol: str, n: int = 2) -> List[Dict[str, Any]]: ...
     def holdings(self, user_id: str, status: str = "held") -> List[Dict[str, Any]]: ...
+    def alerts(self, user_id: str) -> List[Dict[str, Any]]: ...
     def review_flags(self, symbol: str) -> Dict[str, int]: ...
     def portfolio_health(self, user_id: str, timeframe: str) -> Dict[str, Any]: ...
     def top_scores(self, horizon: str, limit: int, pool: int) -> List[Dict[str, Any]]: ...
@@ -185,6 +186,17 @@ class SqlRepository:
             return [{"id": str(r.id), "symbol": r.stock_symbol, "quantity": r.quantity, "avg_price": r.avg_price,
                      "purchase_date": r.purchase_date, "period": r.intended_holding_period, "status": r.status,
                      "sold_quantity": r.sold_quantity, "sold_date": r.sold_date, "sold_price": r.sold_price} for r in rows]
+        return self._q(run)
+
+    def alerts(self, user_id):
+        """The caller's own alerts (active and triggered), for the action branch's "which alert?" list. Read only."""
+        import models
+        A = models.Alert
+
+        def run(db):
+            rows = db.query(A).filter(A.user_id == user_id).all()
+            return [{"id": str(r.id), "alert_type": r.alert_type, "symbol": r.stock_symbol, "score_type": r.score_type, "timeframe": r.timeframe,
+                     "threshold": r.threshold_value, "direction": r.direction, "status": r.status or "active"} for r in rows]
         return self._q(run)
 
     def review_flags(self, symbol):

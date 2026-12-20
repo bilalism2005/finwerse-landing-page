@@ -576,7 +576,7 @@ Auth group (`(auth)/login` — **added to the redesign 2026-08-25**, full spec b
 
 **Purpose:** Let the user ask free-text questions about a stock, their portfolio, technical indicators, fundamentals, news/Twitter sentiment, or NSE filings, and get a streamed plain-English answer — also the landing point for Portfolio Health's Bottleneck Report handoff. Same underlying feature (Feature 4, Ask AI Chatbot; full agent design in `spec/agent.md`); see `spec/capabilities/ask-ai-chatbot.md`.
 
-> **Superseded in part by "Ask AI rebuild — mobile changes" below (spec'd 2026-12-19, not built).** When the rebuild ships, the data source, the 500-character limit, the plain-text response rendering (item 6), the clear-history button, the loading indicator copy and the in-thread error handling described in this redesign are replaced as stated there. Until then this section describes the shipped screen.
+> **Superseded in part by "Ask AI rebuild — mobile changes" below (spec'd 2026-12-19; v2 screen built behind `EXPO_PUBLIC_CHAT_V2`, default off).** When the flag is turned on, the data source, the 500-character limit, the plain-text response rendering (item 6), the clear-history button, the loading indicator copy and the in-thread error handling described in this redesign are replaced as stated there. Until then this section describes the shipped screen.
 
 **Data source — unchanged, no new wiring:** `POST /chatbot/ask` (`spec/api.md`) via `useChatStore.sendMessage`. Presentation-only redesign — does not touch the request/response contract and does not resolve the already-tracked "no markdown rendering" known gap (`spec/ui.md`'s mobile screens table, above) — that gap is unaffected by this restyle.
 
@@ -605,7 +605,9 @@ Auth group (`(auth)/login` — **added to the redesign 2026-08-25**, full spec b
 - [ ] The Bottleneck Report handoff from the Health tab (auto-sent prompt via `sendMessage`) still lands correctly in this screen's message thread.
 - [ ] All 4 states (empty, populated, streaming, in-thread error) render distinctly and are reachable via a real interaction.
 
-### Ask AI rebuild — mobile changes (spec'd 2026-12-19, not built; `apps/mobile` only)
+### Ask AI rebuild — mobile changes (spec'd 2026-12-19; v2 screen built on `staging` 2026-12-20 behind `EXPO_PUBLIC_CHAT_V2`, default off; `apps/mobile` only)
+
+**Build status (2026-12-20).** Built behind the flag `EXPO_PUBLIC_CHAT_V2` (default off; with the flag off the current screen and `POST /chatbot/ask` are unchanged). Built: the SSE client through `expo/fetch` (still **unverified on a device for SDK 57**), the notice and consent gate (the notice text is a placeholder draft for owner and legal review), choice chips, the confirm card (destructive confirms use the Negative style), feedback, the threads list, delete-my-chats (a `404` on delete counts as success), screen-reader announcements for new messages, and link domains shown. **Not done:** device testing, flipping the flag, owner review of the notice text, removal of the old screen path after the app update is out (owner decision: remove once the new one is built). Items below are the design; where this paragraph and an item differ, this paragraph states what is built.
 
 **Purpose:** change the Ask AI screen (`chat.tsx`) to work with the rebuilt agent (`spec/agent.md`, `spec/capabilities/ask-ai-chatbot.md`) and its contract (`spec/api.md` -> "Ask AI chatbot (rebuild)"). `apps/web` is not touched (it stays a static prototype, `spec/roadmap.md`). Follow `harness/patterns/ui-ux.md` and the existing Design System in this file (tokens by **role name**: Text primary/secondary/tertiary, elevated surface, secondary surface, accent, Positive/Negative/Warning, divider; the hex values quoted in the Ask AI redesign above predate the 2026-08-25 palette replacement and are not repeated here). No new ad hoc colours or sizes. `/design-review` applies to the build.
 

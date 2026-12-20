@@ -28,6 +28,7 @@ Lets a user set score-threshold alerts (universe-wide, specific-stock, or portfo
 | Expo Push API | notification delivery | Logged and swallowed — **the alert is still marked `triggered` in the DB even if the push notification itself fails to send**, so a delivery failure is currently silent to the user (no retry, no user-visible indicator) |
 
 ## Business Rules
+- Alerts are created, deleted and (from the Ask AI chat only) edited through shared service functions in `apps/api/services/portfolio_actions.py`; the REST routes are thin wrappers. An unknown `alert_type`, `score_type`, `timeframe` or `direction` and a non-finite `threshold_value` are rejected with `400`. The chat's alert edit is owner-checked, can change threshold, direction, timeframe or score type only (not the alert's type or stock), and refuses a fired alert with `409 alert_triggered`, never re-arming it; there is no REST edit endpoint. Chat-only validation (`ask-ai-chatbot.md` rule 21c): threshold within -100..100 and the alert's stock must exist in `symbol_mapping`
 - Multiple alerts allowed on the same stock simultaneously
 - Fires exactly once when the threshold condition is first met — never re-evaluated or re-fired after that; watching the same condition again requires creating a new alert
 - Triggered alerts remain on the Alerts page for exactly 5 days from the trigger date, then hidden from the active view (not deleted from the DB — hidden only)

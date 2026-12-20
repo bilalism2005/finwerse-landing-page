@@ -53,8 +53,9 @@ class TurnHandle:
 
 
 class ChatRuntime:
-    def __init__(self, agent: Agent, gate: ChatGate, persister: Any, clock=lambda: datetime.now(timezone.utc)):
+    def __init__(self, agent: Agent, gate: ChatGate, persister: Any, clock=lambda: datetime.now(timezone.utc), actions: Any = None):
         self.agent, self.gate, self.persister, self._clock = agent, gate, persister, clock
+        self.actions = actions                      # ActionService: the only place a confirmed action is executed (POST /chat/confirm)
         self._tasks: Set[asyncio.Task] = set()
 
     # ------------------------------------------------------------------ replay (no agent, nothing written)
@@ -62,6 +63,12 @@ class ChatRuntime:
         q: asyncio.Queue = asyncio.Queue()
         seq = iter(range(1, 10_000))
         thread_id, run_id = stored["thread_id"], stored["run_id"]
+        if stored.get("kind") == "confirm":
+            for piece in events.chunk_text(stored.get("content") or ""):      # the one-time token is not stored, so only the text is replayed
+                q.put_nowait(events.stamp(events.token(piece), next(seq)))
+            q.put_nowait(events.stamp(events.done(run_id, thread_id, stored["message_id"], "asked", None), next(seq)))
+            q.put_nowait(None)
+            return TurnHandle(thread_id, run_id, q)
         if stored.get("kind") == "choices" and stored.get("payload"):
             q.put_nowait(events.stamp(events.choices({**stored["payload"]}), next(seq)))
             outcome = "asked"
@@ -70,6 +77,16 @@ class ChatRuntime:
                 q.put_nowait(events.stamp(events.token(piece), next(seq)))
             outcome = "answered"
         q.put_nowait(events.stamp(events.done(run_id, thread_id, stored["message_id"], outcome, None), next(seq)))
+        q.put_nowait(None)
+        return TurnHandle(thread_id, run_id, q)
+
+    def decision_stream(self, thread_id: str, run_id: str, text: str, outcome: str, message_id: str) -> TurnHandle:
+        """The answer to a tap on a confirmation card: the result sentence as tokens, then done. No agent runs."""
+        q: asyncio.Queue = asyncio.Queue()
+        seq = iter(range(1, 10_000))
+        for piece in events.chunk_text(text):
+            q.put_nowait(events.stamp(events.token(piece), next(seq)))
+        q.put_nowait(events.stamp(events.done(run_id, thread_id, message_id, outcome, None), next(seq)))
         q.put_nowait(None)
         return TurnHandle(thread_id, run_id, q)
 
@@ -134,7 +151,12 @@ class ChatRuntime:
         except Exception as e:   # noqa: BLE001
             logger.warning("state read failed (%s)", type(e).__name__)
         run_id = (terminal.data.get("run_id") if terminal and terminal.event == "done" else None) or req.run_id
-        if terminal is not None and terminal.event == "done" and terminal.data.get("outcome") == "asked":
+        if terminal is not None and terminal.event == "done" and terminal.data.get("outcome") == "asked" and any(e.event == "confirm" for e in seen):
+            cf = next(e for e in reversed(seen) if e.event == "confirm")
+            payload = {k: v for k, v in cf.data.items() if k not in ("seq", "confirmation_token")}      # the token is never stored
+            await self._safe_persist({**self._base_record(req, values, run_id), "kind": "confirm", "outcome": "asked",
+                                      "answer": payload.get("summary") or "Please confirm.", "payload": payload, "interrupt": None})
+        elif terminal is not None and terminal.event == "done" and terminal.data.get("outcome") == "asked":
             ch = next((e for e in reversed(seen) if e.event == "choices"), None)
             if ch is not None:
                 payload = {k: v for k, v in ch.data.items() if k != "seq"}
@@ -210,11 +232,13 @@ def get_runtime() -> ChatRuntime:
         from .live_quote import AngelQuoteClient
         from .live_support import CircuitBreaker, build_value_cache
         from .llm import default_models
+        from .action_service import ActionService
         from .pg_store import PostgresContextStore, PostgresPersister, PostgresWriteBackQueue
         from .repo import SqlRepository
         from .summary import Summarizer
 
         repo = SqlRepository()
+        actions = ActionService()
         persister = PostgresPersister()
         limiter = build_limiter()                       # one limiter: the gate's counters and the live lanes' buckets share Key Value
         cache = build_value_cache(limiter)              # quote and news caches, breaker state: Key Value, else in this process
@@ -224,8 +248,8 @@ def get_runtime() -> ChatRuntime:
                          store=store, persister=persister, queue=PostgresWriteBackQueue(), twitter=TwitterApiClient(),
                          live_quote=AngelQuoteClient(repo.angel_token, cache, limiter, CircuitBreaker("angel_one", cache), batch_running=repo.batch_running_today),
                          live_news=IndianApiNewsClient(SqlChatLaneStore(), cache, limiter, CircuitBreaker("indianapi", cache)),
-                         summarizer=Summarizer(models.summary, store))
+                         summarizer=Summarizer(models.summary, store), actions=actions)
         agent = Agent(deps, make_lazy_saver(LazyPostgresCheckpointer()))
         gate = ChatGate(DataAdapter(ChatService()), limiter, peek=agent.peek)
-        _runtime = ChatRuntime(agent, gate, persister)
+        _runtime = ChatRuntime(agent, gate, persister, actions=actions)
     return _runtime

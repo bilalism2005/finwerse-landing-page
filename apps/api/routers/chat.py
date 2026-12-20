@@ -3,7 +3,7 @@ off, every route here answers 404 and nothing changes in production. Every route
 (`auth.get_current_user`); the user id is the verified token's `sub`, never a request field. The old
 `/chatbot/ask` endpoint is untouched and stays until the app step replaces it.
 
-Not built here (later stages): `POST /chat/confirm` (actions, Stage 3).
+`POST /chat/confirm` (Stage 3a, actions) is below; its only writer is `agent.action_service.ActionService.decide`.
 """
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 import auth
 from agent import chat_config
+from agent.action_service import ActionRequestError, result_message_id
 from agent.chat_gate import Admission
 from agent.ids import normalise_uuid
 from agent.chat_runtime import ChatRuntime, TurnHandle, get_runtime, missing_configuration
@@ -70,6 +71,14 @@ class StreamBody(_Strict):
     thread_id: Optional[str] = None
     client_message_id: Optional[str] = None
     resume: Optional[ResumeBody] = None
+
+
+class ConfirmBody(_Strict):
+    thread_id: str
+    pending_id: str
+    action_id: str
+    confirmation_token: str
+    decision: str
 
 
 class FeedbackBody(_Strict):
@@ -204,6 +213,48 @@ async def stream(request: Request, user_id: str = Depends(auth.get_current_user)
         await rt.gate.release(adm)
         return _json(500, {"code": "internal", "message": "Something went wrong. Please try again."})
     headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "X-Thread-Id": handle.thread_id, "X-Run-Id": handle.run_id}
+    return StreamingResponse(handle.frames(), media_type="text/event-stream", headers=headers)
+
+
+# ------------------------------------------------------------------------------------------ POST /chat/confirm
+@router.post("/confirm")
+async def confirm(request: Request, user_id: str = Depends(auth.get_current_user)):
+    """Answer a confirmation card by a tap (spec/api.md). The ONLY way a write happens from the chat besides a safeguarded typed
+    "yes" in the stream. Records confirmed_via='tapped'. 404 not the caller's; 410 expired, used or wrong token; 422 bad shape."""
+    bad, data = await _read_json(request)
+    if bad is not None:
+        return bad
+    try:
+        body = ConfirmBody.model_validate(data)          # unknown fields (including `via` and `user_id`) are 422
+    except ValidationError:
+        return _invalid()
+    thread_id, pending_id, action_id = normalise_uuid(body.thread_id), normalise_uuid(body.pending_id), normalise_uuid(body.action_id)
+    if thread_id is None or pending_id is None or action_id is None or body.decision not in ("confirm", "cancel") or not (1 <= len(body.confirmation_token) <= 200):
+        return _invalid("The request is not valid.")
+    rt = _runtime_factory()
+    if rt.actions is None:
+        return _json(503, {"code": "not_configured", "message": "Ask AI is not available right now."})
+    try:
+        adm: Admission = await rt.gate.admit_confirm(user_id, thread_id)
+    except Exception as e:   # noqa: BLE001
+        logger.error("confirm gate failed: %s", type(e).__name__)
+        return _internal()
+    if not adm.ok:
+        return _json(adm.status, adm.body, adm.headers)
+    try:
+        dec = await asyncio.to_thread(rt.actions.decide, user_id, thread_id, pending_id, action_id, body.confirmation_token, body.decision, "tapped")
+        if not dec.replay:
+            await asyncio.to_thread(rt.actions.post_result_message, user_id, thread_id, action_id, dec.text)
+    except ActionRequestError as e:
+        return _json(e.status, {"code": e.code, "message": e.message})
+    except Exception as e:   # noqa: BLE001
+        logger.error("confirm failed: %s", type(e).__name__)
+        return _internal()
+    finally:
+        await rt.gate.release(adm)
+    outcome = {"executed": "answered", "cancelled": "cancelled"}.get(dec.status, "partial")
+    handle = rt.decision_stream(thread_id, dec.run_id or action_id, dec.text, outcome, result_message_id(action_id))
+    headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "X-Thread-Id": thread_id, "X-Run-Id": handle.run_id}
     return StreamingResponse(handle.frames(), media_type="text/event-stream", headers=headers)
 
 

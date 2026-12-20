@@ -19,7 +19,7 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from . import calc, config, events, prompts, router as router_mod, templates
+from . import actions as actions_mod, calc, config, events, prompts, router as router_mod, templates
 from .cards import CardLibrary
 from .facts import build_facts, merge_facts
 from .fallbacks import FallbackEnv, needs_fallback, run_fallbacks
@@ -63,6 +63,11 @@ class AgentState(TypedDict, total=False):
     horizon: Optional[Dict[str, Any]]
     slots: Dict[str, Any]
     flags: Dict[str, Any]
+    # action branch (Stage 3a): the draft lives in state, the confirmation token never does (only its hash is stored, in chat_actions)
+    action_draft: Optional[Dict[str, Any]]
+    action_answer: Optional[Dict[str, Any]]
+    action_text: str
+    action_outcome: str
     # pause
     pending: Optional[Dict[str, Any]]
     resolved_answer: Optional[Dict[str, Any]]
@@ -160,6 +165,7 @@ class AgentDeps:
     loop_policy: Optional[Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]] = None   # test/extension hook
     ai_planner: Optional[Callable[..., Any]] = None                                      # open questions: later stage
     summarizer: Any = None            # agent.summary.Summarizer: the rolling summary after persist (None = off)
+    actions: Any = None               # agent.action_service.ActionService (None = actions off: the old 'not available yet' reply)
     profile_store: Any = None         # writes user_profiles from what the user states in the chat (None = the context store, if it can)
 
     def __post_init__(self) -> None:
@@ -208,6 +214,7 @@ def _fresh_turn() -> Dict[str, Any]:
         "compose_failed": False, "safe_template_used": False, "models_used": [], "pending": None,
         "resolved_answer": None, "pause_resolution": None, "fixed": None, "route_kind": "", "mentions": [],
         "terminal_error": None, "outcome": "", "final_text": "", "trace": [],
+        "action_draft": None, "action_answer": None, "action_text": "", "action_outcome": "",
     }
 
 
@@ -317,7 +324,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         if "out_of_scope" in intents:
             kind, fixed = "out_of_scope", {"text": templates.fixed_out_of_scope(message), "outcome": "declined"}
         elif "action" in intents:
-            kind, fixed = "action", {"text": templates.ACTION_NOT_YET, "outcome": "declined"}
+            if deps.actions is None:
+                kind, fixed = "action", {"text": templates.ACTION_NOT_YET, "outcome": "declined"}
+            else:
+                kind = "action_flow"
         elif "education" in intents:
             kind = "education"
         else:
@@ -342,6 +352,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             return "answer_fixed"
         if kind == "education":
             return "education"
+        if kind == "action_flow":
+            return "propose_action"
         return "resolve_entities"
 
     # ============================================================ education branch (stub: card text, no model)
@@ -370,6 +382,62 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
     async def answer_fixed(state: AgentState) -> Dict[str, Any]:
         fx = state.get("fixed") or {"text": templates.CLARIFY, "outcome": "asked"}
         return {"draft": _with_prefix(state, fx["text"], skip_guarantee=True), "outcome": fx["outcome"]}
+
+    # ============================================================ action branch: propose (code only; the model writes nothing)
+    @traced("propose_action")
+    async def propose_action(state: AgentState) -> Dict[str, Any]:
+        uid = state["user_id"]
+        resolver = await deps.resolver.get()
+        held, alert_rows = await asyncio.gather(asyncio.to_thread(deps.repo.holdings, uid, "held"), asyncio.to_thread(deps.repo.alerts, uid), return_exceptions=True)
+        if isinstance(held, Exception) or isinstance(alert_rows, Exception):
+            logger.warning("propose_action: read failed")
+            return {"action_text": "I could not read your holdings and alerts just now, so I have not changed anything. Please try again.", "action_outcome": "partial",
+                    "action_draft": None, "action_answer": None, "pending": None}
+
+        def review(symbol: str) -> bool:
+            return any((deps.repo.review_flags(symbol) or {}).values())
+
+        planner = actions_mod.ActionPlanner(resolver, held, alert_rows, actions_mod.ist_today(_now(deps)), review)
+        draft, ans = state.get("action_draft"), state.get("action_answer")
+        if draft and ans:
+            res, draft = await asyncio.to_thread(planner.answer, draft, ans.get("text") or "", ans.get("option_id"))
+        elif draft:
+            res, draft = await asyncio.to_thread(planner.answer, draft, "", None)
+        else:
+            res, draft = await asyncio.to_thread(planner.start, state["message"])
+        protected = planner.protected() + [resolver.display(s) for s in (draft or {}).get("offered_symbols", [])]
+        if isinstance(res, actions_mod.Reply):
+            text = actions_mod.clean_text(res.text, protected) or "I have not changed anything."
+            return {"action_text": text, "action_outcome": res.outcome, "action_draft": None, "action_answer": None, "pending": None,
+                    "pause_resolution": "cancelled" if res.outcome == "cancelled" else state.get("pause_resolution")}
+        if isinstance(res, actions_mod.Ask):
+            prompt = actions_mod.clean_text(res.prompt, protected) or "Please tell me more."
+            pend = make_pending(deps, res.kind, prompt, res.options, res.allow_free_text, "propose_action")
+            pend["slot"] = res.slot
+            return {"pending": pend, "action_draft": draft, "action_answer": None}
+        # Ready: record the proposal, show the card. NOTHING is written to the user's data here.
+        pending_id = str(uuid.uuid4())
+        token = actions_mod.new_token()
+        expires = _now(deps) + timedelta(minutes=config.PENDING_EXPIRY_MINUTES)
+        try:
+            action_id = await asyncio.to_thread(deps.actions.propose, uid, state["thread_id"], state.get("run_id"), res.action_type, res.params,
+                                                res.summary, pending_id, actions_mod.hash_token(token), expires)
+        except Exception as e:   # noqa: BLE001
+            code = getattr(e, "code", "")
+            logger.warning("propose failed (%s)", type(e).__name__)
+            text = getattr(e, "message", None) if code == "action_limit" else "I could not prepare that change just now, so I have not changed anything. Please try again."
+            return {"action_text": text, "action_outcome": "declined", "action_draft": None, "action_answer": None, "pending": None}
+        _emit(events.confirm(pending_id, action_id, token, res.summary, res.fields, expires.isoformat()))
+        pend = {"pending_id": pending_id, "kind": "confirm", "prompt": res.summary, "options": [], "allow_free_text": True, "resume_at": "execute_action",
+                "action_id": action_id, "expires_at": expires.isoformat(), "summary": res.summary, "fields": res.fields}
+        return {"pending": pend, "action_draft": None, "action_answer": None, "outcome": "asked"}
+
+    @traced("action_reply")
+    async def action_reply(state: AgentState) -> Dict[str, Any]:
+        """A result, a cancellation or a refusal of the action branch: code-written text, checked for banned wording, no verifier
+        (its numbers are the user's own and the stored holding's, not facts of a data tool)."""
+        text = state.get("action_text") or "I have not changed anything."
+        return {"draft": text, "outcome": state.get("action_outcome") or "answered", "safe_template_used": False}
 
     # ============================================================ 4 resolve_entities
     @traced("resolve_entities")
@@ -533,6 +601,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         typed = bool(value.get("typed"))
         expired = now > datetime.fromisoformat(p["expires_at"])
         wrong_id = value.get("pending_id") not in (None, p["pending_id"])
+        if p.get("resume_at") == "execute_action":
+            return await _resolve_confirm(state, p, value, typed, expired, trace)
+        if p.get("resume_at") == "propose_action":
+            return await _resolve_action_slot(state, p, value, typed, expired, wrong_id, trace)
         if expired or wrong_id:
             if typed and expired:
                 return _drop(state, value, "expired", trace)
@@ -575,6 +647,45 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             out["resolved_answer"] = {"symbols": symbols}
         return out
 
+    async def _resolve_confirm(state: AgentState, p: Dict[str, Any], value: Dict[str, Any], typed: bool, expired: bool, trace: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """A message typed while a confirmation card is open. Only exactly "yes" / "confirm" inside the window confirms (rule 21a); a tap is
+        answered at /chat/confirm, never here. Anything else drops the card (the action is cancelled) and runs as a new message."""
+        uid, text = state["user_id"], (value.get("text") or "").strip()
+        if not typed:
+            return {"pending": None, "pause_resolution": "dropped", "outcome": "refused", "trace": trace,
+                    "terminal_error": {"code": "invalid_request", "message": "Confirm or cancel this change with the buttons on the card.", "retryable": False}}
+        if expired:
+            await asyncio.to_thread(deps.actions.cancel_open, uid, p["action_id"], "expired")
+            return _drop(state, value, "expired", trace)
+        if actions_mod.is_typed_confirm(text):
+            try:
+                dec = await asyncio.to_thread(deps.actions.decide, uid, state["thread_id"], p["pending_id"], p["action_id"], None, "confirm", "typed")
+            except Exception as e:   # noqa: BLE001  -- not live any more (already used, replaced): treat the typed word as a new message
+                if getattr(e, "status", None) == 410 or getattr(e, "status", None) == 404:
+                    return _drop(state, value, "dropped", trace)
+                logger.error("typed confirm failed: %s", type(e).__name__)
+                return {"pending": None, "pause_resolution": "answered", "trace": trace, "action_text": "I could not make that change just now. Nothing was changed.",
+                        "action_outcome": "partial"}
+            return {"pending": None, "pause_resolution": "answered", "trace": trace, "action_text": dec.text,
+                    "action_outcome": "answered" if dec.status == "executed" else "partial"}
+        await asyncio.to_thread(deps.actions.cancel_open, uid, p["action_id"], "dropped")
+        if actions_mod.is_cancel_reply(text):        # 'no' / 'cancel' / 'never mind': answer directly, no new turn, no model
+            return {"pending": None, "pause_resolution": "cancelled", "trace": trace, "action_text": actions_mod.CANCEL_TYPED_SENTENCE, "action_outcome": "cancelled"}
+        return _drop(state, value, "dropped", trace)
+
+    async def _resolve_action_slot(state: AgentState, p: Dict[str, Any], value: Dict[str, Any], typed: bool, expired: bool, wrong_id: bool,
+                                   trace: List[Dict[str, Any]]) -> Dict[str, Any]:
+        text = (value.get("text") or "").strip()
+        if expired or wrong_id:
+            if typed and expired:
+                return _drop(state, value, "expired", trace)
+            return {"pending": None, "pause_resolution": "expired", "outcome": "expired", "trace": trace,
+                    "terminal_error": {"code": "pending_expired", "message": "That question has expired. Please ask again.", "retryable": False}}
+        option_id = value.get("option_id")
+        if typed and text and not actions_mod.is_cancel_word(text) and len(text.split()) > 3 and router_mod.keyword_route(text).intents:
+            return _drop(state, value, "dropped", trace)         # an unrelated new request, not an answer
+        return {"pending": None, "pause_resolution": "answered", "action_answer": {"text": text, "option_id": option_id}, "trace": trace}
+
     def _drop(state: AgentState, value: Dict[str, Any], why: str, trace: List[Dict[str, Any]]) -> Dict[str, Any]:
         """An unrelated (or too-late) typed message: forget the open question and run it as a new turn."""
         return {"pending": None, "pause_resolution": why, "message": (value.get("text") or "").strip(), "trace": trace,
@@ -602,6 +713,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             return "gate"
         if state.get("pending"):
             return "ask_user"
+        if state.get("action_text"):
+            return "action_reply"
+        if state.get("action_answer"):
+            return "propose_action"
         ra = state.get("resolved_answer")
         if ra:
             return "resolve_entities"
@@ -942,6 +1057,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
     g.add_node("intent_router", intent_router)
     g.add_node("education", education)
     g.add_node("answer_fixed", answer_fixed)
+    g.add_node("propose_action", propose_action)
+    g.add_node("action_reply", action_reply)
     g.add_node("resolve_entities", resolve_entities)
     g.add_node("slot_check", slot_check)
     g.add_node("ask_user", ask_user)
@@ -958,12 +1075,15 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
     g.add_edge(START, "gate")
     g.add_conditional_edges("gate", lambda s: END if s.get("refusal") else "load_context", {END: END, "load_context": "load_context"})
     g.add_edge("load_context", "intent_router")
-    g.add_conditional_edges("intent_router", after_router, {"answer_fixed": "answer_fixed", "education": "education", "resolve_entities": "resolve_entities"})
+    g.add_conditional_edges("intent_router", after_router, {"answer_fixed": "answer_fixed", "education": "education", "resolve_entities": "resolve_entities", "propose_action": "propose_action"})
+    g.add_conditional_edges("propose_action", lambda s: "ask_user" if s.get("pending") else "action_reply", {"ask_user": "ask_user", "action_reply": "action_reply"})
+    g.add_edge("action_reply", "stream_out")
     g.add_edge("education", "verify")
     g.add_edge("answer_fixed", "verify")
     g.add_conditional_edges("resolve_entities", after_resolve, {"ask_user": "ask_user", "slot_check": "slot_check"})
     g.add_conditional_edges("slot_check", after_slot, {"ask_user": "ask_user", "answer_fixed": "answer_fixed", "plan": "plan"})
-    g.add_conditional_edges("ask_user", after_ask, {END: END, "gate": "gate", "ask_user": "ask_user", "resolve_entities": "resolve_entities", "slot_check": "slot_check"})
+    g.add_conditional_edges("ask_user", after_ask, {END: END, "gate": "gate", "ask_user": "ask_user", "resolve_entities": "resolve_entities", "slot_check": "slot_check",
+                                                  "action_reply": "action_reply", "propose_action": "propose_action"})
     g.add_edge("plan", "run_tools")
     g.add_conditional_edges("run_tools", after_tools, {"fallbacks": "fallbacks", "annotate": "annotate"})
     g.add_edge("fallbacks", "annotate")

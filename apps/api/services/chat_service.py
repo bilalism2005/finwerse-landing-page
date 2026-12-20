@@ -94,7 +94,7 @@ class ChatService:
             if am is None:
                 return None
             return {"thread_id": str(um[0]), "run_id": str(um[1]), "message_id": str(am.id), "kind": am.kind,
-                    "content": am.content, "payload": am.payload, "outcome": "asked" if am.kind == "choices" else "answered"}
+                    "content": am.content, "payload": am.payload, "outcome": "asked" if am.kind in ("choices", "confirm") else "answered"}
         finally:
             db.close()
 
@@ -128,12 +128,12 @@ class ChatService:
     def _pending(last: Any, now: datetime) -> Optional[Dict[str, Any]]:
         """An open question is the thread's LAST message being an unexpired choices card (anything after it
         means the question was answered or dropped)."""
-        if last is None or last.role != "assistant" or last.kind != "choices" or not last.payload:
+        if last is None or last.role != "assistant" or last.kind not in ("choices", "confirm") or not last.payload:
             return None
         try:
             if now > datetime.fromisoformat(last.payload["expires_at"]):
                 return None
-            return {"pending_id": last.payload["pending_id"], "kind": last.payload.get("kind"), "expires_at": last.payload["expires_at"]}
+            return {"pending_id": last.payload["pending_id"], "kind": "confirm" if last.kind == "confirm" else last.payload.get("kind"), "expires_at": last.payload["expires_at"]}
         except (KeyError, ValueError, TypeError):
             return None
 
@@ -242,6 +242,11 @@ class ChatService:
         db.execute(update(models.ChatRun).where(run_where).values(
             query_text=None, answer_text=None, entities={}, interrupt=None, gaps=[], user_id=None, thread_id=None,
             user_message_id=None, assistant_message_id=None, content_deleted_at=now))
+        # Delete-my-data (owner-approved default, pending legal): the action audit rows keep their skeleton (id, type, status, error
+        # code, confirmed_via, timestamps, thread id, idempotency key, token hash) but lose the text that describes the user's
+        # holdings and alerts. Same transaction; only this user's rows, and for a single thread only that thread's.
+        act_where = models.ChatAction.user_id == user_id if everything else and_(models.ChatAction.user_id == user_id, models.ChatAction.thread_id.in_(ids))
+        db.execute(update(models.ChatAction).where(act_where).values(params=None, summary=None, result=None))
         db.execute(delete(models.ChatThread).where(thread_where))   # messages cascade
 
     # ============================================================== feedback
@@ -375,8 +380,8 @@ class ChatService:
                 counts["threads_deleted"] = db.execute(delete(models.ChatThread).where(models.ChatThread.last_active_at < text_cut)).rowcount or 0
                 counts["messages_deleted"] = db.execute(delete(models.ChatMessage).where(models.ChatMessage.created_at < text_cut)).rowcount or 0
                 counts["actions_text_cleared"] = db.execute(update(models.ChatAction).where(
-                    models.ChatAction.proposed_at < act_cut, or_(models.ChatAction.params.isnot(None), models.ChatAction.summary.isnot(None)))
-                    .values(params=None, summary=None)).rowcount or 0
+                    models.ChatAction.proposed_at < act_cut, or_(models.ChatAction.params.isnot(None), models.ChatAction.summary.isnot(None), models.ChatAction.result.isnot(None)))
+                    .values(params=None, summary=None, result=None)).rowcount or 0
                 counts["queue_rows_pruned"] = db.execute(delete(models.IngestQueue).where(
                     models.IngestQueue.status.in_(("done", "skipped")), models.IngestQueue.processed_at < queue_cut)).rowcount or 0
             counts["checkpoint_threads_deleted"] = self.cleanup_checkpoints(now)

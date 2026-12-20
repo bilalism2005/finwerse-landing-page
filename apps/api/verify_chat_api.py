@@ -1008,7 +1008,9 @@ check("delete thread: checkpoints are removed through the checkpoint connection 
 run_upd = next(p for sql, p in zip(s.stmts, s.params) if sql.startswith("UPDATE chat_runs"))
 check("run rows lose text, entities, interrupt, gaps text and identifiers (counts-only row remains)", run_upd["query_text"] is None and run_upd["answer_text"] is None and run_upd["user_id"] is None and run_upd["thread_id"] is None
       and run_upd["entities"] == {} and run_upd["gaps"] == [] and run_upd["interrupt"] is None and run_upd["content_deleted_at"] == NOW)
-check("delete never touches chat_actions, user_profiles or any batch table", s.written_tables() <= {"chat_threads", "chat_messages", "chat_runs", "chat_feedback"})
+check("delete touches chat_actions only to null its text columns (Stage 3a, owner-approved default), never user_profiles or any batch table; the update is by user id and thread",
+      s.written_tables() <= {"chat_threads", "chat_messages", "chat_runs", "chat_feedback", "chat_actions"}
+      and [q for q in s.stmts if q.startswith("UPDATE chat_actions")] and all("status" not in q.split("WHERE")[0] for q in s.stmts if q.startswith("UPDATE chat_actions")))
 svc, s = service_with(lambda sql, p: FakeResult(scalar=None))
 check("delete of a thread that is not the caller's is 404, deletes nothing and touches no checkpoint", raises(lambda: svc.delete_thread(U1, T), ChatError) and not s.written_tables() and svc._checkpoints.deleted == [])
 # B1: a failed first turn left a chat_runs row (thread_id set) but no thread row
@@ -1083,7 +1085,7 @@ cut = {sql.split()[0] + " " + sql.split()[2]: p for sql, p in zip(s.stmts, s.par
 thr = next(p for sql, p in zip(s.stmts, s.params) if sql.startswith("DELETE FROM chat_threads"))
 check("retention: text cut-off is 12 months (365 days) before now", NOW - next(iter(thr.values())) in (timedelta(days=365), timedelta(days=366)))
 act = next(p for sql, p in zip(s.stmts, s.params) if sql.startswith("UPDATE chat_actions"))
-check("retention: action text is cleared after 24 months, params and summary only", NOW - [v for v in act.values() if isinstance(v, datetime)][0] in (timedelta(days=730), timedelta(days=731)) and "params" in act and act["params"] is None and act["summary"] is None)
+check("retention: action text is cleared after 24 months, params, summary and result only", NOW - [v for v in act.values() if isinstance(v, datetime)][0] in (timedelta(days=730), timedelta(days=731)) and "params" in act and act["params"] is None and act["summary"] is None)
 check("retention: old runs lose text and identifiers, processed queue rows are pruned, one transaction, counts returned",
       any(sql.startswith("UPDATE chat_runs SET") and "query_text" in sql for sql in s.stmts) and any(sql.startswith("DELETE FROM ingest_queue") for sql in s.stmts) and s.commits >= 1 and set(counts) >= {"runs_content_cleared", "threads_deleted", "messages_deleted", "actions_text_cleared", "queue_rows_pruned"})
 check("retention writes only chat tables, checkpoints and the queue", s.written_tables() <= FakeSession.ALLOWED_WRITES)

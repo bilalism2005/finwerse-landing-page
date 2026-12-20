@@ -94,6 +94,22 @@ class ChatGate:
                 return None
         return Admission(True, lock_keys=keys)
 
+    async def admit_confirm(self, user_id: Optional[str], thread_id: str) -> Admission:
+        """POST /chat/confirm: login, 30 per minute, the notice, and the thread's run lock (409 while a turn is running)."""
+        if not user_id or not str(user_id).strip() or user_id == "anonymous":
+            return _fail(401, "unauthenticated", "Please sign in to use Ask AI.")
+        blocked = await self._hit("user_minute", f"chat:confirm:{hash_key(user_id)}", 60, chat_config.WRITES_PER_MINUTE)
+        if blocked:
+            return blocked
+        accepted = await self.data.notice_accepted(user_id)
+        current = chat_config.notice_version()
+        if accepted != current:
+            return _fail(403, "notice_required", "Please read and accept the Ask AI notice first.", current_notice_version=current)
+        key, token = f"chat:lock:thread:{thread_id}", uuid.uuid4().hex
+        if not await self.limiter.lock(key, token, LOCK_TTL_SECONDS):
+            return _fail(409, "thread_busy", "This conversation already has an answer in progress. Please wait a moment.")
+        return Admission(True, 200, thread_id=thread_id, lock_keys={key: token})
+
     # ------------------------------------------------------------------ the gate
     async def admit(self, user_id: Optional[str], ip: str, message: Optional[str], thread_id: Optional[str],
                     client_message_id: Optional[str], resume: Optional[Dict[str, Any]] = None) -> Admission:

@@ -106,6 +106,9 @@ class Agent:
 
         if pending is not None:
             expired = now > datetime.fromisoformat(pending["expires_at"])
+            if req.resume is not None and pending.get("kind") == "confirm":
+                put(events.error("invalid_request", "Confirm or cancel this change with the buttons on the card.", False))
+                return
             if req.resume is not None:
                 if expired or req.resume.get("pending_id") != pending["pending_id"]:
                     put(events.error("pending_expired", "That question has expired. Please ask again.", False))
@@ -116,6 +119,11 @@ class Agent:
                 graph_input = Command(resume={"text": req.message, "typed": True})
                 run_id = snap.values.get("run_id") or run_id
             else:
+                if expired and pending.get("kind") == "confirm" and getattr(self.deps, "actions", None) is not None and pending.get("action_id"):
+                    try:        # the card ran out: record the expiry (audit) before the new message starts a fresh turn
+                        await asyncio.to_thread(self.deps.actions.cancel_open, req.user_id or "", pending["action_id"], "expired")
+                    except Exception as e:   # noqa: BLE001
+                        logger.warning("could not record the expiry of an action (%s)", type(e).__name__)
                 graph_input = self._new_input(req, thread_id, run_id)
         else:
             if req.resume is not None:
@@ -153,7 +161,8 @@ class Agent:
                 put(payload)
             elif "__interrupt__" in payload:
                 pend = payload["__interrupt__"][0].value["pending"]
-                put(events.choices(pend))
+                if pend.get("kind") != "confirm":          # the confirm event (with its one-time token) was sent by the proposing node
+                    put(events.choices(pend))
                 state["paused_now"] = True
             elif "stream_out" in payload and not state["done_sent"]:
                 state["done_sent"] = True

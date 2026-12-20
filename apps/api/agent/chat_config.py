@@ -16,6 +16,7 @@ IP_PER_HOUR = 60
 READS_PER_MINUTE = 60
 WRITES_PER_MINUTE = 30              # DELETE / PATCH / PUT / feedback, per user
 STREAM_ATTEMPTS_PER_MINUTE = 30     # every shape-valid /chat/stream request, counted before the notice and replay lookups
+ACTION_PROPOSALS_PER_HOUR = 20      # Stage 3a: proposals (confirmation cards) per user per hour; a safety cap, owner to tune
 MAX_BODY_BYTES = 16 * 1024          # api.md: 413 above a hard size cap (proposal 16 KB)
 HOUR_SECONDS = 3600
 DAY_SECONDS = 86400
@@ -145,6 +146,10 @@ def checkpoint_retention_days() -> int:
 
 def queue_prune_days() -> int:
     return int(_num("CHAT_QUEUE_PRUNE_DAYS", DEFAULT_QUEUE_PRUNE_DAYS))
+
+
+def action_proposals_per_hour() -> int:
+    return max(1, int(_num("CHAT_ACTION_PROPOSALS_PER_HOUR", ACTION_PROPOSALS_PER_HOUR)))
 
 
 def trusted_proxy_hops() -> int:
