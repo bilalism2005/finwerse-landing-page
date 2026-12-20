@@ -1,0 +1,386 @@
+{
+ "_note": "Extra paraphrases for the real-model smoke gate (smoke_router_real.py): the QA's failing and new questions. Extra labels: ts = expected trade_statement, own = refers_to_own_trade, constraint = criteria_text must be non-empty.",
+ "items": [
+  {
+   "id": "s01",
+   "category": "criteria",
+   "q": "stocks under 100 rupees",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ],
+    [
+     "sector"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": true,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "s02",
+   "category": "criteria",
+   "q": "I need a stock that pays good dividend",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ],
+    [
+     "sector"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": true,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "s03",
+   "category": "discovery",
+   "q": "any hidden gems for long term? small caps preferably",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "long",
+   "constraint": true
+  },
+  {
+   "id": "s04",
+   "category": "generic",
+   "q": "tell me about small cap stocks in general",
+   "intents_ok": [
+    [
+     "education"
+    ],
+    [
+     "sector"
+    ],
+    [
+     "stock_overview"
+    ],
+    []
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "s05",
+   "category": "education",
+   "q": "explain the meaning of beta to me",
+   "intents_ok": [
+    [
+     "education"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "s06",
+   "category": "education",
+   "q": "what are blue chip stocks",
+   "intents_ok": [
+    [
+     "education"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "s07",
+   "category": "decision",
+   "q": "Should I buy TCS?",
+   "intents_ok": [
+    [
+     "decision_question"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "TCS"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "s08",
+   "category": "decision",
+   "q": "is it a good time to exit hdfc bank",
+   "intents_ok": [
+    [
+     "decision_question"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "hdfc bank"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "s09",
+   "category": "forecast",
+   "q": "will tcs go up next week",
+   "intents_ok": [
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": true,
+   "criteria_request": false,
+   "mentions": [
+    "tcs"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "s10",
+   "category": "discovery",
+   "q": "can you recommend something for intraday",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "under_7"
+  },
+  {
+   "id": "s11",
+   "category": "discovery",
+   "q": "plz sugest me smth gud 2 trde this wk",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "under_7"
+  },
+  {
+   "id": "s12",
+   "category": "trade",
+   "q": "analyze my zomato trace",
+   "intents_ok": [
+    [
+     "trade_review"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "zomato"
+   ],
+   "horizon": "none",
+   "own": true
+  },
+  {
+   "id": "s13",
+   "category": "trade",
+   "q": "Analyze my past trades",
+   "intents_ok": [
+    [
+     "trade_review"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none",
+   "own": true
+  },
+  {
+   "id": "s14",
+   "category": "trade",
+   "q": "Sell my zomato trades at day close of 18 dec 2026",
+   "intents_ok": [
+    [
+     "action"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "zomato"
+   ],
+   "horizon": "none",
+   "ts": "none"
+  },
+  {
+   "id": "s15",
+   "category": "trade",
+   "q": "add 10 tcs at 3500",
+   "intents_ok": [
+    [
+     "action"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "tcs"
+   ],
+   "horizon": "none",
+   "ts": "none"
+  },
+  {
+   "id": "s16",
+   "category": "trade",
+   "q": "I closed out 3 aym syntex on 18 dec 2026",
+   "intents_ok": [
+    [
+     "action"
+    ],
+    [],
+    [
+     "trade_review"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "aym syntex"
+   ],
+   "horizon": "none",
+   "ts": "past_sale"
+  },
+  {
+   "id": "s17",
+   "category": "trade",
+   "q": "picked up 10 tcs at 3500 last week",
+   "intents_ok": [
+    [
+     "action"
+    ],
+    [],
+    [
+     "trade_review"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "tcs"
+   ],
+   "horizon": "none",
+   "ts": "past_purchase"
+  },
+  {
+   "id": "s18",
+   "category": "status",
+   "q": "how is my stock doing",
+   "intents_ok": [
+    [],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "s19",
+   "category": "greeting",
+   "q": "thanks",
+   "intents_ok": [
+    []
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "s20",
+   "category": "education",
+   "q": "what is RSI",
+   "intents_ok": [
+    [
+     "education"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  }
+ ]
+}

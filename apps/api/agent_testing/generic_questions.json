@@ -1,0 +1,211 @@
+{
+ "_note": "Generic Ask AI questions that name NO stock. The entity scan must return zero mentions for every one of them (ask-ai-chatbot.md rule 15c). Written broadly: ordinary English words, numbers, dates, horizons, Hinglish.",
+ "no_stock": [
+  "What are the chances of it going up in next 30 days",
+  "chances of a rise in the next 30 days",
+  "Will my stock grow in the next 30 days",
+  "Give me a stock for a short term trade",
+  "Which stock should I buy for 6 months",
+  "What should I look at today",
+  "Any good stock for the next 2 weeks",
+  "Is the market going to be reliable this year",
+  "Show me stocks with strong growth",
+  "which companies are doing well this quarter",
+  "What is the best performing stock in the last 3 months",
+  "Tell me something interesting about the market today",
+  "how safe is my portfolio",
+  "Is it a good time to look at banks",
+  "What is the safest stock for the long run",
+  "Can you explain what an overall score means",
+  "what does RSI mean",
+  "Explain MACD in simple words",
+  "What is a candlestick pattern",
+  "why is my portfolio weak",
+  "Review my closed trades from the last 90 days",
+  "how did my trades do last month",
+  "what are the top 10 stocks by score",
+  "Which sector is strongest right now",
+  "Is the Nifty 50 up today",
+  "What happened in the market last week",
+  "Show me the highest scored stocks for the medium term",
+  "I want something stable that grows over 12 months",
+  "Please suggest a company with low risk and steady returns",
+  "what is the probability that prices rise next week",
+  "next 30 days outlook",
+  "next 7 days which stock looks good",
+  "next 4 months best pick",
+  "chances are high that it will go up, right?",
+  "Do I have any weak holdings",
+  "Tell me about a stock for retirement",
+  "Which stocks have positive news today",
+  "Are there any stocks with strong momentum",
+  "What are the odds of a bounce in the coming weeks",
+  "growth stocks for the next year",
+  "dividend paying companies for the long term",
+  "give me three ideas for the next month",
+  "what is a good price to enter",
+  "How do I read the technical score",
+  "Why did my score change since yesterday",
+  "what does amber mean in the score colours",
+  "Can I trust these numbers",
+  "How often are the scores updated",
+  "What is the difference between short and long term scores",
+  "How is the overall score calculated",
+  "Mujhe koi acha stock batao",
+  "aaj kaun sa share lena chahiye",
+  "agle 30 din mein kya hoga",
+  "kya market upar jayega",
+  "kuch accha dikhao 6 mahine ke liye",
+  "mera portfolio kaisa hai",
+  "Show the stocks that look reliable and cheap",
+  "which stocks are trending right now",
+  "what is the trend for this week",
+  "tell me about the sector with the best outlook",
+  "I have 50000 rupees, what can I do with it",
+  "Which stock will double in 2 years",
+  "Is there any stock with a strong chance",
+  "are small caps risky",
+  "Which large companies look steady",
+  "What is the current mood of the market",
+  "Is it safe to hold for 3 months",
+  "Give me a quick summary of what you can do",
+  "hello",
+  "can you help me with my investments",
+  "what should a beginner learn first",
+  "Rank the stocks by safety",
+  "Which stocks look weak right now",
+  "what changed in my portfolio this week",
+  "Tell me the best stock to hold through the year end",
+  "does a high score mean it will go up",
+  "Show me news from today",
+  "what are people saying about the market",
+  "can you compare two stocks for me",
+  "whats the price trend over 90 days",
+  "which companies reported good results this quarter",
+  "I am new, where do I start",
+  "chances of profit in 1 month",
+  "Which one is better for the long term, growth or value",
+  "is now the time to act",
+  "what will happen tomorrow",
+  "tell me about small cap stocks in general",
+  "what are small cap stocks",
+  "explain the meaning of beta to me",
+  "what does beta mean for a stock",
+  "what is alpha in investing terms",
+  "what are large cap stocks",
+  "how are mid cap stocks different from large cap",
+  "explain blue chip stocks",
+  "what are penny stocks",
+  "what are value stocks",
+  "what are growth stocks",
+  "value stocks versus growth stocks",
+  "what is a bond",
+  "are bonds safer than equities",
+  "what is a dividend yield",
+  "define sharpe ratio",
+  "what is the difference between large cap and small cap",
+  "tell me about micro cap companies",
+  "how do mid cap stocks behave",
+  "what is a bull market",
+  "what is a bear market",
+  "explain price to earnings ratio",
+  "what is market capitalisation",
+  "how do I read a candlestick chart",
+  "what is the meaning of volatility",
+  "what does a high beta stock mean",
+  "are blue chip stocks less risky",
+  "explain growth versus value investing",
+  "tell me about penny stocks in general",
+  "what is an equity share",
+  "kya hota hai small cap",
+  "large cap aur mid cap mein kya fark hai",
+  "what is a hidden gem stock",
+  "what are defensive stocks",
+  "what are cyclical stocks",
+  "explain index funds versus stocks",
+  "what is trace amount",
+  "analyze my past trades",
+  "what are the chances of the market going up next week"
+ ],
+ "positive": [
+  {
+   "q": "What are the chances of reliance going up in next 30 days",
+   "symbols": [
+    "RELIANCE"
+   ]
+  },
+  {
+   "q": "relaince share price",
+   "symbols": [
+    "RELIANCE"
+   ]
+  },
+  {
+   "q": "tell me about relience",
+   "symbols": [
+    "RELIANCE"
+   ]
+  },
+  {
+   "q": "zomato",
+   "symbols": [
+    "ETERNAL"
+   ]
+  },
+  {
+   "q": "how is zomato doing in the next 3 months",
+   "symbols": [
+    "ETERNAL"
+   ]
+  },
+  {
+   "q": "tcs price today",
+   "symbols": [
+    "TCS"
+   ]
+  },
+  {
+   "q": "What is the outlook for TCS over the next 30 days",
+   "symbols": [
+    "TCS"
+   ]
+  },
+  {
+   "q": "hdfc bank news",
+   "symbols": [
+    "HDFCBANK"
+   ]
+  },
+  {
+   "q": "is infosys a good stock for 6 months",
+   "symbols": [
+    "INFY"
+   ]
+  },
+  {
+   "q": "sbi growth in the next 30 days",
+   "symbols": [
+    "SBIN"
+   ]
+  },
+  {
+   "q": "Chances of Infosys going up this week",
+   "symbols": [
+    "INFY"
+   ]
+  },
+  {
+   "q": "will reliance and tcs both rise in the coming weeks",
+   "symbols": [
+    "RELIANCE",
+    "TCS"
+   ]
+  },
+  {
+   "q": "infy",
+   "symbols": [
+    "INFY"
+   ]
+  }
+ ]
+}

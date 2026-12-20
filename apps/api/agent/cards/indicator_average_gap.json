@@ -9,7 +9,7 @@
       {
         "band_id": "below",
         "min": null,
-        "max": -0.000001,
+        "max": -0.000000001,
         "range_text": "below zero",
         "reading": "Negative: the indicator is below its own average (for MACD, the MACD line is below its signal line). The size says how far apart the two are."
       },
@@ -49,10 +49,10 @@
   ],
   "learn_more": [],
   "version": 2,
-  "status": "draft",
-  "reviewed_by": null,
-  "reviewed_at": null,
+  "status": "reviewed",
+  "reviewed_by": "owner",
+  "reviewed_at": "2026-12-20",
   "text_origin": "own",
   "language": "en",
-  "review_note": "Draft, pending owner review. Relabelled 2026-12-20 (D3): the stored crossover fields are value minus average, not days. Written by Finwerse; wording is a proposal until reviewed."
+  "review_note": "Reviewed and approved by the owner on 2026-12-20. Relabelled 2026-12-20 (D3): the stored crossover fields are value minus average, not days."
 }

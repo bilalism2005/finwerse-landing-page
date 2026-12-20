@@ -404,11 +404,20 @@ class ScriptedModel:
         return LLMResponse(text, self.name, 100, 50, 1.0)
 
 
+_FAKE_NAMER = None
+
+
 def keyword_router_json(req: LLMRequest) -> str:
     """A 'model' that answers with the keyword router's reading (structured JSON), so the model path is exercised."""
     kw = req.meta["keyword"]
-    return json.dumps({"intents": kw["intents"], "stock_mentions": [], "uses_my_stock": kw["uses_my_stock"], "uses_that_stock": kw["uses_that_stock"],
-                       "horizon_words": [], "topic": kw["topic"], "answers_pending": False})
+    # A real router model names the companies it reads in the message; this stand-in does the same with the free scan of a small fixed index.
+    global _FAKE_NAMER
+    if _FAKE_NAMER is None:
+        _FAKE_NAMER = EntityResolver(index_from_rows(SYMBOL_ROWS, PRIORITIES))
+    named = [m.phrase for m in _FAKE_NAMER.scan_message(req.meta.get("message", ""))]
+    return json.dumps({"intents": kw["intents"], "stock_mentions": named, "uses_my_stock": kw["uses_my_stock"], "uses_that_stock": kw["uses_that_stock"],
+                       "horizon_words": [], "topic": kw["topic"], "answers_pending": False,
+                       "wants_stock_ideas": "ranked_list" in kw["intents"], "asks_forecast": False, "criteria_request": "none", "criteria_text": ""})
 
 
 def _f(facts: Sequence[Dict[str, Any]], tool: str, field_: str, symbol: Optional[str] = None, qualifier: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -563,6 +572,24 @@ class FakeLiveNews:
 def reviewed_cards() -> CardLibrary:
     """The checked-in library with draft cards allowed to match, for tests only (default is reviewed only)."""
     return CardLibrary.load(matchable=("reviewed", "draft"))
+
+
+def draft_cards() -> CardLibrary:
+    """The checked-in cards copied to a temp directory with status set back to draft (reviewed_by/at cleared), loaded with
+    draft matchable. For tests of the draft path only: the shipped cards are reviewed (owner, 2026-12-20)."""
+    import json
+    import os
+    import tempfile
+    from agent.cards import DEFAULT_CARD_DIR
+    tmp = tempfile.mkdtemp(prefix="draft_cards_")
+    for name in sorted(os.listdir(DEFAULT_CARD_DIR)):
+        if name.endswith(".json"):
+            with open(os.path.join(DEFAULT_CARD_DIR, name), "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            raw.update(status="draft", reviewed_by=None, reviewed_at=None, review_note="Draft, pending owner review. (test copy)")
+            with open(os.path.join(tmp, name), "w", encoding="utf-8") as f:
+                json.dump(raw, f)
+    return CardLibrary.load(tmp, matchable=("reviewed", "draft"))
 
 
 def make_agent(writer_chain: Optional[Sequence[Any]] = None, simple_chain: Optional[Sequence[Any]] = None, router_models: Optional[Sequence[Any]] = None,

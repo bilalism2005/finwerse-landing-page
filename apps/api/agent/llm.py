@@ -19,7 +19,21 @@ logger = logging.getLogger(__name__)
 
 
 class ModelError(Exception):
-    """A model call failed (timeout, provider error, disabled, bad output). No secrets in the message."""
+    """A model call failed (timeout, provider error, disabled, bad output). No secrets in the message.
+    `reason` is "rate_limited" for a provider rate limit (HTTP 429), else "error"."""
+
+    reason = "error"
+
+
+class RateLimitError(ModelError):
+    """The provider answered a rate limit or quota error (HTTP 429). The chain raises it when a rate limit was the cause."""
+
+    reason = "rate_limited"
+
+
+def is_rate_limit(exc: BaseException) -> bool:
+    """True for a provider rate-limit error, whichever SDK raised it (status code 429 or a class named RateLimitError)."""
+    return getattr(exc, "status_code", None) == 429 or type(exc).__name__ == "RateLimitError"
 
 
 @dataclass
@@ -31,6 +45,7 @@ class LLMRequest:
     timeout_s: float = config.WRITER_MODEL_TIMEOUT_SECONDS
     temperature: Optional[float] = None
     json_schema: Optional[Dict[str, Any]] = None
+    json_object: bool = False                   # JSON mode without a schema: the caller validates and normalises the fields (router, B1)
     schema_name: str = "result"
     reasoning_effort: Optional[str] = None
     meta: Dict[str, Any] = field(default_factory=dict)   # never sent; lets test fakes see structured inputs
@@ -94,6 +109,8 @@ class GroqModel:
         }
         if req.temperature is not None:
             kwargs["temperature"] = req.temperature
+        if req.json_object and req.json_schema is None:
+            kwargs["response_format"] = {"type": "json_object"}
         if req.json_schema is not None:
             kwargs["response_format"] = {"type": "json_schema", "json_schema": {
                 "name": req.schema_name, "strict": True, "schema": req.json_schema}}
@@ -103,6 +120,8 @@ class GroqModel:
         try:
             resp = await self._get_client().chat.completions.create(**kwargs)
         except Exception as e:
+            if is_rate_limit(e):
+                raise RateLimitError(f"groq call failed: {type(e).__name__}") from e
             raise ModelError(f"groq call failed: {type(e).__name__}") from e
         choice = resp.choices[0]
         text = (choice.message.content or "").strip()
@@ -148,6 +167,8 @@ class AnthropicModel:
                 model=self.name, max_tokens=req.max_tokens, system=req.system,
                 messages=list(req.messages), timeout=req.timeout_s)
         except Exception as e:
+            if is_rate_limit(e):
+                raise RateLimitError(f"anthropic call failed: {type(e).__name__}") from e
             raise ModelError(f"anthropic call failed: {type(e).__name__}") from e
         text = "".join(getattr(b, "text", "") for b in resp.content).strip()
         if getattr(resp, "stop_reason", None) == "max_tokens":
@@ -174,8 +195,10 @@ class ModelChain:
     def __init__(self, models: Sequence[ChatModel]):
         self.models = list(models)
 
-    async def complete(self, req: LLMRequest, start: int = 0) -> ChainResult:
+    async def complete(self, req: LLMRequest, start: int = 0, accept: Optional[Any] = None) -> ChainResult:
+        """`accept(response)` may raise ModelError (e.g. the output is not usable JSON): that counts as a failed attempt of this model."""
         attempts: List[Dict[str, Any]] = []
+        limited = False
         order = list(self.models)
         for model in order:
             if not model.enabled:
@@ -183,11 +206,16 @@ class ModelChain:
                 continue
             try:
                 resp = await model.complete(req)
+                if accept is not None:
+                    accept(resp)
                 attempts.append({"model": model.name, "outcome": "ok", "tokens_in": resp.tokens_in, "tokens_out": resp.tokens_out, "attempt": start})
                 return ChainResult(resp, attempts)
             except ModelError as e:
                 logger.warning("model %s failed: %s", model.name, e)
-                attempts.append({"model": model.name, "outcome": "error"})
+                limited = limited or e.reason == "rate_limited"
+                attempts.append({"model": model.name, "outcome": "rate_limited" if e.reason == "rate_limited" else "error"})
+        if limited:
+            raise RateLimitError("all models in the chain failed or are disabled (a provider rate limit was the cause)")
         raise ModelError("all models in the chain failed or are disabled")
 
 
@@ -202,7 +230,7 @@ class Models:
 
 def default_models() -> Models:
     return Models(
-        router=ModelChain([GroqModel(config.ROUTER_MODEL)]),
+        router=ModelChain([GroqModel(config.ROUTER_MODEL), GroqModel(config.ROUTER_FALLBACK_MODEL), AnthropicModel(config.ROUTER_OUTAGE_MODEL)]),
         simple_writer=ModelChain([GroqModel(config.SIMPLE_WRITER_MODEL)]),
         complex_writer=ModelChain([GroqModel(config.COMPLEX_WRITER_MODEL), AnthropicModel(config.RETRY_WRITER_MODEL)]),
         summary=ModelChain([GroqModel(config.SUMMARY_MODEL)]),

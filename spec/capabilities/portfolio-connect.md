@@ -28,6 +28,7 @@ Lets a user manually track their equity portfolio — add, edit, sell (fully or 
 - A split row is edited independently afterward — editing one never affects the other
 - Edits affect Portfolio Health calculations only going forward from the edit point, not retroactively
 - A delisted/suspended stock in a user's portfolio shows "Not Available" — same handling as Dashboard's unscored-stock case, no special logic
+- Ask AI can save a whole closed trade (a holding plus its sale) in one confirmation (`ask-ai-chatbot.md` rule 21f, 2026-12-20). The REST endpoints above are unchanged; the chat path has its own stricter validation (price above 0, no future dates, sale not before purchase). The sold row it writes is what the trade review reads
 - Every holding is scoped to its owning `user_id` — no cross-user read/write path
 
 ## Success Criteria

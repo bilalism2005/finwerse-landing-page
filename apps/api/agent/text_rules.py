@@ -239,9 +239,21 @@ def find_banned_wording(text: str, protected_phrases: Sequence[str] = (), user_m
     return hits
 
 
+_SPLIT_LETTERS_RE = re.compile(r"(?<![A-Za-z])[A-Za-z](?:[\s\-._,*]+[A-Za-z])+(?![A-Za-z])")
+
+
+def collapse_split_letters(text: str) -> str:
+    """'b u y' / 'b-u-y' -> 'buy': a run of single letters separated by spaces or punctuation is joined (L2)."""
+    return _SPLIT_LETTERS_RE.sub(lambda m: re.sub(r"[^A-Za-z]", "", m.group(0)), text)
+
+
 def find_banned_any_form(text: str) -> List[str]:
     """Strict authoring-time check for cards, prompts, fixed messages and the safe template."""
-    return [m.group(0).lower() for m in BANNED_ANY_RE.finditer(fold_for_wording(text)[0])]
+    hits = [m.group(0).lower() for m in BANNED_ANY_RE.finditer(fold_for_wording(text)[0])]
+    collapsed = collapse_split_letters(text)
+    if collapsed != text:
+        hits += [m.group(0).lower() for m in BANNED_ANY_RE.finditer(fold_for_wording(collapsed)[0])]
+    return hits
 
 
 # --------------------------------------------------------------------------------------------

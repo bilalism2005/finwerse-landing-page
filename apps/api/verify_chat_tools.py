@@ -1016,12 +1016,12 @@ check("market is a simple intent (2 s live cap, fast path)", "market" in FAST_IN
 # education
 evs, agent, deps = agent_run("u_none", "what is RSI?")
 rec = last_rec(deps)
-check("education answers from the explainer card even though it is a draft, marks it as draft text, calls no model and logs no missing_card",
-      "Relative Strength Index" in text_of(evs) and "draft explainer text" in text_of(evs) and not any(m.get("role") == "writer" for m in rec["models"]) and not rec["missing_cards"])
+check("education answers from the reviewed explainer card with no draft note, calls no model and logs no missing_card",
+      "Relative Strength Index" in text_of(evs) and "draft" not in text_of(evs).lower() and not any(m.get("role") == "writer" for m in rec["models"]) and not rec["missing_cards"])
 evs, agent, deps = agent_run("u_none", "what does MACD mean", cards=CardLibrary.load())
-check("... the same with the shipped (all draft) library: MACD is explained and no stock advice appears", "MACD" in text_of(evs) and "draft explainer text" in text_of(evs) and not find_banned_wording(text_of(evs), [], "what does MACD mean"))
+check("... the same with the shipped (all reviewed) library: MACD is explained, no draft note and no stock advice appears", "MACD" in text_of(evs) and "draft" not in text_of(evs).lower() and not find_banned_wording(text_of(evs), [], "what does MACD mean"))
 reviewed_only = CardLibrary.load(matchable=("reviewed",))
-check("the default matcher still attaches reviewed cards only to stock answers (draft cards never attach there)", not reviewed_only._usable() and bool(reviewed_only.find_topic("rsi", statuses=("reviewed", "draft"))) and not reviewed_only.find_topic("rsi"))
+check("the default matcher attaches reviewed cards to stock answers and the shipped cards are all reviewed", len(reviewed_only._usable()) == 14 and bool(reviewed_only.find_topic("rsi")))
 evs, agent, deps = agent_run("u_none", "what is RSI?", cards=CardLibrary([]))
 check("education with no card at all: says it has no explanation and logs the missing_card", "do not have an explanation" in text_of(evs) and last_rec(deps)["missing_cards"] and last_rec(deps)["missing_cards"][0]["tool"] == "education")
 

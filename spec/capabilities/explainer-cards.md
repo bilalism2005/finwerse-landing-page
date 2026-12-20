@@ -1,9 +1,21 @@
 # Capability: Explainer Cards (how every Ask AI answer teaches)
 
 ## Status
-**Spec'd 2026-12-19, not built.** A library of short, plain-language cards that Finwerse writes itself, one per signal, number, label or term a user can see in an Ask AI answer. The agent attaches the right card to each fact and may take meaning only from card text. Used by `spec/agent.md` (nodes `annotate`, `compose`, and the education branch) and described to the user in `ask-ai-chatbot.md`. Source: `research/ask-ai-langgraph-design.md` sections 4, 10 and 15 and the owner's coverage decision of 2026-12-19. The cards themselves (the actual texts) are written during the build phases, not in this spec.
+**Spec'd 2026-12-19; 14 cards built and approved as reviewed 2026-12-20 (see "Library status").** A library of short, plain-language cards that Finwerse writes itself, one per signal, number, label or term a user can see in an Ask AI answer. The agent attaches the right card to each fact and may take meaning only from card text. Used by `spec/agent.md` (nodes `annotate`, `compose`, and the education branch) and described to the user in `ask-ai-chatbot.md`. Source: `research/ask-ai-langgraph-design.md` sections 4, 10 and 15 and the owner's coverage decision of 2026-12-19. The cards themselves (the actual texts) are written during the build phases, not in this spec.
 
 Wording note: public repository. Card texts are our own and carry no third-party material.
+
+## Library status (updated 2026-12-20)
+The 14 cards built so far exist as files in `apps/api/agent/cards/`. **The owner approved marking all 14 as `reviewed` on 2026-12-20 (R3, `ask-ai-chatbot.md` C26)**, so the writer now receives their meanings and the education answer carries no draft note. The build sets `status = reviewed`, `reviewed_by` (the owner) and `reviewed_at` (2026-12-20) on each file, using the wording decided below for `label.under_review` and the indicator gap labels, and bumps `version`. The colour band of every score fact is still computed in code as a safety net (`ask-ai-chatbot.md` rule 10g).
+
+| Card file | Inventory group | Status |
+|---|---|---|
+| `score_overall`, `score_technical`, `score_safety`, `score_sentiment` | A. Scores | reviewed 2026-12-20 |
+| `indicator_rsi`, `indicator_cci`, `indicator_macd`, `indicator_average_gap` | B. Technical indicators (average_gap carries the gap labels below) | reviewed 2026-12-20 |
+| `label_as_of`, `label_stale`, `label_missing`, `label_under_review` | M. Data-quality labels | reviewed 2026-12-20 |
+| `basics_timeframes`, `basics_not_a_recommendation` | O. Basics | reviewed 2026-12-20 |
+
+Groups C to L and N (volume, Safety parts, fundamentals, news, filings, patterns, market, portfolio, trade review, alerts, base rates) are not yet written; a value with no card is still shown without an explanation and logged as `missing_card` (rule 6, rule 7). `label_stale` text follows the 3-weekday threshold (`ask-ai-chatbot.md` rule 12, R2).
 
 ## Open Decisions
 
@@ -80,6 +92,7 @@ Each card has these fields (the file serialisation is chosen at build):
 10. **Versioning.** Each card has an integer `version`, bumped on any text change; the library version (`cards_version`, derived from the repository commit of the card directory) is stored on every `chat_runs` row, so any answer can be traced to the exact card texts that explained it. A retired card keeps its file.
 11. **Size.** Each band reading and each other field is short (proposal: at most two sentences per field) so the card fits the writer's context; the whole library is loaded in memory and its stable text sits first in the prompt so provider prompt caching can work.
 12. **Education.** The education branch answers only from cards (E4, E5); with no match it says so, logs the `missing_card` and offers a related card.
+13. **Cards feed the "what these mean" section and the block rows (D15, D16; spec'd 2026-12-20).** Answer prose contains no digits (`ask-ai-chatbot.md` rule 10k), but a card's `how_to_read` states numeric ranges. So each band of a card gets an optional field `plain_reading`: the same reading in plain words with **no digit and no figure in words** (for example "weak: most of the signals point down, which the Finwerse score reads as a low reading"), plus the name's `short_meaning` (one plain line, no digit) used as the one-line meaning of a block row. The code-built meaning section and the block rows use `plain_reading` and `short_meaning` only; a card without them is used only if its reading already contains no digit; otherwise the row is shown without a meaning and `missing_card` is logged with reason `card_has_digits` (the daily list then shows which cards to rewrite). The numeric ranges stay in the card for the education branch, which may state them in the product's own form (`7-30 days`, `-100 to 100`, the band ranges in `ask-ai-chatbot.md` rule 7) because those are allow-listed constants. The influence words (Large, Medium, Small) are not card text: they are set in code from the score weights (`spec/agent.md` 15.4). The 14 reviewed cards need `plain_reading` and `short_meaning` added by the build (a text change: version bump and the owner's review, rule 2).
 
 ## The Inventory (design section 15; every signal, number, label and term a user can see)
 "Exists today" = the data is already produced and shown by finwerse; "later" = the card is written and kept `dormant` (E6) until the data product exists.
@@ -103,7 +116,7 @@ Each card has these fields (the file serialisation is chosen at build):
 | **O. Basics** | Short, Medium and Long timeframes and why they are fixed; market cap classes; bull and bear; candle anatomy; what a score band colour means; the standing statement that scores describe past patterns and are not a recommendation | Today |
 
 ## Card text decided by the owner (2026-12-20): `label.under_review`
-"Under review" now covers a stock's scores, indicators **and** price history (a split or bonus not yet fully processed: an applied action awaiting re-score, or a quarantined split or bonus-type action with an ex-date in the last 120 days; it does not apply to old or unsupported-type quarantines, D4, `ask-ai-chatbot.md` rule 13 and C25); its live quote and news are unaffected. The card file `apps/api/agent/cards/label_under_review.json` is to be updated by the `code-generator` to this wording and its `version` bumped to 2 (status stays `draft` until the owner reviews it; rule 10):
+"Under review" now covers a stock's scores, indicators **and** price history (a split or bonus not yet fully processed: an applied action awaiting re-score, or a quarantined split or bonus-type action with an ex-date in the last 120 days; it does not apply to old, `other` or `unexplained` quarantines, D4, confirmed by the owner 2026-12-20, `ask-ai-chatbot.md` rule 13 and C25); its live quote and news are unaffected. The card file `apps/api/agent/cards/label_under_review.json` is to be updated by the `code-generator` to this wording and its `version` bumped to 2 (the owner approved it as `reviewed` on 2026-12-20 together with the other 13 cards; rule 10):
 
 | Field | Wording |
 |---|---|
@@ -123,7 +136,7 @@ The facts and the cards for `rsi_crossover`, `cci_crossover` and `macd_crossover
 | `cci_crossover` | "CCI minus its average" | Positive: CCI is above its own average. Negative: below. The size is on the CCI scale, not days |
 | `macd_crossover` | "MACD gap (MACD line minus signal line)" | Positive gap: the MACD line is above its signal line. Negative gap: it is below. It has no unit and is not days |
 
-The card library notes for group B carry this fix: the cards for these three fields (card ids to be updated by the `code-generator`, `version` bumped, status stays `draft` until the owner reviews) use the labels and readings above, and no card or fact label calls them an age or a number of days. The writer may state a threshold or a count of days for them only if it is a fact or card text (`agent.md` node 12).
+The card library notes for group B carry this fix: the cards for these three fields (card ids to be updated by the `code-generator`, `version` bumped, status `reviewed` per the owner's 2026-12-20 approval) use the labels and readings above, and no card or fact label calls them an age or a number of days. The writer may state a threshold or a count of days for them only if it is a fact or card text (`agent.md` node 12).
 
 ## Standing Platform Rules
 1. No buy / sell / avoid / invest wording in card text (rule 1; there is no exception anywhere since 2026-12-19, C9). Cards for the Bottleneck Report items (group J) describe what each item means, not what to do.
@@ -145,6 +158,7 @@ The card library notes for group B carry this fix: the cards for these three fie
 - [ ] Changing a card's text without bumping `version`, or a retired card still referenced by `applies_to`, is flagged by the library validation test.
 - [ ] Every `chat_runs` row carries `cards_version`, and two runs with different card texts have different values.
 - [ ] A statement of "what usually happens" appears in an answer only when a `base_rate_ref` with a sample size exists (checked on the fixed set).
+- [ ] Every reviewed card used by the "what these mean" section or a block row has `plain_reading` for each band and a `short_meaning`, none containing a digit (library validation test); a card lacking them logs `missing_card` with reason `card_has_digits` and its row is shown without a meaning (rule 13).
 
 ## Non-Goals
 - Third-party content in cards or an index of third-party books (E4).

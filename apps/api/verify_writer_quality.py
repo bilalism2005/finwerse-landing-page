@@ -17,7 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from agent import config, prompts, templates  # noqa: E402
-from agent.cards import CardLibrary  # noqa: E402
+from agent.cards import CardLibrary, select_band  # noqa: E402
 from agent.facts import INDICATOR_FIELDS, fmt  # noqa: E402
 from agent.llm import AnthropicModel, GroqModel, LLMRequest, ModelChain, ModelError  # noqa: E402
 from agent.schema import Fact  # noqa: E402
@@ -245,7 +245,7 @@ check("WRITER_SYSTEM asks for one direct line, at most 3 short points, one limit
 check("WRITER_SYSTEM keeps the safety rules (facts only, describe never advise, three periods, data markers)",
       "Use only the FACTS" in prompts.WRITER_SYSTEM and "never advise" in prompts.WRITER_SYSTEM and "Short (7 to 30 days)" in prompts.WRITER_SYSTEM and "<data>" in prompts.WRITER_SYSTEM)
 check("the old five-part shape and the conclusive summary line are gone", "conclusive summary" not in prompts.WRITER_SYSTEM and "under 300 words" not in prompts.WRITER_SYSTEM)
-check("PROMPT_VERSION was bumped", config.PROMPT_VERSION == "2026-12-20.2")
+check("PROMPT_VERSION was bumped", config.PROMPT_VERSION == "2026-12-20.3")
 
 # ============================================================================ D6e safe template
 print("--- safe template: compact (D6e)")
@@ -305,8 +305,8 @@ check("the three crossover facts carry the D3 labels and no unit", labels["rsi_c
 check("no indicator fact label says 'age' or 'days'", not any(re.search(r"\bage\b|days", lab, re.I) for lab in labels.values()))
 lib = CardLibrary.load(matchable=("reviewed", "draft"))
 gap_card = next((c for c in lib.cards if c.card_id == "indicator.average_gap"), None)
-check("the explainer card for the three fields is indicator.average_gap, version 2, status draft",
-      gap_card is not None and gap_card.raw["version"] == 2 and gap_card.status == "draft" and {a["field"] for a in gap_card.raw["applies_to"]} == {"rsi_crossover", "cci_crossover", "macd_crossover"})
+check("the explainer card for the three fields is indicator.average_gap, version 2, status reviewed",
+      gap_card is not None and gap_card.raw["version"] == 2 and gap_card.status == "reviewed" and {a["field"] for a in gap_card.raw["applies_to"]} == {"rsi_crossover", "cci_crossover", "macd_crossover"})
 card_text = json.dumps(gap_card.raw).lower() if gap_card else ""
 check("the card text never calls these fields an age or 'days since', and says they are not a count of days",
       gap_card is not None and "days since" not in card_text and "freshness" not in card_text and "not a count of days" in card_text)
@@ -459,6 +459,54 @@ for bad in ("Reliance closing price is Rs 100-2950.50 today.", "Reliance closing
           not any(x["type"] == "substitute" for x in r.repairs) and "Rs 2,950.50-" not in r.text and "-Rs 2,950.50" not in r.text and not r.repaired)
 r = verify("Reliance closing price is Rs 100 today.", ctx_m5)
 check("M5: the same sentence with a standalone wrong number IS repaired by substitution", r.passed and r.repaired and "Rs 2,950.50" in r.text and any(x["type"] == "substitute" for x in r.repairs))
+
+# ============================================================================ card numbers are not reference numbers for facts
+print("--- verifier: numbers inside attached cards are threshold/definition numbers only (owner decision 2026-12-20)")
+import agent.verifier as verifier_mod  # noqa: E402
+_lib = CardLibrary.load()
+_facts = [F("a", "overall_score_short", 74.6, label="Overall score (Short)"), F("b", "rsi_value", 58.0, tool="indicators", label="RSI"),
+          F("c", "close", 1450.0, unit="Rs", tool="price", label="Closing price")]
+_m = _lib.match(_facts, {"horizon", "always"})
+_ids = [c["card_id"] for c in _m.cards]
+_card_texts = _lib.reference_numbers(_ids) + [c["what_it_is"] + " " + c["usually_implies"] for c in _m.cards]
+_card_texts += [c.all_text() for c in _lib.cards if c.card_id in ("indicator.rsi", "score.safety", "score.sentiment")]   # as if those cards were attached too
+_BAD = ("RSI is 70 today.", "Overall score is 65 in Short.", "The close is Rs 30.", "Overall is 100 for Long.", "Close is Rs 12 as of 18 Dec.",
+        "Overall score is 52 for Short.", "RSI is 30.", "Overall score is 41.", "Close fell to Rs 30.")
+_GOOD = ("An RSI below 30 is usually read as oversold.", "Scores run from -100 to +100.", "Overall score is 74.6, Red band, below 40.",
+         "Amber is 41 to 65, Green is 66 to 100.", "RSI between 30 and 70 means up and down moves are fairly balanced.",
+         "Sentiment uses about the last 3 days of news.", "Short is 7 to 30 days.")
+
+
+def _card_probe():
+    ok_bad = [not verify(t, VerifierContext(_facts, "tell me about reliance", [], _card_texts)).passed for t in _BAD]
+    ok_good = [verify(t, VerifierContext(_facts, "tell me about reliance", [], _card_texts)).passed for t in _GOOD]
+    return ok_bad, ok_good
+
+
+_bad, _good = _card_probe()
+check("cards attached: a card number is NOT accepted as a fact ('RSI is 70', 'Overall score is 65', 'close is Rs 30', 'Overall is 100', "
+      "'Close is Rs 12 as of 18 Dec', 52, 30, 41, 'fell to Rs 30') all still fail", all(_bad))
+check("cards attached: legitimate card sentences pass ('RSI below 30', 'from -100 to +100', 'Red band, below 40', '41 to 65', 'between 30 and 70', '3 days of news', '7 to 30 days')", all(_good))
+check("the real numbers in the facts still pass with cards attached", verify("Overall score is 74.6 and RSI is 58.", VerifierContext(_facts, "q", [], _card_texts)).passed)
+check("card_threshold_numbers: only threshold-context numbers of a card, never dates or bare figures",
+      verifier_mod.card_threshold_numbers("A price as of 2026-12-18 is 12 rupees. Below 30 is low. It runs from -100 to 100. Short uses about the last 3 days.") == [30.0, 100.0, 100.0])
+_orig = (verifier_mod.card_threshold_numbers, verifier_mod.threshold_context)
+verifier_mod.card_threshold_numbers = lambda text: [abs(t.value) for t in verifier_mod.extract_numbers(verifier_mod.normalize_text(text))]    # the old loophole: every card number allowed
+verifier_mod.threshold_context = lambda text, tok: True
+_mbad, _ = _card_probe()
+verifier_mod.card_threshold_numbers, verifier_mod.threshold_context = _orig
+check("mutation: with the old rule (every card number allowed anywhere) the 'must fail' sentences wrongly pass, so the tests above do catch it", not all(_mbad) and sum(1 for x in _mbad if not x) >= 5)
+verifier_mod.threshold_context = lambda text, tok: True
+_tbad, _ = _card_probe()
+verifier_mod.threshold_context = _orig[1]
+check("mutation: with the threshold-context test removed (card numbers allowed anywhere in the draft) the loophole reopens", not all(_tbad))
+_bad2, _good2 = _card_probe()
+check("... and restored, the strict behaviour is back", all(_bad2) and all(_good2))
+check("card bands have no gaps at the edges: RSI 29.995 low, 30 middle, 70 middle, 70.005 high; CCI -100.005 low, 100.005 high; MACD -1e-8 below, 0 above",
+      all(select_band(_lib.cards[[c.card_id for c in _lib.cards].index(cid)], v)["band_id"] == b for cid, v, b in
+          (("indicator.rsi", 29.995, "low"), ("indicator.rsi", 30, "middle"), ("indicator.rsi", 70, "middle"), ("indicator.rsi", 70.005, "high"),
+           ("indicator.cci", -100.005, "low"), ("indicator.cci", 100.005, "high"), ("indicator.cci", -100, "middle"),
+           ("indicator.macd", -1e-8, "below_zero"), ("indicator.macd", 0, "above_zero"), ("indicator.average_gap", -1e-7, "below"))))
 
 print()
 if failures:

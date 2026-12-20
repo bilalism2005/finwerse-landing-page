@@ -9,7 +9,7 @@
       {
         "band_id": "low",
         "min": 0,
-        "max": 29.99,
+        "max": 29.999999999,
         "range_text": "below 30",
         "reading": "Below 30, recent down moves have been much larger than up moves. Chart readers call this oversold."
       },
@@ -22,7 +22,7 @@
       },
       {
         "band_id": "high",
-        "min": 70.01,
+        "min": 70.000000001,
         "max": 100,
         "range_text": "above 70",
         "reading": "Above 70, recent up moves have been much larger than down moves. Chart readers call this overbought."
@@ -49,10 +49,10 @@
   ],
   "learn_more": [],
   "version": 1,
-  "status": "draft",
-  "reviewed_by": null,
-  "reviewed_at": null,
+  "status": "reviewed",
+  "reviewed_by": "owner",
+  "reviewed_at": "2026-12-20",
   "text_origin": "own",
   "language": "en",
-  "review_note": "Draft, pending owner review. Written by Finwerse; band cut-offs and wording are proposals until reviewed."
+  "review_note": "Reviewed and approved by the owner on 2026-12-20."
 }

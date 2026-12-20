@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextvars
 import logging
 import os
+import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Protocol
 
@@ -77,8 +78,14 @@ class TwitterApiClient:
     """Live tweets from twitterapi.io. Text returned is untrusted data. The caller enforces the timeout."""
 
     URL = "https://api.twitterapi.io/twitter/tweet/advanced_search"
+    # D13 (ask-ai-chatbot.md rule 8a): twitterapi.io answers HTTP 410 Gone. A 410 marks the lane permanently unavailable: every later call
+    # is skipped with no network access until the (long) TTL ends, and the reason code is the "not available yet" gap, never a tool error.
+    GONE_TTL_SECONDS = 6 * 3600.0
+    _gone_until: float = 0.0
 
     async def search(self, symbol: str) -> List[str]:
+        if time.monotonic() < TwitterApiClient._gone_until:
+            raise ProviderUnavailable("twitter_unavailable")
         api_key = os.getenv("TWITTER_API_KEY")
         if not api_key:
             raise ProviderUnavailable("twitter_not_configured")
@@ -90,6 +97,10 @@ class TwitterApiClient:
                                         params={"query": f"${clean} OR {clean} stock", "queryType": "Latest"}, timeout=8.0)
         except Exception as e:
             raise ProviderUnavailable(f"twitter_unreachable:{type(e).__name__}") from e
+        if resp.status_code == 410:
+            TwitterApiClient._gone_until = time.monotonic() + self.GONE_TTL_SECONDS
+            logger.warning("twitterapi.io answered 410 Gone: the Twitter lane is marked unavailable for %.0f hours", self.GONE_TTL_SECONDS / 3600)
+            raise ProviderUnavailable("twitter_unavailable")
         if resp.status_code != 200:
             raise ProviderUnavailable(f"twitter_http_{resp.status_code}")
         tweets = resp.json().get("tweets", [])

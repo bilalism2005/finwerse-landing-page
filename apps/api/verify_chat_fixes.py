@@ -66,10 +66,11 @@ from agent_testing.fakes import (FakeClock, FakeRepository, PRIORITIES, SYMBOL_R
 TODAY = date(2026, 12, 19)        # the fake clock's day: a Saturday
 
 
-def router_json(intents, mentions=(), my=False, that=False):
+def router_json(intents, mentions=(), my=False, that=False, ideas=False):
     """A fake router model that answers exactly this reading, whatever the message says (the real model's mistakes, replayed)."""
     out = json.dumps({"intents": list(intents), "stock_mentions": list(mentions), "uses_my_stock": my, "uses_that_stock": that,
-                      "horizon_words": [], "topic": "", "answers_pending": False})
+                      "horizon_words": [], "topic": "", "answers_pending": False, "wants_stock_ideas": ideas, "asks_forecast": False,
+                      "criteria_request": "none", "criteria_text": ""})
     return ScriptedModel("fake-router", lambda req: out)
 
 
@@ -114,7 +115,7 @@ print("--- D1: the exact screenshot questions through the graph (the real model 
 MODEL_SAID = {"What's the best stock for 6 months": ["decision_question"], "Which stock should I buy which is best for 6 months": ["decision_question"],
               "Which are the best stocks for 6 months": ["stock_overview"]}
 for q, said in MODEL_SAID.items():
-    agent, deps, clock = make_agent(router_models=[router_json(said)])
+    agent, deps, clock = make_agent(router_models=[router_json(said, ideas=True)])      # D10: the router model judges that the user wants picks
     evs = turn(agent, "u_none", q, "t-rank")
     rec = last(deps)
     ranked = [f for f in rec["facts"] if f["tool"] == "ranked"]
@@ -124,7 +125,7 @@ for q, said in MODEL_SAID.items():
     check(f"{q!r}: horizon Long, no writer call (a template), the highest scores for the Long period come first",
           rec["horizon"]["buckets"] == ["long"] and not any(m.get("role") == "writer" for m in rec["models"]) and [f["value"] for f in ranked] == sorted([f["value"] for f in ranked], reverse=True))
 
-agent, deps, clock = make_agent(router_models=[router_json(["decision_question"])])
+agent, deps, clock = make_agent(router_models=[router_json(["decision_question"], ideas=True)])
 evs = turn(agent, "u_none", "Which stock should I buy", "t-rank2")
 rec = last(deps)
 check("no period stated: the ranked answer shows all three periods", choices_count(evs) == 0 and {f["field"] for f in rec["facts"] if f["tool"] == "ranked"} == {"overall_score_short", "overall_score_medium", "overall_score_long"})
@@ -261,7 +262,8 @@ check("one profit and one loss with none named: both reviewed, the Impulse Analy
       {f["symbol"] for f in rec["facts"] if f["tool"] == "trade_facts" and f["field"] == "sale_date"} == {"ETERNAL", "SBIN"} and {f["symbol"] for f in rec["facts"] if f["tool"] == "impulse"} == {"SBIN"})
 check("no forced 'which trade?' pause anywhere in the module (the TRADE_QUESTION choice list is no longer built)", "TRADE_QUESTION" not in open(os.path.join(HERE, "agent", "graph.py"), encoding="utf-8").read().split("def ask_user")[0].split("# ============================================================ 5 slot_check")[1])
 evs = turn(agent, "u_none", "review my trades", "t-tr5")
-check("no closed trades: said plainly, no pause", "no closed trades" in text_of(evs) and choices_count(evs) == 0)
+_ch = next((e for e in evs if e.event == "choices"), None)     # D9 (rule 21f): nothing is analysed; the chat says so and offers to add the trade
+check("no closed trades: said plainly with the one 'Add a trade' / 'Never mind' question, no analysis (D9)", _ch is not None and "no closed trades saved yet" in _ch.data["prompt"] and [o["label"] for o in _ch.data["options"]] == ["Add a trade", "Never mind"] and not text_of(evs))
 check("plan: one trade_facts step per trade (compact and tagged when several); an impulse step only for a loss, marked extra_only",
       build_steps(["trade_review"], [], [], 0, trades=TRADES["u_mix"][:2]) == [
           {"tool": "trade_facts", "symbol": "ETERNAL", "trade_id": "w1", "compact": True, "tag": "A"},
@@ -340,12 +342,13 @@ agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES), router_mod
 evs = turn(agent, "u_none", "analyze my zomato trace", "t-d3c")
 check("a stock the user neither holds nor has sold is NOT turned into a trade review (it stays a normal overview, with the note)", last(deps)["intents"] == ["stock_overview"]
       and 'The user wrote "zomato"' in " ".join(deps.models.complex_writer.models[0].requests[-1].meta["notes"]))
-agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"])])
+agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["eternal"])])
 evs = turn(agent, "u_mix", "tell me about eternal", "t-d3d")
 check("no resolution note when the user wrote the company's own name (not an alias)", not any("The user wrote" in n for n in deps.models.complex_writer.models[0].requests[-1].meta["notes"]))
 agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["zomato"])])
 evs = turn(agent, "u_held_only", "analyze my zomato trace", "t-d3e")
-check("the stock is held but no trade of it is closed: said plainly (no review of an open holding), no pause", last(deps)["intents"] == ["trade_review"] and "could not find a closed trade of yours in Eternal" in text_of(evs) and choices_count(evs) == 0)
+_ch = next((e for e in evs if e.event == "choices"), None)     # D9: a held stock with no sale recorded is offered "Record the sale", never analysed
+check("the stock is held but no trade of it is closed: no review of an open holding; says it is held and offers 'Record the sale' / 'Never mind' (D9)", _ch is not None and "still hold Eternal" in _ch.data["prompt"] and [o["label"] for o in _ch.data["options"]] == ["Record the sale", "Never mind"] and not text_of(evs))
 agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["zomato"])])
 evs = turn(agent, "u_none", "tell me about zomato", "t-d3f")
 check("an alias in an ordinary overview also gets the note", 'The user wrote "zomato"; this is ETERNAL (Eternal Limited). All facts below are about it.' in deps.models.complex_writer.models[0].requests[-1].meta["notes"])
@@ -615,14 +618,16 @@ def _env(y, m, d):
 FRI = "2026-12-18"
 check("F7: Friday data read on Saturday, Sunday and Monday is 0, 0 and 1 weekdays old",
       [tools_mod.weekday_age(_env(2026, 12, dd), FRI) for dd in (19, 20, 21)] == [0, 0, 1])
-check("F7: Friday data read on Sunday is fresh for price, scores and indicators (their threshold is 4)",
-      all(tools_mod.freshness_weekdays(_env(2026, 12, 20), FRI, t) == "fresh" for t in (config.STALE_PRICE_DAYS, config.STALE_SCORES_DAYS, config.STALE_INDICATORS_DAYS)) and config.STALE_PRICE_DAYS == 4)
-check("F7: the same data is fresh through the next Friday's fourth weekday (Thursday) and stale from the fifth weekday (the Friday after), per the existing threshold of 4",
-      tools_mod.freshness_weekdays(_env(2026, 12, 24), FRI, 4) == "fresh" and tools_mod.freshness_weekdays(_env(2026, 12, 25), FRI, 4) == "stale"
-      and tools_mod.freshness_weekdays(_env(2026, 12, 23), FRI, 4) == "fresh")
-check("F7: midweek data ages by weekdays across a weekend (Wednesday data read the next Tuesday is 4 weekdays old, Wednesday 5)",
-      tools_mod.weekday_age(_env(2026, 12, 29), "2026-12-23") == 4 and tools_mod.weekday_age(_env(2026, 12, 30), "2026-12-23") == 5
-      and tools_mod.freshness_weekdays(_env(2026, 12, 29), "2026-12-23", 4) == "fresh" and tools_mod.freshness_weekdays(_env(2026, 12, 30), "2026-12-23", 4) == "stale")
+check("F7: Friday data read on Sunday is fresh for price, scores and indicators (their threshold is 3 weekdays, owner decision 2026-12-20)",
+      all(tools_mod.freshness_weekdays(_env(2026, 12, 20), FRI, t) == "fresh" for t in (config.STALE_PRICE_DAYS, config.STALE_SCORES_DAYS, config.STALE_INDICATORS_DAYS))
+      and config.STALE_PRICE_DAYS == 3 and config.STALE_SCORES_DAYS == 3 and config.STALE_INDICATORS_DAYS == 3)
+check("F7: Friday data is fresh on Saturday, Sunday, Monday, Tuesday and the next Wednesday (3 weekdays) and stale from the next Thursday (4)",
+      all(tools_mod.freshness_weekdays(_env(2026, 12, dd), FRI, 3) == "fresh" for dd in (19, 20, 21, 22, 23))
+      and tools_mod.weekday_age(_env(2026, 12, 23), FRI) == 3 and tools_mod.weekday_age(_env(2026, 12, 24), FRI) == 4
+      and tools_mod.freshness_weekdays(_env(2026, 12, 24), FRI, 3) == "stale" and tools_mod.freshness_weekdays(_env(2026, 12, 25), FRI, 3) == "stale")
+check("F7: midweek data ages by weekdays across a weekend (Wednesday data read the next Monday is 3 weekdays old, Tuesday 4)",
+      tools_mod.weekday_age(_env(2026, 12, 28), "2026-12-23") == 3 and tools_mod.weekday_age(_env(2026, 12, 29), "2026-12-23") == 4
+      and tools_mod.freshness_weekdays(_env(2026, 12, 28), "2026-12-23", 3) == "fresh" and tools_mod.freshness_weekdays(_env(2026, 12, 29), "2026-12-23", 3) == "stale")
 check("F7: a weekday count over several weeks and a future or bad date",
       tools_mod.weekday_age(_env(2027, 1, 18), "2026-12-18") == 21 and tools_mod.weekday_age(_env(2026, 12, 20), "2026-12-30") == 0 and tools_mod.weekday_age(_env(2026, 12, 20), "nonsense") is None)
 check("F7: calendar-day limits stay for fundamentals, news and filings (plain freshness())", tools_mod.freshness(_env(2026, 12, 20), FRI, 4) == "fresh" and tools_mod.freshness(_env(2026, 12, 23), FRI, 4) == "stale")
@@ -653,7 +658,7 @@ print("--- mutation checks: disable one key line, the matching scenario must the
 
 
 def scenario_ranked():
-    agent, deps, clock = make_agent(router_models=[router_json(["decision_question"])])
+    agent, deps, clock = make_agent(router_models=[router_json(["decision_question"], ideas=True)])
     evs = turn(agent, "u_none", "What's the best stock for 6 months", "t-mut1")
     return choices_count(evs) == 0 and last(deps)["intents"] == ["ranked_list"]
 
@@ -706,7 +711,7 @@ def mutate(obj, name, replacement, scenario, label):
 
 
 import agent.graph as graph_mod  # noqa: E402
-mutate(router_mod, "merge_ranked_signal", lambda intents, *a, **k: list(intents), scenario_ranked, "the keyword ranked_list merge disabled (the model's decision_question is used as is)")
+mutate(router_mod, "is_discovery", lambda *a, **k: False, scenario_ranked, "the structural discovery rule disabled (the model's decision_question is used as is)")
 mutate(router_mod, "MY_TRADE_RE", re.compile(r"(?!x)x"), scenario_trade_route, "the 'my <stock> trace/trade' correction disabled")
 mutate(actions_mod, "_CLOSE_RE", re.compile(r"(?!x)x"), scenario_close, "the closing-price phrase recogniser disabled")
 mutate(actions_mod.ActionPlanner, "_fill_close_price", lambda self, draft: (draft.update(use_close=False), None)[1], scenario_close, "the closing-price fill disabled")
@@ -716,7 +721,7 @@ src_graph = open(os.path.join(HERE, "agent", "graph.py"), encoding="utf-8").read
 
 
 def scenario_gave_up():
-    agent, deps, clock = make_agent(router_models=[router_json(["stock_overview"])])
+    agent, deps, clock = make_agent(router_models=[router_json(["stock_overview"], mentions=["tata motors"])])
     evs1 = turn(agent, "u_none", "tell me about tata motors", "t-mut6")
     ch = [e for e in evs1 if e.event == "choices"][0]
     evs2 = turn(agent, "u_none", None, "t-mut6", resume={"pending_id": ch.data["pending_id"], "text": "zzzz"})
@@ -754,7 +759,7 @@ mutate_graph_source([('elif state.get("prior_ask") or gave_up:', 'elif False:')]
 mutate_graph_source([('"resolved_answer": {"symbols": [], "gave_up": True}', '"resolved_answer": {"symbols": [], "gave_up": False}')], scenario_gave_up,
                     "a reply with no resolvable stock no longer ends the asking")
 mutate_graph_source([('(s_.get("assumed") or _is_alias(resolver, s_))', 'False')], scenario_note, "the alias resolution note removed from the writer's notes")
-mutate_graph_source([('and router_mod.MY_TRADE_RE.search(message) and', 'and False and')], scenario_trade_route, "the post-model 'my <stock> trace/trade' correction removed from the graph")
+mutate_graph_source([('own_trade = rr.refers_to_own_trade or bool(router_mod.MY_TRADE_RE.search(message))', 'own_trade = False')], scenario_trade_route, "the post-model 'my <stock> trace/trade' correction removed from the graph")
 
 print()
 if failures:

@@ -16,6 +16,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from .plain_words import is_plain_word
+
 MAX_RESULTS = 10
 MAX_CHOICES = 5
 NOISE_WORDS = {"limited", "ltd", "industries", "industry", "corporation", "corp", "company", "co", "inc", "pvt", "private"}
@@ -299,7 +301,7 @@ def _sort_key(s: _Scored):
     return (s.match_tier, s.distance, -s.item.priority, s.item.tier, s.length, s.item.symbol)
 
 
-def search(index: PreparedIndex, query: str, fuzzy_when_exact: bool = True) -> List[Match]:
+def search(index: PreparedIndex, query: str, fuzzy_when_exact: bool = True, max_typos: Optional[int] = None) -> List[Match]:
     """Spec rules 11-19; pure and deterministic; at most MAX_RESULTS matches. The chat passes
     fuzzy_when_exact=False: once an exact ticker/name/alias hit exists, typo candidates cannot change
     the clear-or-choices decision, so the costly fuzzy pass is skipped."""
@@ -321,8 +323,10 @@ def search(index: PreparedIndex, query: str, fuzzy_when_exact: bool = True) -> L
         if m and m.match_tier <= max_tier:
             scored.append(m)
             lexical_hit.add(id(item))
-    if len(scored) < MAX_RESULTS and q_len >= 4 and (fuzzy_when_exact or not any(m.exact for m in scored)):
+    if len(scored) < MAX_RESULTS and q_len >= 4 and max_typos != 0 and (fuzzy_when_exact or not any(m.exact for m in scored)):
         k = 1 if q_len <= 5 else 2
+        if max_typos is not None:
+            k = min(k, max_typos)
         q_bigs = {t: _bigrams(t) for t in set(q_forms) | {compact_q}}
         for item in index.items:
             if id(item) in lexical_hit:
@@ -339,10 +343,11 @@ def search(index: PreparedIndex, query: str, fuzzy_when_exact: bool = True) -> L
 @dataclass
 class Mention:
     phrase: str
-    kind: str                       # "clear" | "choices" | "none"
+    kind: str                       # "clear" | "choices" | "confirm" | "none"
     chosen: Optional[Match] = None
     candidates: List[Match] = field(default_factory=list)
     assumed: bool = False           # the answer says "assuming you mean X"
+    confidence: str = ""            # "exact" | "near" (auto-resolves) | "confirm" (a typo too loose to use silently: ask "Do you mean ...?")
 
 
 def classify(matches: List[Match]) -> Mention:
@@ -408,9 +413,44 @@ class EntityResolver:
         name = self.name_of(symbol)
         return display_name(name) if name else symbol
 
-    def resolve_phrase(self, phrase: str) -> Mention:
-        mention = classify(search(self.index, phrase, fuzzy_when_exact=False))
+    def _first_letter_ok(self, q: str, symbol: str) -> bool:
+        """A typo rarely changes the first letter: the query's first letter must start the ticker or a word of the name or an alias."""
+        item = self._by_symbol.get(symbol)
+        if item is None or not q:
+            return False
+        if item.ticker_compact[:1] == q[0]:
+            return True
+        return any(w[:1] == q[0] for f in item.forms for w in f.text.split(" "))
+
+    def resolve_phrase(self, phrase: str, scan: bool = False) -> Mention:
+        """Confidence tiers (owner, 2026-12-20, D12): an exact ticker, name or alias, a lexical match, or a NEAR-exact typo (one edit,
+        at least seven letters, the same first letter, not an ordinary word, e.g. "relaince") resolves by itself. Any looser typo becomes
+        kind "confirm": the agent asks "Do you mean <Company>?" and never runs on it silently."""
+        # The free scan only ever uses a near-exact typo (one edit, seven letters or more), so it searches no further than that.
+        max_typos = (1 if len(normalize(phrase).replace(" ", "")) >= 7 else 0) if scan else None
+        matches = search(self.index, phrase, fuzzy_when_exact=False, max_typos=max_typos)
+        mention = classify(matches)
         mention.phrase = phrase
+        q = normalize(phrase).replace(" ", "")
+        fuzzy_only = bool(matches) and all(m.match_tier == 7 for m in matches[:1])
+        if mention.kind == "clear" and mention.chosen:
+            m = mention.chosen
+            if not fuzzy_only:
+                mention.confidence = "exact" if m.exact else "near"
+            elif m.distance <= 1 and len(q) >= 7 and not is_plain_word(phrase) and self._first_letter_ok(q, m.symbol):
+                mention.confidence = "near"
+            else:
+                mention.kind = "confirm"
+                mention.confidence = "confirm"
+        elif mention.kind == "choices" and fuzzy_only:
+            mention.kind = "confirm"
+            mention.confidence = "confirm"
+        if mention.kind == "confirm":
+            top = matches[0]
+            close = [x for x in matches if x.match_tier == 7 and x.distance <= top.distance + 1]
+            mention.candidates = close[:3] or [top]
+            mention.chosen = mention.candidates[0]
+            mention.assumed = True
         return mention
 
     def resolve_phrase_symbol(self, phrase: str) -> Optional[str]:
@@ -419,9 +459,10 @@ class EntityResolver:
         return m.chosen.symbol if m.kind == "clear" and m.chosen else None
 
     def scan_message(self, message: str) -> List[Mention]:
-        """Pre-match (node 3b): find stock mentions in a message without any model. Longest phrases
-        first, tokens used once. A single common word never matches by prefix; it needs an exact
-        ticker/name/alias hit or a typo of at least five letters."""
+        """Pre-match (node 3b): find stock mentions in a message without any model. Longest phrases first, tokens used once.
+        Strict (D12): a plain English or Hinglish word, a number, or a number-and-word phrase never becomes a stock (not by prefix,
+        not by typo); a single word needs an exact ticker/name/alias hit (a plain word only when written in capitals) or a
+        near-exact typo; a phrase needs an exact hit, a name prefix or a near-exact typo; loose typos are never taken from the scan."""
         toks = _tokens(message)
         used = [False] * len(toks)
         found: List[Tuple[int, Mention]] = []
@@ -435,12 +476,12 @@ class EntityResolver:
                 phrase = " ".join(words)
                 if n == 1 and (len(phrase) < 2 or phrase.lower() in STOPWORDS):
                     continue
-                mention = self.resolve_phrase(phrase)
-                if mention.kind == "none":
+                if n == 1 and (phrase.isdigit() or (is_plain_word(phrase) and not (phrase.isupper() and len(phrase) >= 2))):
+                    continue                    # a number or an ordinary word is not a company name
+                mention = self.resolve_phrase(phrase, scan=True)
+                if mention.kind in ("none", "confirm"):
                     continue
-                if n == 1 and not self._single_word_ok(phrase, mention):
-                    continue
-                if n > 1 and mention.kind == "choices" and not any(m.exact or m.match_tier <= 4 for m in mention.candidates):
+                if not self._scan_ok(words, mention):
                     continue
                 for k in range(i, i + n):
                     used[k] = True
@@ -449,8 +490,16 @@ class EntityResolver:
         return [m for _, m in found]
 
     @staticmethod
-    def _single_word_ok(phrase: str, mention: Mention) -> bool:
+    def _scan_ok(words: Sequence[str], mention: Mention) -> bool:
         pool = [mention.chosen] if mention.chosen else mention.candidates
-        if any(m.exact for m in pool):
-            return True
-        return len(phrase) >= 5 and any(m.match_tier == 7 for m in pool)
+        exact = any(m.exact for m in pool)
+        if len(words) == 1:
+            # A near match must be a typo of the name (one edit, seven letters or more), never a word that merely sits inside a longer
+            # ticker or name ("bond" in EUROBOND, "trace" in ULTRACEMCO).
+            typo = mention.kind == "clear" and mention.confidence == "near" and bool(mention.chosen) and mention.chosen.match_tier == 7
+            return exact or typo
+        if any(w.isdigit() for w in words) and not exact:
+            return False                       # never across a number and a word ("next 30", "6 mahine")
+        if all(is_plain_word(w) for w in words) and not all(w.isupper() for w in words):
+            return False                       # "small cap", "mid cap": ordinary words are a ticker only when written in capitals
+        return exact or any(m.match_tier <= 4 for m in pool) or (mention.kind == "clear" and mention.confidence == "near")

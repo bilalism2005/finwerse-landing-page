@@ -37,7 +37,7 @@ from agent.router import keyword_route, route, parse_horizon  # noqa: E402
 from agent.runner import TurnRequest  # noqa: E402
 from agent.schema import Fact, ToolResult  # noqa: E402
 from agent_testing.fakes import (FakeClock, FakeLiveQuote, FakeRepository, FakeTwitter, ScriptedModel, SYMBOL_ROWS, PRIORITIES, WORLD, StockData,  # noqa: E402
-                           collect, filler_rows, grounded_draft, grounded_writer, keyword_router_json, make_agent, text_of)
+                           collect, draft_cards, filler_rows, grounded_draft, grounded_writer, keyword_router_json, make_agent, text_of)
 from agent.text_rules import find_banned_any_form, find_banned_wording, extract_numbers  # noqa: E402
 from agent.tools import ToolEnv, tool_portfolio  # noqa: E402
 from agent.verifier import VerifierContext, verify, check_text  # noqa: E402
@@ -189,7 +189,9 @@ print("--- explainer cards")
 lib_all = CardLibrary.load(matchable=("reviewed", "draft"))
 lib_default = CardLibrary.load()
 check("all checked-in cards load and validate (no errors)", len(lib_all.cards) == 14 and not lib_all.errors)
-check("every card is marked draft and says pending owner review", all(c.status == "draft" and "pending owner review" in c.raw["review_note"].lower() for c in lib_all.cards))
+check("every shipped card is reviewed by the owner on 2026-12-20 and no longer says pending review",
+      all(c.status == "reviewed" and c.raw["reviewed_by"] == "owner" and c.raw["reviewed_at"] == "2026-12-20" and "pending" not in c.raw["review_note"].lower() for c in lib_all.cards))
+check("the default library (reviewed only) usable cards are all 14", len(lib_default._usable()) == 14 and not lib_default.errors)
 check("required inventory is covered", {"score.overall", "score.technical", "score.safety", "score.sentiment", "indicator.rsi", "indicator.cci", "indicator.macd",
                                          "indicator.average_gap", "label.as_of", "label.stale", "label.missing", "label.under_review",
                                          "basics.timeframes", "basics.not_a_recommendation"} == {c.card_id for c in lib_all.cards})
@@ -209,16 +211,21 @@ m = lib_all.match(fx, {"horizon"})
 check("a fact gets the card matching its field and band", any(c["card_id"] == "score.overall" and c["fact_readings"][0]["band_id"] == "green" for c in m.cards))
 check("status and context cards attach (stale, as-of, not-a-recommendation, timeframes)", {"label.stale", "label.as_of", "basics.not_a_recommendation", "basics.timeframes"} <= {c["card_id"] for c in m.cards})
 check("missing_card event: fields with no card are listed once per run with a count", m.missing_cards == [{"tool": "news", "field": "headline_1", "count": 2}, {"tool": "price", "field": "close", "count": 1}])
-m2 = lib_default.match(fx, set())
-check("a draft card is never attached by default (only 'reviewed' matches)", not [c for c in m2.cards if c["card_id"].startswith(("score.", "indicator."))] and len(m2.missing_cards) == 4)
+m_rev = lib_default.match(fx, set())
+check("reviewed cards attach with the default matcher: the score and indicator cards come with their readings", {"score.overall", "indicator.rsi"} <= {c["card_id"] for c in m_rev.cards} and len(m_rev.missing_cards) == 2)
+lib_draft = draft_cards()
+lib_draft_default = CardLibrary.load(lib_draft.cards[0].path.rsplit(os.sep, 1)[0])      # same draft copies, DEFAULT matcher (reviewed only)
+m2 = lib_draft_default.match(fx, set())
+check("a draft card is never attached by default (only 'reviewed' matches)", not m2.cards and len(m2.missing_cards) == 4 and all(c.status == "draft" for c in lib_draft.cards))
 tmp = tempfile.mkdtemp()
 open(os.path.join(tmp, "broken.json"), "w").write("{not json")
-good = dict(lib_all.cards[0].raw)
+good = dict(lib_all.cards[0].raw, status="draft", reviewed_by=None, reviewed_at=None)
 bad_words = dict(good, card_id="x.bad", what_it_is="You can buy this.")
 no_review = dict(good, card_id="x.rev", status="reviewed")
 for name, c in (("good", good), ("bad_words", bad_words), ("no_review", no_review)):
     json.dump(c, open(os.path.join(tmp, name + ".json"), "w"))
 lib_t = CardLibrary.load(tmp, matchable=("draft",))
+check("a card marked reviewed with no reviewer is still rejected (the owner-reviewed cards carry reviewed_by and reviewed_at)", any("reviewed card needs" in e for _, e in lib_t.errors))
 check("an unparseable, banned-wording or unreviewed 'reviewed' card is skipped with its path; the library still loads", len(lib_t.cards) == 1 and len(lib_t.errors) == 3)
 check("card library version differs when card text differs", lib_t.version != lib_all.version and lib_all.version == CardLibrary.load().version)
 
@@ -363,7 +370,7 @@ check("run logs cards version, prompt version and graph version", rec["cards_ver
 evs, agent, deps, clock = agent_run("u_none", "should I buy or sell Reliance for 3 months?")
 check("decision question never produces buy/sell wording (and is still descriptive)", not find_banned_wording(text_of(evs)) and "overall score" in text_of(evs).lower() and last_record(deps)["horizon"]["buckets"] == ["medium"])
 
-bad_writer = ScriptedModel("bad", lambda req: "Buy Reliance now, it is a good investment. The overall score is 80.")
+bad_writer = ScriptedModel("bad", lambda req: "Buy Reliance now, it is a good investment. Sell it later and invest more.")
 evs, agent, deps, clock = agent_run("u_none", "Should I buy Reliance?", _agent=make_agent(writer_chain=[bad_writer]))
 rec = last_record(deps)
 check("a writer that produces buy wording is blocked: safe template, no banned wording, regeneration used once", rec["safe_template_used"] and rec["regenerations"] == 1 and not find_banned_wording(text_of(evs)) and "written summary was not available" in text_of(evs))
@@ -417,10 +424,27 @@ evs, agent, deps, clock = agent_run("u_none", "can I trade futures and options o
 check("F&O is declined with the fixed message, no tools, no writer call", "outside what Finwerse covers" in text_of(evs) and last_record(deps)["tools_used"] == [] and last_record(deps)["outcome"] == "declined")
 evs, agent, deps, clock = agent_run("u_none", "what is RSI?")
 check("education answers from the card (own text), no stock advice, no model call", "Relative Strength Index" in text_of(evs) and last_record(deps)["models"][-1].get("role") != "writer")
-lib_default = CardLibrary.load()      # the shipped library: every card is draft (matchable = reviewed only)
+lib_default = CardLibrary.load()      # the shipped library: every card is reviewed (matchable = reviewed only)
 evs, agent, deps, clock = agent_run("u_none", "what is RSI?", _agent=make_agent(cards=lib_default))
 rec = last_record(deps)
-check("education allows draft cards (Stage 2b): the answer comes from the draft card and says it is draft explainer text", "Relative Strength Index" in text_of(evs) and "draft explainer text" in text_of(evs) and not rec["missing_cards"] and rec["card_ids"] == ["indicator.rsi"])
+check("education from a REVIEWED card: the answer is the card text with no draft note", "Relative Strength Index" in text_of(evs) and "draft" not in text_of(evs).lower() and not rec["missing_cards"] and rec["card_ids"] == ["indicator.rsi"])
+evs, agent, deps, clock = agent_run("u_none", "what is RSI?", _agent=make_agent(cards=draft_cards()))
+rec = last_record(deps)
+check("education allows draft cards (Stage 2b): a card that is still draft keeps the draft note", "Relative Strength Index" in text_of(evs) and "draft explainer text" in text_of(evs) and not rec["missing_cards"] and rec["card_ids"] == ["indicator.rsi"])
+_wseen = []
+_spy = ScriptedModel("spy", lambda req: (_wseen.append(req), grounded_draft(req.meta))[1])
+evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[_spy], cards=CardLibrary.load()))
+_umsg = "\n".join(m["content"] for m in _wseen[0].messages) if _wseen else ""
+check("reviewed cards reach the writer prompt (default matcher): CARDS carries the real card meaning, not '(none)'",
+      bool(_wseen) and "CARDS:\n(none)" not in _umsg and "CARD Overall score:" in _umsg and "Finwerse's combined score for one holding period" in _umsg and "CARD Not a recommendation" in _umsg)
+_wseen.clear()
+evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[_spy], cards=CardLibrary.load(draft_cards().cards[0].path.rsplit(os.sep, 1)[0])))
+_umsg = "\n".join(m["content"] for m in _wseen[0].messages) if _wseen else ""
+check("a draft card is still excluded from the writer prompt in non-education mode (default matcher)", bool(_wseen) and "CARDS:\n(none)" in _umsg and "CARD Overall score" not in _umsg)
+_budget_cards = lib_default.match(fx, {"horizon", "always"}).cards
+_prompt = prompts.build_writer_user_message("tell me about reliance", [], _budget_cards, [], {"buckets": ["short", "medium", "long"]}, [])
+check("prompt budget: all 14 real cards at once add well under 2,500 words, and the writer reply cap is unchanged by card text (<= 600 tokens)",
+      len(" ".join(prompts.render_card(c) for c in lib_default.match(fx, {"horizon", "always"}).cards).split()) < 2500 and len(_prompt) < config.VERIFIER_MAX_CHARS * 4 and config.WRITER_MAX_TOKENS_COMPLEX <= 600)
 evs, agent, deps, clock = agent_run("u_none", "what is RSI?", _agent=make_agent(cards=CardLibrary([])))
 rec = last_record(deps)
 check("education with no card at all says so and logs a missing_card", "do not have an explanation" in text_of(evs) and rec["missing_cards"] and rec["missing_cards"][0]["tool"] == "education")
@@ -441,7 +465,7 @@ check("trade review (D2) needs no 'which trade?' question: both closed trades ar
       not any(e.event == "choices" for e in evs) and evs[-1].event == "done" and rec["intents"] == ["trade_review"]
       and sorted({f["symbol"] for f in rec["facts"] if f["tool"] == "trade_facts"}) == ["INFY", "TCS"] and not any(f["tool"] == "impulse" for f in rec["facts"]))
 evs, agent, deps, clock = agent_run("u_none", "review my trades")
-check("no sold trades is said plainly", "no closed trades" in text_of(evs))
+check("no sold trades is said plainly, with the offer to add one and nothing analysed (D9)", any(e.event == "choices" and "no closed trades saved yet" in e.data["prompt"] and [o["label"] for o in e.data["options"]] == ["Add a trade", "Never mind"] for e in evs) and not text_of(evs))
 
 print("--- second interaction (memory): 'that stock' and numbers never remembered")
 agent, deps, clock = make_agent()

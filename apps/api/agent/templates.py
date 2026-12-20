@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from . import prompts
+from . import prompts, trades as _trades
 from .facts import score_band
 
 STATUS_WORDS = {"fresh": "current", "stale": "older than usual", "missing": "not available", "under_review": "under review"}
@@ -20,6 +20,7 @@ UNAVAILABLE_SENTENCES = {
     "base_rates_not_built": "Past-performance statistics are not available yet.",
     "ranked_lists_not_built": "Ranked lists are not available yet.",
     "twitter_not_configured": "Recent social-media chatter is not available yet.",
+    "twitter_unavailable": "Recent social-media chatter is not available yet.",
 }
 
 # Labelled gaps that are not a missing data product but something that could not be done this turn. The answer states them
@@ -28,7 +29,8 @@ GAP_SENTENCES = {
     "news_not_refreshed": "Live news could not be refreshed right now, so this may not include the latest articles.",
     "nifty_history_not_stored": "Finwerse does not store Nifty 50 history yet, so a trend or pattern is not available.",
 }
-TRADE_NOT_FOUND = "I could not find that closed trade in your records. Please pick one of your closed trades and ask again."
+# D9 (rule 21f): a trade is analysed only if it is saved; these say what is missing. The "Add this trade" buttons are built by agent/trades.py.
+TRADE_NOT_FOUND = _trades.TRADE_NOT_FOUND
 TRADE_REVIEW_FAILED = "The trade review could not be completed right now. Please try again in a moment."
 MARKET_UNAVAILABLE = "The live Nifty 50 quote could not be fetched right now, so a market view is not available at the moment."
 RANKED_NONE = "No stock could be listed right now: none passed the checks for liquid, eligible stocks with a current score."
@@ -66,9 +68,45 @@ ACTION_NOT_YET = ("Changing holdings or alerts from this chat is not available y
                   "You can make the change on the Portfolio and Alerts screens of the app.")
 NO_HOLDINGS = ("You have no holdings saved in Finwerse yet, so there is nothing to review. "
                "Once you add holdings on the Portfolio screen, I can look at them with you.")
-NO_SOLD_TRADES = "You have no closed trades recorded yet, so there is nothing to review."
+NO_SOLD_TRADES = _trades.NO_SOLD_TRADES
 CLARIFY = ("What would you like to know? You can ask things like: \"Tell me about Reliance\", \"What is the price of TCS?\", "
            "\"News on Infosys\", \"What does RSI mean?\" or \"Why is my portfolio weak?\"")
+# Buttons when the router model is unavailable and the question is not understood, and for a criteria request (rules 15b, 15c).
+MENU_PROMPT = "I could not tell what you would like to know. What would you like to do?"
+MENU_TOP = ("menu_top", "Top scored stocks")
+MENU_STOCK = ("menu_stock", "Check a specific stock")
+MENU_PORTFOLIO = ("menu_portfolio", "Review my portfolio")
+MENU_OPTIONS = [MENU_TOP, MENU_STOCK, MENU_PORTFOLIO]
+CRITERIA_OPTIONS = [MENU_TOP, MENU_STOCK]
+CRITERIA_SENTENCE = "Ask AI cannot filter stocks by {what} yet, but it can show the highest Finwerse scores or look at one stock you name."
+CRITERIA_WHAT_FALLBACK = "that kind of property"
+CONFIRM_PROMPT = "Do you mean {company}?"
+CONFIRM_NO = ("__none__", "No, a different stock")
+
+
+def criteria_sentence(attribute: str) -> str:
+    """One plain sentence. The attribute is the router model's few words, so it is shown only when it is short, plain letters, digits and
+    spaces, and free of the banned wording; otherwise the generic phrase is used."""
+    from .text_rules import find_banned_any_form
+    a = re.sub(r"\s+", " ", (attribute or "").strip())
+    squashed = re.sub(r"[^A-Za-z]+", "", a)          # also 'bu-y' and 'b u y': the echo is dropped when the letters run together into banned wording
+    ok = (bool(a) and len(a) <= 40 and re.fullmatch(r"[A-Za-z0-9 \-]+", a) is not None and not find_banned_any_form(a)
+          and not find_banned_any_form(squashed))
+    return CRITERIA_SENTENCE.format(what=a if ok else CRITERIA_WHAT_FALLBACK)
+
+
+def menu_options(options) -> List[Dict[str, Any]]:
+    return [{"id": i, "label": label} for i, label in options]
+
+
+def confirm_options(candidates: Sequence[Tuple[str, str]]) -> List[Dict[str, Any]]:
+    """Buttons of the 'Do you mean <Company>?' card: yes for the best match, the other close candidates, then 'No, a different stock'."""
+    opts = [{"id": candidates[0][0], "label": f"Yes, {candidates[0][1]}", "sublabel": candidates[0][0]}]
+    opts += [{"id": sym, "label": name, "sublabel": sym} for sym, name in candidates[1:3]]
+    opts.append({"id": CONFIRM_NO[0], "label": CONFIRM_NO[1]})
+    return opts
+
+
 NOT_FOUND_STOCK = "I could not find a stock by that name. Please check the name or the ticker."
 STOCK_QUESTION = "Which stock do you mean?"
 TRADE_QUESTION = "Which closed trade would you like me to look at?"
@@ -193,7 +231,54 @@ def education_answer(card: Dict[str, Any]) -> str:
     return "\n\n".join(blocks)
 
 
+FORECAST_SENTENCE = "Ask AI cannot forecast whether a price will rise or fall, and Finwerse's probability scores are not available yet."
+BUSY_LINE = "The explanation service is busy, so this is a short summary."
+_BAND_VERDICT = {"Red": "weak", "Amber": "middling", "Green": "strong"}
+_PERIOD_ORDER = ("short", "medium", "long")
+
+
+def with_forecast_sentence(text: str) -> str:
+    """Rule 10h: a chance-of-a-move question always opens with the fixed sentence that Ask AI cannot forecast (added in code, whoever wrote the rest)."""
+    return text if text.startswith(FORECAST_SENTENCE) else f"{FORECAST_SENTENCE}\n\n{text}"
+
+
+NO_ADVICE_SENTENCE = "Ask AI cannot advise whether to act on a stock."
+
+
+def with_decision_line(text: str) -> str:
+    """M2: a question about whether to act always opens with the fixed sentence that Ask AI cannot advise on that (added in code)."""
+    return text if text.lstrip().startswith(NO_ADVICE_SENTENCE) else f"{NO_ADVICE_SENTENCE}\n\n{text}"
+
+
+def verdict_line(facts: Sequence[Dict[str, Any]], symbol: Optional[str], name: str, periods: Sequence[str]) -> Optional[str]:
+    """One-line verdict from the overall-score bands of the period(s) asked about (rule 10h), built in code from facts only:
+    all periods in one band -> 'Name: all three periods read weak (Red band): Short 12, Medium 20, Long 30.'; different bands ->
+    'Name: mixed readings by band: Short Red (12), Medium Amber (50), Long Amber (60).' None when no period has a usable overall score."""
+    rows: List[Tuple[str, str, str]] = []
+    for p in _PERIOD_ORDER:
+        if p not in {x.lower() for x in periods}:
+            continue
+        f = next((x for x in facts if x["tool"] == "scores" and x["field"] == f"overall_score_{p}" and (symbol is None or x.get("symbol") == symbol)), None)
+        if f is None or f.get("status") in ("missing", "under_review") or not isinstance(f.get("value"), (int, float)) or isinstance(f.get("value"), bool):
+            continue
+        rows.append((p.capitalize(), f["display"], score_band_word(f["value"])))
+    if not rows:
+        return None
+    bands = {b for _, _, b in rows}
+    if len(bands) == 1:
+        band = rows[0][2]
+        word = _BAND_VERDICT[band]
+        scores = ", ".join(f"{p} {d}" for p, d, _ in rows)
+        if len(rows) == 3:
+            return f"{name}: all three periods read {word} ({band} band): {scores}."
+        if len(rows) == 2:
+            return f"{name}: both periods read {word} ({band} band): {scores}."
+        return f"{name}: the {rows[0][0]} period reads {word} ({band} band): {rows[0][1]}."
+    return f"{name}: mixed readings by band: " + ", ".join(f"{p} {b} ({d})" for p, d, b in rows) + "."
+
+
 SAFE_MAX_FACTS = 8
+SAFE_MAX_POINTS = 3
 _SAFE_PRIORITY = (("price", "close"), ("scores", "overall_score_"), ("scores", "technical_score_"), ("scores", "safety_score_"),
                   ("scores", "sentiment_score_"), ("indicators", "rsi_value"), ("indicators", "macd_crossover"), ("fundamentals", "pe_ratio"))
 DECISION_NOTE = "Ask AI cannot advise whether to act on a stock. Here {is_are} the {periods} for {name} and what {it_means}."
@@ -267,12 +352,16 @@ def _fact_line(f: Dict[str, Any], readings: Dict[str, str]) -> str:
 
 def safe_template(facts: Sequence[Dict[str, Any]], names: Dict[str, str], gaps: Sequence[Dict[str, Any]],
                   cards: Optional[Sequence[Dict[str, Any]]] = None, horizon: Optional[Dict[str, Any]] = None,
-                  intents: Optional[Sequence[str]] = None) -> str:
+                  intents: Optional[Sequence[str]] = None, asks_forecast: bool = False, model_busy: bool = False) -> str:
     """Compact safe answer (spec/agent.md D6e, ask-ai-chatbot.md rule 10g: the first line is the direct answer).
     A decision question opens with the decision note (worded for the periods shown), then a short line saying a written
     summary was not available, then the scores. Any other question opens with its first key fact as the one-line answer
     (for scores: the period score with its band), then at most 8 key facts in all each with a plain-language meaning, then the
-    short 'written summary was not available' line and the gaps. No generated prose and no outside text; no table."""
+    short 'written summary was not available' line and the gaps. No generated prose and no outside text; no table.
+    D11 (rule 10h): the first line is a code-built verdict from the score bands of the period(s) asked about (one line per stock), then at
+    most three short points, then the limits; a chance-of-a-move question opens with the fixed 'cannot forecast' sentence; `model_busy`
+    (a provider rate limit stopped the writer) adds the line 'The explanation service is busy ...'."""
+    busy = [BUSY_LINE] if model_busy else []
     gap_notes = sorted({GAP_SENTENCES[g["code"]] for g in gaps if g["code"] in GAP_SENTENCES})
     if not [f for f in facts if not f.get("external")]:
         return " ".join([prompts.SAFE_TEMPLATE_NO_FACTS] + gap_notes)
@@ -295,16 +384,31 @@ def safe_template(facts: Sequence[Dict[str, Any]], names: Dict[str, str], gaps: 
         if key:
             blocks.append((sym, key))
     lines: List[str] = []
+    if asks_forecast:
+        lines.append(FORECAST_SENTENCE)
     if decision and blocks:
         sym, key = blocks[0]
         p, is_are, it_means = _periods_phrase([f.get("qualifier") or "" for f in key])
         lines.append(DECISION_NOTE.format(name=names.get(sym, sym), periods=p, is_are=is_are, it_means=it_means))
         lines.append(prompts.SAFE_TEMPLATE_INTRO)
+        lines += busy
+        v = verdict_line(facts, sym, names.get(sym, sym), periods)
+        if v:
+            lines.append(v)
     elif blocks:
-        sym, key = blocks[0]
-        lead = _fact_line(key[0], readings)
-        lines.append(f"{names.get(sym, sym)}: {lead}" if sym else lead)
-        blocks[0] = (sym, key[1:])           # the first key fact is the answer line, not repeated as a bullet
+        verdicts = []
+        for i, (sym, key) in enumerate(blocks):
+            v = verdict_line(facts, sym, names.get(sym, sym), periods) if sym else None
+            if v:
+                verdicts.append(v)
+                blocks[i] = (sym, [f for f in key if not (f["field"].startswith("overall_score_") and f["id"] not in readings)][:SAFE_MAX_POINTS])   # the verdict already carries them
+        if verdicts:
+            lines += verdicts
+        else:
+            sym, key = blocks[0]
+            lead = _fact_line(key[0], readings)
+            lines.append(f"{names.get(sym, sym)}: {lead}" if sym else lead)
+            blocks[0] = (sym, key[1:])           # the first key fact is the answer line, not repeated as a bullet
     for sym, key in blocks:
         if not key:
             continue
@@ -317,6 +421,7 @@ def safe_template(facts: Sequence[Dict[str, Any]], names: Dict[str, str], gaps: 
     elif not decision:
         lines.append("")
         lines.append(prompts.SAFE_TEMPLATE_INTRO)
+        lines += busy
     notes = sorted({unavailable_sentence(g["code"].split(":", 1)[1]) for g in gaps if g["code"].startswith("unavailable:")}
                    | {GAP_SENTENCES[g["code"]] for g in gaps if g["code"] in GAP_SENTENCES}
                    | {GENERIC_GAP_NOTES["tool_error"] for g in gaps if g["code"].startswith("tool_error:")})

@@ -305,7 +305,8 @@ REQUIRED_LIVE_TOOLS = frozenset({"price", "market"})   # a missing live quote is
 
 def _is_not_configured(res: Any) -> bool:
     """A provider with no credentials in this environment is 'not available yet', not a failure to read data."""
-    return bool(res.reason) and str(res.reason).endswith("_not_configured") and res.tool not in REQUIRED_LIVE_TOOLS
+    reason = str(res.reason or "")
+    return bool(reason) and (reason.endswith("_not_configured") or reason == "twitter_unavailable") and res.tool not in REQUIRED_LIVE_TOOLS
 
 
 def build_facts(results: Sequence[Dict[str, Any]]) -> Tuple[List[Fact], List[Dict[str, Any]]]:

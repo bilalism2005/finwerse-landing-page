@@ -19,7 +19,7 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from . import actions as actions_mod, calc, config, events, prompts, router as router_mod, templates
+from . import actions as actions_mod, calc, config, events, prompts, router as router_mod, templates, trades as trades_mod
 from .cards import CardLibrary
 from .facts import build_facts, merge_facts
 from .fallbacks import FallbackEnv, needs_fallback, run_fallbacks
@@ -68,6 +68,12 @@ class AgentState(TypedDict, total=False):
     action_answer: Optional[Dict[str, Any]]
     action_text: str
     action_outcome: str
+    # D8/D9 (rules 21e, 21f): the trade question. `trade_ctx` is what was understood; `trade_choice` the button just picked; `action_prefill` what the
+    # action planner starts from; `lead_text` a confirmed-save sentence that opens the review which follows it
+    trade_ctx: Optional[Dict[str, Any]]
+    trade_choice: Optional[str]
+    action_prefill: Optional[Dict[str, Any]]
+    lead_text: str
     # pause
     pending: Optional[Dict[str, Any]]
     resolved_answer: Optional[Dict[str, Any]]
@@ -216,6 +222,7 @@ def _fresh_turn() -> Dict[str, Any]:
         "resolved_answer": None, "pause_resolution": None, "fixed": None, "route_kind": "", "mentions": [],
         "terminal_error": None, "outcome": "", "final_text": "", "trace": [],
         "action_draft": None, "action_answer": None, "action_text": "", "action_outcome": "",
+        "trade_ctx": None, "trade_choice": None, "action_prefill": None, "lead_text": "",
     }
 
 
@@ -302,42 +309,79 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         rr, scan = await asyncio.gather(
             router_mod.route(deps.models.router, message, ctx.get("messages", []), ctx.get("summary", "")),
             asyncio.to_thread(resolver.scan_message, message))
+        # D12 (rule 15c): the router model is the authority on whether a company was NAMED. Its phrases are resolved; the free scan of the
+        # whole message adds a stock only when it is an exact ticker/name/alias hit while the model is up, and never from an ordinary word.
         mentions: List[Mention] = []
+        unresolved: List[str] = []
         for phrase in rr.stock_mentions:
             m = resolver.resolve_phrase(phrase)
             if m.kind != "none":
                 mentions.append(m)
+            else:
+                unresolved.append(phrase)
         seen = {m.chosen.symbol for m in mentions if m.chosen}
         for m in scan:
             if m.chosen and m.chosen.symbol in seen:
                 continue
             if m.kind == "choices" and any(m.phrase.lower() == x.phrase.lower() for x in mentions):
                 continue
+            if rr.source == "model":
+                # B2: while the router model is up, a scan-only hit counts only when it is typed as a ticker (capitals, "AMBER"); a word the
+                # model did not name ("small cap", "beta", "bond") is never a stock. The model-down fallback keeps the stricter scan tiers.
+                typed_ticker = (" " not in m.phrase and len(m.phrase) >= 2 and m.phrase.isupper() and m.kind == "clear"
+                                and bool(m.chosen) and m.chosen.exact)
+                if not typed_ticker:
+                    continue
+            elif not any(c.exact for c in ([m.chosen] if m.chosen else m.candidates)):
+                continue
             mentions.append(m)
-        unresolved = [p for p in rr.stock_mentions if resolver.resolve_phrase(p).kind == "none"]
+        solid = [m for m in mentions if m.kind in ("clear", "choices")]
+        my_or_that = rr.uses_my_stock or rr.uses_that_stock
+        if solid:
+            mentions = solid                                  # a clear mention suppresses weaker typo candidates
 
         intents = list(rr.intents)
-        # D1: with no stock named, the keyword router's ranked_list signal is merged in and wins over decision_question / stock_overview.
-        stock_named = bool(mentions) or bool(unresolved)
-        intents = router_mod.merge_ranked_signal(intents, router_mod.keyword_route(message).intents, stock_named, rr.uses_my_stock or rr.uses_that_stock)
-        # D3: "my <stock> trace / trade / trades" is a trade review when the stock is one the user holds or has sold.
-        if "trade_review" not in intents and "action" not in intents and "education" not in intents and "out_of_scope" not in intents \
-                and router_mod.MY_TRADE_RE.search(message) and any(m.kind == "clear" and m.chosen for m in mentions):
-            owned = {h["symbol"] for h in state.get("holdings", [])}
-            try:
-                owned |= {t["symbol"] for t in await asyncio.to_thread(deps.repo.holdings, state["user_id"], "sold")}
-            except Exception:   # noqa: BLE001  -- an unreadable list simply leaves the model's reading
-                logger.warning("intent_router: closed-trade read failed")
-            if any(m.kind == "clear" and m.chosen and m.chosen.symbol in owned for m in mentions):
+        criteria = router_mod.is_criteria_request(rr, bool(solid) or my_or_that) and set(intents) <= (router_mod.DISCOVERY_GENERIC | {"sector"})
+        # D10 (rule 15b): discovery is decided by structure over the model's judgement, not by words.
+        discovery = not criteria and router_mod.is_discovery(intents, rr.wants_stock_ideas, bool(solid) or bool(unresolved) or my_or_that)
+        if criteria or discovery:
+            mentions = [m for m in mentions if m.kind != "confirm"]     # a loose typo is never a stock the user named here
+        if discovery:
+            intents = ["ranked_list"]
+        # D3 / M4: "my <stock> trace / trade / trades" (the model's refers_to_own_trade, or the typed pattern as the fallback) is a trade review. A stock
+        # without a saved closed trade then reaches the D9 flow (slot_check): "no such trade is saved" with "Add this trade" / "Record the sale".
+        own_trade = rr.refers_to_own_trade or bool(router_mod.MY_TRADE_RE.search(message))
+        if own_trade and "trade_review" not in intents and not ({"action", "education", "out_of_scope"} & set(intents)) \
+                and not (rr.trade_statement != "none") and not discovery and not criteria:
+            clear_m = [m for m in mentions if m.kind == "clear" and m.chosen]
+            if rr.refers_to_own_trade and (clear_m or not (rr.uses_my_stock or rr.uses_that_stock)):
                 intents = ["trade_review"]
+            elif clear_m:
+                owned = {h["symbol"] for h in state.get("holdings", [])}
+                try:
+                    owned |= {t["symbol"] for t in await asyncio.to_thread(deps.repo.holdings, state["user_id"], "sold")}
+                except Exception:   # noqa: BLE001  -- an unreadable list simply leaves the model's reading
+                    logger.warning("intent_router: closed-trade read failed")
+                if any(m.chosen.symbol in owned for m in clear_m):
+                    intents = ["trade_review"]
         horizon = router_mod.parse_horizon(message, rr.horizon_words)
         flags = {"guarantee": rr.guarantee, "non_english": rr.non_english, "unresolved_phrases": unresolved,
-                 "beyond_12_months": bool(horizon and horizon.beyond_12_months), "topic": rr.topic}
+                 "beyond_12_months": bool(horizon and horizon.beyond_12_months), "topic": rr.topic,
+                 "asks_forecast": bool(rr.asks_forecast) and not discovery and not criteria, "router_source": rr.source,
+                 "router_unavailable": rr.unavailable_reason}
+        if discovery and rr.criteria_text.strip():
+            flags["criteria_note"] = templates.criteria_sentence(rr.criteria_text)        # M1: the picks are shown, and the extra wish is named as not filterable
+        # D8 (rule 21e): the router MODEL judged this a past-tense trade statement; code reads its details and decides what happens next.
+        trade_ctx = None
+        if rr.trade_statement != "none" and deps.actions is not None and not ({"education", "out_of_scope"} & set(intents)):
+            trade_ctx = trades_mod.statement_context(message, rr.trade_statement, [_mention_to_dict(m) for m in mentions], unresolved, actions_mod.ist_today(_now(deps)))
         fixed: Optional[Dict[str, Any]] = None
         kind = "stock"
         has_letters = bool(re.search(r"[A-Za-z]", message))
         if "out_of_scope" in intents:
             kind, fixed = "out_of_scope", {"text": templates.fixed_out_of_scope(message), "outcome": "declined"}
+        elif trade_ctx:
+            kind = "trade_choice"
         elif "action" in intents:
             if deps.actions is None:
                 kind, fixed = "action", {"text": templates.ACTION_NOT_YET, "outcome": "declined"}
@@ -345,18 +389,31 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 kind = "action_flow"
         elif "education" in intents:
             kind = "education"
+        elif criteria:
+            # Rule 15c: the user described stock criteria; say plainly that Ask AI has no such filter and offer what it can do.
+            intents = []
+            sentence = templates.criteria_sentence(rr.criteria_text)
+            if state.get("prior_ask"):
+                kind, fixed = "clarify", {"text": sentence, "outcome": "asked"}
+            else:
+                kind = "menu"
+                flags["menu"] = {"prompt": sentence, "options": templates.menu_options(templates.CRITERIA_OPTIONS)}
         else:
             if not intents:
                 if mentions or rr.uses_my_stock or rr.uses_that_stock:
                     intents = ["stock_overview"]
+                elif rr.source == "keyword" and not state.get("prior_ask"):
+                    # Rule 15b: the router model was unavailable and the keyword fallback cannot tell: ONE question with buttons.
+                    kind = "menu"
+                    flags["menu"] = {"prompt": templates.MENU_PROMPT, "options": templates.menu_options(templates.MENU_OPTIONS)}
                 else:
                     kind, fixed = "clarify", {"text": templates.CLARIFY, "outcome": "asked"}
             if not has_letters or len(message.strip()) < 2:
                 kind, fixed = "clarify", {"text": templates.CLARIFY, "outcome": "asked"}
-            if kind == "stock" and horizon and horizon.under_7_days and (horizon.explicit_span or "decision_question" in intents):
+            if kind == "stock" and horizon and horizon.under_7_days and (horizon.explicit_span or "decision_question" in intents or (discovery and not router_mod.under_7_is_today_only(message, rr.horizon_words))):
                 kind, fixed = "under_7", {"text": templates.UNDER_7_DAYS, "outcome": "declined"}
         return {"router": rr.to_dict(), "mentions": [_mention_to_dict(m) for m in mentions], "intents": intents, "route_kind": kind,
-                "fixed": fixed, "horizon": horizon.to_dict() if horizon else None, "flags": flags,
+                "fixed": fixed, "horizon": horizon.to_dict() if horizon else None, "flags": flags, "trade_ctx": trade_ctx,
                 "budget": {**state.get("budget", {}), "tokens_in": state.get("budget", {}).get("tokens_in", 0) + rr.tokens_in,
                            "tokens_out": state.get("budget", {}).get("tokens_out", 0) + rr.tokens_out},
                 "models_used": list(state.get("models_used", [])) + ([{"role": "router", "model": rr.model, "source": rr.source}])}
@@ -369,6 +426,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             return "education"
         if kind == "action_flow":
             return "propose_action"
+        if kind == "trade_choice":
+            return "trade_intent"
         return "resolve_entities"
 
     # ============================================================ education branch (stub: card text, no model)
@@ -403,7 +462,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
     async def propose_action(state: AgentState) -> Dict[str, Any]:
         uid = state["user_id"]
         resolver = await deps.resolver.get()
-        held, alert_rows = await asyncio.gather(asyncio.to_thread(deps.repo.holdings, uid, "held"), asyncio.to_thread(deps.repo.alerts, uid), return_exceptions=True)
+        held, alert_rows, sold_rows = await asyncio.gather(asyncio.to_thread(deps.repo.holdings, uid, "held"), asyncio.to_thread(deps.repo.alerts, uid),
+                                                           asyncio.to_thread(deps.repo.holdings, uid, "sold"), return_exceptions=True)
+        if isinstance(sold_rows, Exception):
+            sold_rows = []                      # only the duplicate check of "add this trade" needs it; the execution re-checks
         if isinstance(held, Exception) or isinstance(alert_rows, Exception):
             logger.warning("propose_action: read failed")
             return {"action_text": "I could not read your holdings and alerts just now, so I have not changed anything. Please try again.", "action_outcome": "partial",
@@ -415,12 +477,15 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         def close_lookup(symbol: str, day: Any) -> Optional[Dict[str, Any]]:
             return deps.repo.close_on_or_before(symbol, day)         # runs in the planner's worker thread; a bounded read (rule 21d)
 
-        planner = actions_mod.ActionPlanner(resolver, held, alert_rows, actions_mod.ist_today(_now(deps)), review, close_lookup)
+        planner = actions_mod.ActionPlanner(resolver, held, alert_rows, actions_mod.ist_today(_now(deps)), review, close_lookup, sold_rows)
         draft, ans = state.get("action_draft"), state.get("action_answer")
+        prefill = state.get("action_prefill")
         if draft and ans:
             res, draft = await asyncio.to_thread(planner.answer, draft, ans.get("text") or "", ans.get("option_id"))
         elif draft:
             res, draft = await asyncio.to_thread(planner.answer, draft, "", None)
+        elif prefill:                       # from the trade question (D8/D9): the stock and the details are already known
+            res, draft = await asyncio.to_thread(planner.start, state["message"], prefill.get("type"), prefill)
         else:
             res, draft = await asyncio.to_thread(planner.start, state["message"])
         protected = planner.protected() + [resolver.display(s) for s in (draft or {}).get("offered_symbols", [])]
@@ -428,6 +493,12 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             text = actions_mod.clean_text(res.text, protected) or "I have not changed anything."
             return {"action_text": text, "action_outcome": res.outcome, "action_draft": None, "action_answer": None, "pending": None,
                     "pause_resolution": "cancelled" if res.outcome == "cancelled" else state.get("pause_resolution")}
+        if isinstance(res, actions_mod.Offer):
+            # D9 duplicate: the trade is already saved; nothing is proposed. One question: analyse it, or never mind.
+            pend = make_pending(deps, "option", actions_mod.clean_text(res.text, protected) or "That trade is already saved.", res.options, True, "trade_intent")
+            pend["slot"] = "offer"
+            return {"pending": pend, "trade_ctx": {"origin": "offer", "symbol": res.ctx.get("symbol"), "trade_ids": res.ctx.get("trade_ids", []), "details": {}},
+                    "trade_choice": None, "action_draft": None, "action_answer": None, "action_prefill": None}
         if isinstance(res, actions_mod.Ask):
             prompt = actions_mod.clean_text(res.prompt, protected) or "Please tell me more."
             pend = make_pending(deps, res.kind, prompt, res.options, res.allow_free_text, "propose_action")
@@ -447,7 +518,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             return {"action_text": text, "action_outcome": "declined", "action_draft": None, "action_answer": None, "pending": None}
         _emit(events.confirm(pending_id, action_id, token, res.summary, res.fields, expires.isoformat()))
         pend = {"pending_id": pending_id, "kind": "confirm", "prompt": res.summary, "options": [], "allow_free_text": True, "resume_at": "execute_action",
-                "action_id": action_id, "expires_at": expires.isoformat(), "summary": res.summary, "fields": res.fields}
+                "action_id": action_id, "expires_at": expires.isoformat(), "summary": res.summary, "fields": res.fields,
+                "then_analyse": bool(res.then_analyse)}
         return {"pending": pend, "action_draft": None, "action_answer": None, "outcome": "asked"}
 
     @traced("action_reply")
@@ -456,6 +528,76 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         (its numbers are the user's own and the stored holding's, not facts of a data tool)."""
         text = state.get("action_text") or "I have not changed anything."
         return {"draft": text, "outcome": state.get("action_outcome") or "answered", "safe_template_used": False}
+
+    # ============================================================ D8/D9 the trade question (the model only labelled the statement; code decides)
+    @traced("trade_intent")
+    async def trade_intent(state: AgentState) -> Dict[str, Any]:
+        """Rules 21e and 21f. First entry: ask which stock if it is not settled, then ONE question with two buttons ("Record it in my
+        portfolio" / "Analyse this trade"). Re-entered with the button that was picked (`trade_choice`): record -> the action flow with the
+        stated details prefilled; analyse -> the trade review of a SAVED closed trade, or, when none matches, the offer to add it.
+        Nothing is analysed, guessed or written here."""
+        uid = state["user_id"]
+        resolver = await deps.resolver.get()
+        ctx = dict(state.get("trade_ctx") or {})
+        choice = state.get("trade_choice")
+        details = ctx.get("details") or {}
+        sym = ctx.get("symbol")
+        done: Dict[str, Any] = {"trade_choice": None, "action_prefill": None, "pending": None}
+
+        def ask(kind: str, prompt: str, opts: List[Dict[str, Any]], slot: str, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+            names = [n for n in ([resolver.display(sym), resolver.name_of(sym) or ""] if sym else []) if n]
+            prompt = actions_mod.clean_text(prompt, names) or "What would you like to do with this trade?"        # authored text keeps to the wording rule
+            pend = make_pending(deps, kind, prompt, opts, True, "trade_intent")
+            pend["slot"] = slot
+            return {**done, "pending": pend, "trade_ctx": extra if extra is not None else ctx}
+
+        if choice in (None, "stock_set"):
+            if not sym:                                              # rule 15: a stock that is not settled is asked about first
+                opts = [{"id": s, "label": resolver.display(s), "sublabel": s} for s in ctx.get("options", [])]
+                prompt = f"Which one do you mean by \"{ctx.get('ask_phrase')}\"?" if opts else templates.NOT_FOUND_STOCK
+                return {**ask("stock", actions_mod.clean_text(prompt, [resolver.display(s["id"]) for s in opts]) or templates.NOT_FOUND_STOCK, opts, "stock"), "prior_ask": True}
+            nm = resolver.display(sym)
+            protected = [nm, resolver.name_of(sym) or ""]
+            prompt = actions_mod.clean_text(f"{trades_mod.CHOICE_QUESTION} {trades_mod.echo_line(nm, sym, details)}", protected) or trades_mod.CHOICE_QUESTION
+            return ask("option", prompt, trades_mod.options("record", "analyse"), "intent")
+        if choice == "record":
+            side = details.get("side")
+            forced = "add_holding" if side == "purchase" else "record_sale" if side == "sale" else None
+            prefill = {"type": forced, "symbol": sym, "details": details, "closed": side == "both", "closed_if_not_held": side == "sale", "analyse_after": False}
+            return {**done, "action_prefill": prefill, "route_kind": "action_flow"}
+        if choice in ("add_trade", "record_sale"):                   # the offer of rule 21f; the review is offered once the trade is saved
+            prefill = ({"closed": True, "symbol": sym, "details": details, "analyse_after": True} if choice == "add_trade" else
+                       {"type": "record_sale", "symbol": sym, "details": details, "analyse_after": True})
+            return {**done, "action_prefill": prefill, "route_kind": "action_flow"}
+        # ---- choice == "analyse": only a SAVED closed trade is analysed
+        try:
+            sold = await asyncio.to_thread(deps.repo.holdings, uid, "sold")
+        except Exception as e:   # noqa: BLE001
+            logger.warning("trade_intent: closed-trade read failed (%s)", type(e).__name__)
+            return {**done, "action_text": "I could not read your closed trades just now, so I have not analysed anything. Please try again.", "action_outcome": "partial"}
+        ids = {str(i) for i in (ctx.get("trade_ids") or [])}
+        matches = [t for t in sold if str(t["id"]) in ids] if ids else trades_mod.match_closed(sold, sym, details)
+        if matches:
+            chosen = matches[:config.TRADE_REVIEW_MAX_TRADES]
+            stocks, seen = [], set()
+            for t in chosen:
+                if t["symbol"] not in seen:
+                    seen.add(t["symbol"])
+                    stocks.append(_stock_entry(resolver, t["symbol"], "trade", confidence="user"))
+            return {**done, "intents": ["trade_review"], "route_kind": "stock", "entities": {"stocks": stocks, "holdings": [], "trades": chosen}}
+        if details.get("side") == "purchase" and not ids:
+            return ask("option", trades_mod.PURCHASE_ONLY, trades_mod.options("record", "never_mind"), "offer")
+        text, opts = trades_mod.offer(resolver.display(sym) if sym else None, sym, [h["symbol"] for h in state.get("holdings", [])], [t["symbol"] for t in sold])
+        return ask("option", text, opts, "offer")
+
+    def after_trade_intent(state: AgentState) -> str:
+        if state.get("pending"):
+            return "ask_user"
+        if state.get("action_text"):
+            return "action_reply"
+        if state.get("action_prefill"):
+            return "propose_action"
+        return "slot_check"
 
     # ============================================================ 4 resolve_entities
     @traced("resolve_entities")
@@ -468,6 +610,11 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         out: Dict[str, Any] = {"resolved_answer": None, "pending": None}
 
         ra = state.get("resolved_answer")
+        if state.get("route_kind") == "menu" and not ra:
+            # Rules 15b/15c: ONE question with buttons (router model down and nothing understood, or a criteria request).
+            menu = state.get("flags", {}).get("menu") or {"prompt": templates.MENU_PROMPT, "options": templates.menu_options(templates.MENU_OPTIONS)}
+            return {"pending": make_pending(deps, "menu", menu["prompt"], menu["options"], True, "resolve_entities"), "prior_ask": True,
+                    "entities": ents, "resolved_answer": None}
         if ra and ra.get("symbols"):
             ents["stocks"] = [_stock_entry(resolver, s, "chosen", confidence="user") for s in ra["symbols"]]
             out["entities"] = ents
@@ -483,6 +630,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         clear = [m for m in mentions if m["kind"] == "clear"]
         gave_up = bool(ra and ra.get("gave_up"))          # the user's reply named no stock we can find: do not ask again (rule 17a)
         ambiguous = [] if gave_up else [m for m in mentions if m["kind"] == "choices"]
+        # A loose typo ("confirm" tier, rule 15c) is asked about once: "Do you mean <Company>?". Never used silently.
+        confirms = [] if (gave_up or state.get("prior_ask")) else [m for m in mentions if m["kind"] == "confirm"]
         stocks = []
         seen = set()
         for m in clear:
@@ -490,7 +639,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 seen.add(m["chosen"])
                 stocks.append(_stock_entry(resolver, m["chosen"], "matched", m["phrase"], m["assumed"], "high" if not m["assumed"] else "medium"))
         pending = None
-        if not stocks and not ambiguous:
+        if not stocks and not ambiguous and not confirms:
             if rr.get("uses_my_stock"):
                 stocks, pending, extra = await _my_stock(state, resolver, held, memory)
                 ents["others_not_shown"] = extra
@@ -516,11 +665,41 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             opts = [{"id": c["symbol"], "label": resolver.display(c["symbol"]), "sublabel": c["symbol"]} for c in m["candidates"]]
             pending = make_pending(deps, "stock", f"Which one do you mean by \"{m['phrase']}\"?", opts, True, "resolve_entities")
             out["prior_ask"] = True
+        elif confirms and not stocks:
+            cands = [(c["symbol"], resolver.display(c["symbol"])) for c in confirms[0]["candidates"]]
+            pending = make_pending(deps, "stock_confirm", templates.CONFIRM_PROMPT.format(company=cands[0][1]), templates.confirm_options(cands), True, "resolve_entities")
+            out["prior_ask"] = True
         ents["stocks"] = stocks
         out["entities"] = ents
         out["pending"] = pending
         out["horizon"] = _resolve_horizon(state, ents, held)
         return out
+
+    async def _resolve_choice_card(state: AgentState, p: Dict[str, Any], value: Dict[str, Any], chosen: Optional[Dict[str, Any]], text: str,
+                                   trace: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """The answer to the buttons card (kind "menu", rules 15b/15c) or the "Do you mean <Company>?" card (kind "stock_confirm", rule 15c).
+        A tap or a typed button label chooses; for the confirm card a typed yes/no is understood; anything else drops the card and runs as a
+        new question (the user ignored it)."""
+        n = normalize(text)
+        if p["kind"] == "menu":
+            oid = chosen["id"] if chosen else None
+            base = {"pending": None, "pause_resolution": "answered", "route_kind": "stock", "fixed": None, "trace": trace}
+            if oid == templates.MENU_TOP[0]:
+                return {**base, "intents": ["ranked_list"], "resolved_answer": {"symbols": [], "menu": oid}}
+            if oid == templates.MENU_PORTFOLIO[0]:
+                return {**base, "intents": ["portfolio_review"], "resolved_answer": {"symbols": [], "menu": oid}}
+            if oid == templates.MENU_STOCK[0]:
+                return {**base, "pending": make_pending(deps, "stock", templates.STOCK_QUESTION, [], True, "resolve_entities"), "intents": ["stock_overview"], "pause_resolution": None}
+            return _drop(state, value, "dropped", trace)
+        if chosen is None and n in ("yes", "y", "yeah", "yep", "yup", "haan", "ha", "ok", "okay", "sure"):
+            chosen = next((o for o in p.get("options", []) if o["id"] != templates.CONFIRM_NO[0]), None)
+        elif chosen is None and n in ("no", "n", "nope", "nah", "nahi", "nahin"):
+            chosen = next((o for o in p.get("options", []) if o["id"] == templates.CONFIRM_NO[0]), None)
+        if chosen is None:
+            return _drop(state, value, "dropped", trace)
+        if chosen["id"] == templates.CONFIRM_NO[0]:
+            return {"pending": make_pending(deps, "stock", templates.STOCK_QUESTION, [], True, "resolve_entities"), "trace": trace}      # ask for the name, once
+        return {"pending": None, "pause_resolution": "answered", "resolved_answer": {"symbols": [chosen["id"]]}, "trace": trace}
 
     async def _my_stock(state: AgentState, resolver: EntityResolver, held: List[Dict[str, Any]], memory: List[str]):
         """Rule 16 order: stock just discussed, single holding, several holdings, none held."""
@@ -588,16 +767,20 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             named_m = [m for m in state.get("mentions", []) if m.get("kind") == "clear" and m.get("chosen")]
             named = {m["chosen"] for m in named_m}
             chosen = list(ents.get("trades") or [])
+            stated = trades_mod.extract_details(state.get("message", ""), actions_mod.ist_today(_now(deps)), "unknown", lone_qty=False)
             if not chosen:
                 chosen = [t for t in sold if t["symbol"] in named] if named else list(sold)
+                if trades_mod.has_details(stated):                      # a described trade must agree with EVERY stated detail (rule 21f)
+                    chosen = trades_mod.match_closed(chosen, None, stated)
                 chosen = sorted(chosen, key=lambda t: str(t.get("sold_date") or ""), reverse=True)[:config.TRADE_REVIEW_MAX_TRADES]
             need("trade", bool(chosen))
-            if not chosen and named:
-                names = " and ".join(resolver.display(sym) for sym in sorted(named))
-                fixed = {"text": f"I could not find a closed trade of yours in {names}. Trade review reads closed trades only, so a stock that is still in your holdings has not been closed yet.",
-                         "outcome": "answered"}
-            elif not sold:
-                fixed = {"text": templates.NO_SOLD_TRADES, "outcome": "answered"}
+            if not chosen:
+                # D9 (rule 21f): no matching saved closed trade, or none at all: never analyse, never guess; say so and offer to add it.
+                sym = sorted(named)[0] if named else None
+                text, opts = trades_mod.offer(resolver.display(sym) if sym else None, sym, [h["symbol"] for h in state.get("holdings", [])], [t["symbol"] for t in sold])
+                pending = make_pending(deps, "option", text, opts, True, "trade_intent")
+                pending["slot"] = "offer"
+                out["trade_ctx"] = {"origin": "question", "symbol": sym, "details": stated, "trade_ids": []}
             else:
                 stocks, seen = [], set()
                 for m in named_m:
@@ -647,6 +830,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             return await _resolve_confirm(state, p, value, typed, expired, trace)
         if p.get("resume_at") == "propose_action":
             return await _resolve_action_slot(state, p, value, typed, expired, wrong_id, trace)
+        if p.get("resume_at") == "trade_intent":
+            return await _resolve_trade_slot(state, p, value, typed, expired, wrong_id, trace)
         if expired or wrong_id:
             if typed and expired:
                 return _drop(state, value, "expired", trace)
@@ -655,6 +840,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         resolver = await deps.resolver.get()
         text = (value.get("text") or "").strip()
         chosen = _match_option(p, value.get("option_id"), text)
+        if p["kind"] in ("menu", "stock_confirm"):
+            return await _resolve_choice_card(state, p, value, chosen, text, trace)
         symbols: List[str] = []
         if chosen:
             symbols = [chosen["id"]]
@@ -693,6 +880,55 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             out["resolved_answer"] = {"symbols": symbols}
         return out
 
+    async def _resolve_trade_slot(state: AgentState, p: Dict[str, Any], value: Dict[str, Any], typed: bool, expired: bool, wrong_id: bool,
+                                  trace: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """The answer to a trade question (rules 21e, 21f, 17): a button, or typed text naming it ("record", "analyse", "analyze", its label,
+        its number). Anything else drops the question and runs as a new message; "never mind" cancels."""
+        text = (value.get("text") or "").strip()
+        if expired or wrong_id:
+            if typed and expired:
+                return _drop(state, value, "expired", trace)
+            return {"pending": None, "pause_resolution": "expired", "outcome": "expired", "trace": trace,
+                    "terminal_error": {"code": "pending_expired", "message": "That question has expired. Please ask again.", "retryable": False}}
+        option_id = value.get("option_id")
+        if p.get("slot") == "stock":
+            sym = None
+            chosen = _match_option(p, option_id, text)
+            if chosen:
+                sym = chosen["id"]
+            elif text:
+                resolver = await deps.resolver.get()
+                clear = [m for m in await asyncio.to_thread(resolver.scan_message, text) if m.kind == "clear" and m.chosen]
+                sym = clear[0].chosen.symbol if clear else None
+            if sym is None:                                           # asked once already (rule 17a): the reply starts a new turn
+                return _drop(state, value, "dropped", trace)
+            ctx = {**(state.get("trade_ctx") or {}), "symbol": sym, "options": []}
+            return {"pending": None, "pause_resolution": "answered", "trade_ctx": ctx, "trade_choice": "stock_set", "trace": trace}
+        picked = trades_mod.match_option(text, option_id, p.get("options", []))
+        if picked is None:
+            return _drop(state, value, "dropped", trace)
+        if picked == "never_mind":
+            return {"pending": None, "pause_resolution": "cancelled", "trace": trace, "action_text": actions_mod.CANCEL_TYPED_SENTENCE, "action_outcome": "cancelled"}
+        return {"pending": None, "pause_resolution": "answered", "trade_choice": picked, "trace": trace}
+
+    async def _review_after_save(state: AgentState, p: Dict[str, Any], dec: Any, trace: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """The user asked to analyse a trade that was not saved; it is now. The result sentence opens the answer and the review of the
+        saved trade follows in the same conversation, with no further question (rule 21f)."""
+        ids = {str(i) for i in ((dec.result or {}).get("sold_holding_ids") or [])}
+        if not ids:
+            return None
+        try:
+            sold = await asyncio.to_thread(deps.repo.holdings, state["user_id"], "sold")
+        except Exception:   # noqa: BLE001  -- the save is done; the review is simply not run
+            return None
+        chosen = [t for t in sold if str(t["id"]) in ids]
+        if not chosen:
+            return None
+        resolver = await deps.resolver.get()
+        stocks = [_stock_entry(resolver, t["symbol"], "trade", confidence="user") for t in chosen[:1]]
+        return {"pending": None, "pause_resolution": "answered", "trace": trace, "lead_text": dec.text, "intents": ["trade_review"], "route_kind": "stock",
+                "entities": {"stocks": stocks, "holdings": [], "trades": chosen}, "fixed": None}
+
     async def _resolve_confirm(state: AgentState, p: Dict[str, Any], value: Dict[str, Any], typed: bool, expired: bool, trace: List[Dict[str, Any]]) -> Dict[str, Any]:
         """A message typed while a confirmation card is open. Only exactly "yes" / "confirm" inside the window confirms (rule 21a); a tap is
         answered at /chat/confirm, never here. Anything else drops the card (the action is cancelled) and runs as a new message."""
@@ -712,6 +948,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 logger.error("typed confirm failed: %s", type(e).__name__)
                 return {"pending": None, "pause_resolution": "answered", "trace": trace, "action_text": "I could not make that change just now. Nothing was changed.",
                         "action_outcome": "partial"}
+            if dec.status == "executed" and p.get("then_analyse"):
+                follow = await _review_after_save(state, p, dec, trace)
+                if follow is not None:
+                    return follow
             return {"pending": None, "pause_resolution": "answered", "trace": trace, "action_text": dec.text,
                     "action_outcome": "answered" if dec.status == "executed" else "partial"}
         await asyncio.to_thread(deps.actions.cancel_open, uid, p["action_id"], "dropped")
@@ -759,6 +999,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             return "gate"
         if state.get("pending"):
             return "ask_user"
+        if state.get("trade_choice"):
+            return "trade_intent"
         if state.get("action_text"):
             return "action_reply"
         if state.get("action_answer"):
@@ -934,13 +1176,29 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                                                                                "notes": notes})
         try:
             res = await chain.complete(req, start=state.get("compose_attempt", 0))
-        except ModelError:
-            return {"compose_failed": True, "models_used": list(state.get("models_used", [])) + [{"role": "writer", "model": None, "outcome": "all_failed"}]}
+        except ModelError as e:
+            # The provider was rate limited or down: remembered so the fallback can say so (rule 10h) and skip a pointless second call.
+            return {"compose_failed": True, "flags": {**state.get("flags", {}), "writer_unavailable": getattr(e, "reason", "error")}, "models_used": list(state.get("models_used", [])) + [{"role": "writer", "model": None, "outcome": "all_failed"}]}
         budget = dict(state.get("budget", {}))
         budget["tokens_in"] = budget.get("tokens_in", 0) + res.response.tokens_in
         budget["tokens_out"] = budget.get("tokens_out", 0) + res.response.tokens_out
-        return {"draft": _with_prefix(state, _ensure_gap_statements(state, res.response.text)), "compose_failed": False, "budget": budget,
+        text = _ensure_gap_statements(state, res.response.text)
+        if "decision_question" in intents:
+            text = templates.with_decision_line(text)           # M2: Ask AI cannot advise whether to act, said first in code
+        text = _name_trade_stocks(state, text)
+        if state.get("flags", {}).get("asks_forecast"):
+            text = templates.with_forecast_sentence(text)       # rule 10h: said in code, whatever the writer wrote
+        return {"draft": _with_prefix(state, text), "compose_failed": False, "budget": budget, "flags": {**state.get("flags", {}), "writer_unavailable": ""},
                 "models_used": list(state.get("models_used", [])) + [{"role": "writer", "model": res.response.model, "attempts": res.attempts}]}
+
+    def _name_trade_stocks(state: AgentState, text: str) -> str:
+        """M4: a trade review's first line names the stock(s) it is about, added in code when the writer's first line does not."""
+        if state.get("intents") != ["trade_review"]:
+            return text
+        names = [s["name"] for s in state.get("entities", {}).get("stocks", []) if s.get("name")]
+        if not names or any(n.lower() in text.split("\n", 1)[0].lower() for n in names):
+            return text
+        return f"Closed trade review for {', '.join(names)}.\n\n{text}"
 
     def _ensure_gap_statements(state: AgentState, text: str) -> str:
         """The user must be told when live news could not be refreshed: if the writer left it out, add the plain sentence."""
@@ -989,6 +1247,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                              "(never say bottom or top of the range).")
             if many:
                 notes.append("Several closed trades are given: one short block each, then offer to go deeper on one of them.")
+        if state.get("flags", {}).get("asks_forecast"):
+            notes.append("The user asks how likely a price is to rise or fall. Ask AI cannot forecast and Finwerse's probability scores are not available yet: "
+                         "this is said in the first sentence by the system, so do not repeat it and do not say or imply what the price will do. "
+                         "Give the score for the holding period the user stated, with its band, and what the band means today.")
         for g in state.get("gaps", []):
             if g["code"] == "step_limit_reached":
                 notes.append("The agent stopped gathering more data; say the picture may be incomplete.")
@@ -1013,13 +1275,15 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 out["draft"] = res.text
                 out.setdefault("outcome", state.get("outcome") or _outcome(state))
                 return out
-        if state.get("regenerations", 0) < config.VERIFIER_MAX_REGENERATIONS and _can_regenerate(state):
+        busy = state.get("flags", {}).get("writer_unavailable") or ""
+        if state.get("regenerations", 0) < config.VERIFIER_MAX_REGENERATIONS and _can_regenerate(state) and busy != "rate_limited":
             out["regenerations"] = state.get("regenerations", 0) + 1
             out["compose_attempt"] = state.get("compose_attempt", 0) + 1
             out["compose_failed"] = False
             return out
         safe = templates.safe_template(state.get("facts", []), names, state.get("gaps", []), cards=state.get("cards"),
-                                       horizon=state.get("horizon"), intents=state.get("intents"))
+                                       horizon=state.get("horizon"), intents=state.get("intents"),
+                                       asks_forecast=bool(state.get("flags", {}).get("asks_forecast")), model_busy=(busy == "rate_limited"))
         out.update({"draft": safe, "safe_template_used": True, "compose_failed": False, "outcome": "partial"})
         return out
 
@@ -1047,6 +1311,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
     @traced("stream_out")
     async def stream_out(state: AgentState) -> Dict[str, Any]:
         text = state.get("draft") or prompts.SAFE_TEMPLATE_NO_FACTS
+        if state.get("lead_text"):               # the confirmed-save sentence opens the review that follows it (rule 21f); code-written, not a fact claim
+            text = state["lead_text"].rstrip() + "\n\n" + text
         try:
             for piece in events.chunk_text(text):
                 _emit(events.token(piece))
@@ -1114,6 +1380,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 closing.append(f"Assuming you mean {s['name']}.")
         if flags.get("guarantee") and not skip_guarantee and state.get("route_kind") == "stock":
             after_first.append(templates.GUARANTEE)
+        if flags.get("criteria_note") and state.get("route_kind") == "stock":
+            after_first.append(flags["criteria_note"])
         if flags.get("beyond_12_months") and state.get("route_kind") == "stock":
             after_first.append(templates.BEYOND_12_MONTHS)
         if not after_first and not closing:
@@ -1140,6 +1408,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
     g.add_node("education", education)
     g.add_node("answer_fixed", answer_fixed)
     g.add_node("propose_action", propose_action)
+    g.add_node("trade_intent", trade_intent)
     g.add_node("action_reply", action_reply)
     g.add_node("resolve_entities", resolve_entities)
     g.add_node("slot_check", slot_check)
@@ -1157,15 +1426,16 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
     g.add_edge(START, "gate")
     g.add_conditional_edges("gate", lambda s: END if s.get("refusal") else "load_context", {END: END, "load_context": "load_context"})
     g.add_edge("load_context", "intent_router")
-    g.add_conditional_edges("intent_router", after_router, {"answer_fixed": "answer_fixed", "education": "education", "resolve_entities": "resolve_entities", "propose_action": "propose_action"})
+    g.add_conditional_edges("intent_router", after_router, {"answer_fixed": "answer_fixed", "education": "education", "resolve_entities": "resolve_entities", "propose_action": "propose_action", "trade_intent": "trade_intent"})
     g.add_conditional_edges("propose_action", lambda s: "ask_user" if s.get("pending") else "action_reply", {"ask_user": "ask_user", "action_reply": "action_reply"})
+    g.add_conditional_edges("trade_intent", after_trade_intent, {"ask_user": "ask_user", "action_reply": "action_reply", "propose_action": "propose_action", "slot_check": "slot_check"})
     g.add_edge("action_reply", "stream_out")
     g.add_edge("education", "verify")
     g.add_edge("answer_fixed", "verify")
     g.add_conditional_edges("resolve_entities", after_resolve, {"ask_user": "ask_user", "slot_check": "slot_check"})
     g.add_conditional_edges("slot_check", after_slot, {"ask_user": "ask_user", "answer_fixed": "answer_fixed", "plan": "plan"})
     g.add_conditional_edges("ask_user", after_ask, {END: END, "gate": "gate", "ask_user": "ask_user", "resolve_entities": "resolve_entities", "slot_check": "slot_check",
-                                                  "action_reply": "action_reply", "propose_action": "propose_action"})
+                                                  "action_reply": "action_reply", "propose_action": "propose_action", "trade_intent": "trade_intent"})
     g.add_edge("plan", "run_tools")
     g.add_conditional_edges("run_tools", after_tools, {"fallbacks": "fallbacks", "annotate": "annotate"})
     g.add_edge("fallbacks", "annotate")

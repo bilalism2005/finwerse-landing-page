@@ -3,12 +3,13 @@ the fallback, and the deterministic safety flags that never depend on a model.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
 
-from . import config, prompts
+from . import config, prompts, trades
 from .llm import LLMRequest, ModelChain, ModelError
 from .schema import INTENTS
 from .text_rules import horizon_days_to_bucket, span_days
@@ -25,8 +26,15 @@ class RouterResult:
     horizon_words: List[str] = field(default_factory=list)
     topic: str = ""
     answers_pending: bool = False
+    trade_statement: str = "none"   # D8: none | past_sale | past_purchase; set by the model reading the message, keyword fallback only when it is down
     non_english: bool = False
     guarantee: bool = False
+    wants_stock_ideas: bool = False   # the user wants stock picks, ideas or a shortlist, in any wording (rule 15b); model-judged
+    asks_forecast: bool = False       # the user asks how likely a price is to rise or fall (rule 10h); model-judged
+    criteria_request: str = "none"    # "attribute_filter": the user describes stock CRITERIA (rule 15c); model-judged
+    criteria_text: str = ""           # any property of the wanted stocks the user stated (also when the request is mainly picks)
+    refers_to_own_trade: bool = False  # the user talks about a trade or position of their own (model-judged, any wording; M4)
+    unavailable_reason: str = ""      # "rate_limited" | "error" when the model could not be used (keyword fallback)
     source: str = "keyword"        # "model" | "keyword"
     model: Optional[str] = None
     tokens_in: int = 0
@@ -55,12 +63,18 @@ _SPAN_RE = re.compile(
     r"(?<![\d.])(\d+(?:\.\d+)?)\s*[- ]?\s*(days?|d|weeks?|wks?|months?|mos?|years?|yrs?|y)\b"
     r"(?!\s*(?:high|highs|low|lows|moving|average|avg|ma|dma|sma|ema|range|volume|candle|chart)\b)", re.IGNORECASE)
 _ONE_MONTH_RE = re.compile(r"\b(?:a|one)\s+month\b", re.IGNORECASE)
-_UNDER7_RE = re.compile(r"\b(intra-?day|today|tomorrow|tonight|this week|few hours|next hour|day trad\w*|overnight|scalp\w*|few days)\b", re.IGNORECASE)
+_UNDER7_RE = re.compile(r"\b(intra-?day|today|tomorrow|tonight|this week|few hours|next hour|(?<!\d )(?<!\d-)day trad\w*|overnight|scalp\w*|few days)\b", re.IGNORECASE)
 _WORD_BUCKETS = [
     (re.compile(r"\b(short[- ]?term|short run|swing)\b", re.IGNORECASE), "short"),
     (re.compile(r"\b(medium[- ]?term|mid[- ]?term|medium run)\b", re.IGNORECASE), "medium"),
     (re.compile(r"\b(long[- ]?term|long run|retire\w*|many years)\b", re.IGNORECASE), "long"),
 ]
+
+
+def under_7_is_today_only(message: str, horizon_words: Sequence[str] = ()) -> bool:
+    """True when the only under-7-days wording is a bare 'today' ('highest scores today': the day of the data, not a holding period)."""
+    hits = {m.group(0).lower() for m in _UNDER7_RE.finditer(" ".join([message, *horizon_words]))}
+    return hits == {"today"}
 
 
 def parse_horizon(message: str, horizon_words: Sequence[str] = ()) -> Optional[Horizon]:
@@ -123,8 +137,22 @@ _THAT_STOCK_RE = re.compile(r"\b(that|this|the same) (one|stock|share|company)\b
 MY_TRADE_RE = re.compile(r"\bmy\s+(?:[\w.&-]+\s+){0,3}?(?:trades?|traces?)\b", re.IGNORECASE)
 
 
+DISCOVERY_GENERIC = frozenset({"decision_question", "stock_overview", "ranked_list"})
+
+
+def is_discovery(intents: Sequence[str], wants_stock_ideas: bool, stock_slot_filled: bool) -> bool:
+    """Rule 15b, structural: no stock slot is filled, the model judged that the user wants stock ideas, and the model's intent
+    labels are only the generic ones (or none). No word list is consulted here; the wording was judged by the router model."""
+    return bool(wants_stock_ideas) and not stock_slot_filled and set(intents) <= DISCOVERY_GENERIC
+
+
+def is_criteria_request(rr: "RouterResult", stock_slot_filled: bool) -> bool:
+    """Rule 15c: the user describes stock criteria (an attribute filter Ask AI does not have) instead of naming a company."""
+    return rr.criteria_request == "attribute_filter" and not stock_slot_filled
+
+
 def merge_ranked_signal(intents: Sequence[str], keyword_intents: Sequence[str], stock_named: bool, my_or_that: bool) -> List[str]:
-    """Node 3 merge rule (D1): when no stock is named (no symbol or company, no "my stock", no "that stock"), the keyword router's
+    """Model-down signal only (D1; the primary decision is is_discovery): when no stock is named (no symbol or company, no "my stock", no "that stock"), the keyword router's
     `ranked_list` signal wins over a model that labelled the question a decision question or an overview. The generic stock
     intents are dropped; any other intent the model found stays."""
     if stock_named or my_or_that or "ranked_list" not in keyword_intents:
@@ -156,25 +184,76 @@ def keyword_route(message: str) -> RouterResult:
     if res.uses_my_stock and not res.intents:
         res.intents = ["stock_overview"]
     res.guarantee = bool(_GUARANTEE_RE.search(text))
+    res.trade_statement = trades.keyword_statement(text)         # D8 fallback only: the model's own reading is used whenever it answers
+    res.wants_stock_ideas = "ranked_list" in res.intents       # the one signal the keyword router has; the model judges the rest
     res.non_english = bool(_DEVANAGARI_RE.search(text)) or len(_HINGLISH_RE.findall(text)) >= 2
     m = re.search(r"\b(?:what is|what's|what does|explain|define|meaning of)\s+(?:the\s+)?(.+?)(?:\s+mean\w*|\s+work\w*)?[?.!]*$", text, re.IGNORECASE)
     res.topic = (m.group(1).strip() if m else text) if "education" in res.intents else ""
     return res
 
 
-def _clean_intents(raw: Sequence[Any]) -> List[str]:
+def _clean_intents(raw: Any) -> List[str]:
     out: List[str] = []
-    for i in raw:
+    for i in (raw if isinstance(raw, (list, tuple)) else []):
         if isinstance(i, str) and i in INTENTS and i not in out:
             out.append(i)
     return out
 
 
+def parse_router_json(text: str) -> Dict[str, Any]:
+    """The model's JSON object, tolerant of code fences or text around it. Raises ModelError when there is no object."""
+    t = (text or "").strip()
+    try:
+        value = json.loads(t)
+    except ValueError:
+        i, j = t.find("{"), t.rfind("}")
+        if i < 0 or j <= i:
+            raise ModelError("router output was not JSON")
+        try:
+            value = json.loads(t[i:j + 1])
+        except ValueError as e:
+            raise ModelError("router output was not JSON") from e
+    if not isinstance(value, dict):
+        raise ModelError("router JSON was not an object")
+    return value
+
+
+def _strs(v: Any) -> List[str]:
+    return [x for x in v if isinstance(x, str) and x.strip()] if isinstance(v, (list, tuple)) else []
+
+
+def _bool(v: Any) -> bool:
+    return v is True or (isinstance(v, str) and v.strip().lower() == "true")
+
+
+def normalise_router_data(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Defaults for every missing or mistyped field (json_object mode has no schema to enforce them)."""
+    return {
+        "intents": _clean_intents(data.get("intents")), "stock_mentions": _strs(data.get("stock_mentions")),
+        "uses_my_stock": _bool(data.get("uses_my_stock")), "uses_that_stock": _bool(data.get("uses_that_stock")),
+        "horizon_words": _strs(data.get("horizon_words")), "topic": str(data.get("topic") or "") if isinstance(data.get("topic"), str) else "",
+        "answers_pending": _bool(data.get("answers_pending")), "wants_stock_ideas": _bool(data.get("wants_stock_ideas")),
+        "asks_forecast": _bool(data.get("asks_forecast")),
+        "criteria_request": "attribute_filter" if data.get("criteria_request") == "attribute_filter" else "none",
+        "criteria_text": str(data.get("criteria_text") or "")[:80] if isinstance(data.get("criteria_text"), str) else "",
+        "trade_statement": trades.clean_statement(data.get("trade_statement")),
+        "refers_to_own_trade": _bool(data.get("refers_to_own_trade")),
+    }
+
+
+# Counters of where the router answer came from (no message content): model | keyword, and the model that answered.
+SOURCE_COUNTS: Dict[str, int] = {}
+
+
+def _count(key: str) -> None:
+    SOURCE_COUNTS[key] = SOURCE_COUNTS.get(key, 0) + 1
+
+
 async def route(models: ModelChain, message: str, window: Sequence[Dict[str, str]], summary: str = "",
                 pending_prompt: Optional[str] = None, profile_line: str = "") -> RouterResult:
-    """Model first (strict JSON), keyword router on any failure. The deterministic flags
-    (out of scope, guarantee, non-English) are merged in either way so a model slip cannot
-    skip a safety rule."""
+    """Model first (JSON object, validated and normalised in code), a retry of the whole model chain on a 400 or an unusable answer
+    (never on a rate limit), keyword router when every model failed. The deterministic flags (out of scope, guarantee, non-English)
+    are merged in either way so a model slip cannot skip a safety rule."""
     kw = keyword_route(message)
     ctx_parts = []
     if summary:
@@ -186,26 +265,39 @@ async def route(models: ModelChain, message: str, window: Sequence[Dict[str, str
     system = prompts.ROUTER_SYSTEM + ("\n\n" + "\n".join(ctx_parts) if ctx_parts else "")
     msgs = [{"role": m["role"], "content": m["text"]} for m in window[-config.ROUTER_WINDOW_MESSAGES:] if m.get("text")]
     msgs.append({"role": "user", "content": message})
-    req = LLMRequest(role="router", system=system, messages=msgs, max_tokens=300,
+    req = LLMRequest(role="router", system=system, messages=msgs, max_tokens=config.ROUTER_MAX_TOKENS,
                      timeout_s=config.ROUTER_MODEL_TIMEOUT_SECONDS, temperature=0.0,
-                     json_schema=prompts.ROUTER_SCHEMA, schema_name="route", reasoning_effort="low",
+                     json_object=True, reasoning_effort=config.ROUTER_REASONING_EFFORT,
                      meta={"message": message, "keyword": kw.to_dict()})
-    try:
-        chain = await models.complete(req)
-        data = chain.response.json()
-        res = RouterResult(
-            intents=_clean_intents(data.get("intents", [])),
-            stock_mentions=[s for s in data.get("stock_mentions", []) if isinstance(s, str) and s.strip()],
-            uses_my_stock=bool(data.get("uses_my_stock")), uses_that_stock=bool(data.get("uses_that_stock")),
-            horizon_words=[s for s in data.get("horizon_words", []) if isinstance(s, str)],
-            topic=str(data.get("topic") or ""), answers_pending=bool(data.get("answers_pending")),
-            source="model", model=chain.response.model,
-            tokens_in=chain.response.tokens_in, tokens_out=chain.response.tokens_out)
-    except (ModelError, ValueError, TypeError) as e:
-        logger.warning("router model unavailable, using keyword router: %s", type(e).__name__)
+    last: Optional[Exception] = None
+    chain = None
+    data: Dict[str, Any] = {}
+    for attempt in range(1 + config.ROUTER_RETRIES):
+        try:
+            chain = await models.complete(req, accept=lambda r: parse_router_json(r.text))
+            data = normalise_router_data(parse_router_json(chain.response.text))
+            break
+        except (ModelError, ValueError, TypeError) as e:
+            last = e
+            chain = None
+            if getattr(e, "reason", "error") == "rate_limited":
+                break                                    # a rate limit is not retried within the turn
+            logger.warning("router attempt %d failed: %s", attempt + 1, type(e).__name__)
+    if chain is None:
+        logger.warning("router model unavailable, using keyword router: %s", type(last).__name__)
+        _count("keyword")
         res = kw
         res.source = "keyword"
+        res.unavailable_reason = getattr(last, "reason", "error")
         return res
+    _count("model")
+    res = RouterResult(
+        intents=data["intents"], stock_mentions=data["stock_mentions"], uses_my_stock=data["uses_my_stock"], uses_that_stock=data["uses_that_stock"],
+        horizon_words=data["horizon_words"], topic=data["topic"], answers_pending=data["answers_pending"], trade_statement=data["trade_statement"],
+        wants_stock_ideas=data["wants_stock_ideas"], asks_forecast=data["asks_forecast"], criteria_request=data["criteria_request"],
+        criteria_text=data["criteria_text"], refers_to_own_trade=data["refers_to_own_trade"],
+        source="model", model=chain.response.model, tokens_in=chain.response.tokens_in, tokens_out=chain.response.tokens_out)
+    logger.info("router answered by model %s (attempts %s)", chain.response.model, [a.get("outcome") for a in chain.attempts])
     res.guarantee = kw.guarantee
     res.non_english = kw.non_english
     # The keyword rule matches only unambiguous out-of-scope terms (see _OUT_OF_SCOPE_RE), so when it

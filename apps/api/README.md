@@ -150,6 +150,18 @@ venv/Scripts/python.exe verify_chat_actions.py
 
 Exit code 1 on any failure; prints `ALL CHECKS PASSED`. Fake models, an in-memory fake session with real savepoint/rollback semantics, no network, no database. It cannot prove PostgreSQL row locks, CHECK constraints or two taps at the same instant; the owner runs the live smoke test.
 
+### Ask AI trade flow: record-or-analyse (D8) and add-this-trade (D9)
+
+- The router **model** labels a past-tense trade statement (`trade_statement`: `none`, `past_sale`, `past_purchase`); **code** (`agent/trades.py`, the `trade_intent` node in `agent/graph.py`) reads the quantity, price and date, then asks ONE question with two buttons ("Record it in my portfolio" / "Analyse this trade"). Keyword rules are only the fallback while the router model is down.
+- A trade is analysed only if it is saved as a closed trade. Otherwise the chat says so and offers "Add this trade" (or "Add a trade", or "Record the sale" for a stock still held). "Add this trade" asks the missing details one at a time, shows one confirmation card, and on confirm saves the holding and its sale in ONE transaction with ONE `chat_actions` row (stored as `record_sale` with `params.closed_trade = true`, so no table change is needed).
+
+```bash
+# working directory: apps/api
+venv/Scripts/python.exe verify_chat_trades.py
+```
+
+Exit code 1 on any failure; prints `ALL CHECKS PASSED`. Scripted router model, fake repository, in-memory fake session with real savepoint/rollback semantics, no network, no database. It cannot prove PostgreSQL row locks or CHECK constraints; the owner runs the live smoke test.
+
 ## Notes
 - The app's `startup_event` starts the background scheduler. In production use the cron trigger; locally the batch only runs once at 10:15 UTC unless you call `seed_and_run.py`.
 - `scratch/` and the `test_*.py` / `verify_*.py` scripts are developer probes — safe to ignore for normal operation.

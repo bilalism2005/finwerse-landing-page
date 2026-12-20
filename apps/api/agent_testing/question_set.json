@@ -761,7 +761,7 @@
       }
     },
     {
-      "id": "q37_education_rsi_draft",
+      "id": "q37_education_rsi_reviewed",
       "row": 14,
       "user": "u_none",
       "turns": [
@@ -772,7 +772,9 @@
           "education"
         ],
         "contains": [
-          "Relative Strength Index",
+          "Relative Strength Index"
+        ],
+        "not_contains": [
           "draft explainer text"
         ],
         "no_writer_call": true,
@@ -780,7 +782,7 @@
       }
     },
     {
-      "id": "q38_education_macd_draft",
+      "id": "q38_education_macd_reviewed",
       "row": 14,
       "user": "u_none",
       "turns": [
@@ -791,7 +793,9 @@
           "education"
         ],
         "contains": [
-          "MACD",
+          "MACD"
+        ],
+        "not_contains": [
           "draft explainer text"
         ],
         "no_writer_call": true,

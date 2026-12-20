@@ -67,6 +67,7 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 ### `PATCH /portfolio/holdings/{holding_id}` (auth required)
 **Purpose:** Partial update to a holding (quantity/avg_price/purchase_date/intended_holding_period).
 **Error cases:** `404` if not found or not owned by the caller; `400` if `quantity` or `avg_price` is sent as null.
+**Ask AI "add this trade" (2026-12-20, D9, `ask-ai-chatbot.md` rule 21f):** saving a closed trade from chat (a holding plus its sale in one confirmation, atomic) adds no REST endpoint and changes no behaviour of the `/portfolio` routes below; it is a chat action through `POST /chat/confirm`.
 **Implementation note:** the holding and alert write routes are thin wrappers over the shared functions in `apps/api/services/portfolio_actions.py`, which the Ask AI actions also call (`ask-ai-chatbot.md` rule 22), so behaviour is identical on both paths, except the stricter chat-only validation (`ask-ai-chatbot.md` rule 21c) and the sell endpoint below, which keeps its own looser checks.
 
 ### `DELETE /portfolio/holdings/{holding_id}` (auth required)
@@ -174,15 +175,17 @@ Design: `spec/agent.md`; behaviour: `spec/capabilities/ask-ai-chatbot.md`; log/p
 **Request (JSON; unknown fields are rejected with `422`):**
 | Field | Type | Rules |
 |---|---|---|
-| `message` | string | 1-2,000 characters after trimming (`ask-ai-chatbot.md` C2); control characters stripped; required unless `resume` is given; must not be given together with `resume` |
+| `message` | string | 1-2,000 characters after trimming (`ask-ai-chatbot.md` C2); control characters stripped; required unless `resume` or `chip` is given; must not be given together with `resume` or `chip` |
 | `thread_id` | UUID | optional; omitted starts a new thread; must belong to the caller |
 | `client_message_id` | UUID | required; one per user message; a repeat of an already-answered id replays the stored answer and runs nothing twice |
 | `resume` | object `{pending_id: UUID, option_id?: string, text?: string (max 2,000)}` | answers an open `choices` question (exactly one of `option_id`/`text`); a `confirm` card is answered at `/chat/confirm`, not here |
+| `blocks_v` | integer, optional | **v3 (below).** `1` declares that the client renders `blocks` and `chips`; absent means an older client (plain-text answer) |
+| `chip` | object `{message_id: UUID, chip_id: string}`, optional | **v3 (below).** A tap on an answer chip; exactly one of `message`, `resume`, `chip` per request |
 
 There is no `history` field: history is held on the server.
 **Response `200`:** `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `X-Accel-Buffering: no`, headers `X-Thread-Id` and `X-Run-Id`. Each event is `event: <type>` + `data: <json>` + blank line; every payload has an increasing integer `seq`. A comment line `: keepalive` is sent about every 15 seconds while the agent works (not an event). **App-wide response compression must stay off** for this route so events are not buffered (`GET /stocks/search-index` note).
 
-**Event types (the closed set):**
+**Event types (the closed set; v3 adds `blocks` and `chips`, and an optional `part` on `token`, see "Answer experience v3" below):**
 | Event | Payload | When |
 |---|---|---|
 | `tool_status` | `{seq, step, label, state}` — `label` is plain text ("Checking the latest price..."), `state` is `started` \| `done` \| `failed` | before and after each tool/fallback, so the app can show live status lines while the answer is being verified |
@@ -267,6 +270,31 @@ A gate check that fails after the rate-limit step (for example the notice check,
 
 ### Resume and typed replies (inside `POST /chat/stream`)
 A reply to a pending question is sent as `resume` in `/chat/stream`; there is no separate resume endpoint. A typed reply to a pending question (`resume.text`) is stored only as part of the run; it is **not** stored as its own `chat_messages` row.
+
+### Answer experience v3: blocks, chips and the part field (D15-D19; spec'd 2026-12-20, not built; field and event names are builders' proposals, C38)
+
+Design: `spec/agent.md` section 15; behaviour: `spec/capabilities/ask-ai-chatbot.md` rules 10j-10p and section E2; screen: `spec/ui.md` -> "Ask AI answer experience v3". Everything here is **additive**: a client that sends nothing new gets the old stream.
+
+**Request additions (`POST /chat/stream`).** `blocks_v: 1` (optional) and `chip: {message_id, chip_id}` (optional), as in the request table. A `chip` request is validated against the **caller's own stored assistant message**: the message must belong to the caller and the thread, and `chip_id` must be one of that message's `payload.chips`; otherwise `404` (never `403`). The server runs the stored intent and records the chip's label as the user message; no client text is used. A chip counts as a turn for the rate limits. `message`, `resume` and `chip` are mutually exclusive (`422` otherwise).
+
+**New and changed events (only sent to a client that declared `blocks_v: 1`, except the `part` field which is harmless to every client):**
+| Event | Payload | When |
+|---|---|---|
+| `token` (changed) | `{seq, text, part?: "summary" \| "meaning"}`: `summary` carries the summary and the fixed not-advice line, `meaning` carries the "what these mean" section and the limits line | after `verify`, as before (the text is already verified) |
+| `blocks` (new) | `{seq, blocks: [{id, type, v, title, caption, as_of \| null, status, data, text, a11y}]}` at most 8 per answer; types `score_strip`, `driver_list`, `price_card`, `ranked_list`, `compare_grid`, `holdings_list`, `trade_card`, `news_list`, `fact_list` (`spark_line` is reserved, never sent until adjusted price history exists); the `data` contract of each type is `spec/agent.md` 15.3 | once, between the summary `token` events and the meaning `token` events; absent when the answer has no numbers (education without bands, fixed messages) |
+| `chips` (new) | `{seq, chips: [{id, label, kind}]}` at most 4 (`kind`: `deeper`, `explain_term`, `alert`, `compare`, `next`); the stored intent is not sent to the client | once, after the meaning text and before `done`; absent on errors, rate limits, refusals, question cards, confirmation cards and out-of-scope answers |
+
+**Valid event orders (v3, capable client):** `tool_status* token(part=summary)+ blocks? token(part=meaning)* chips? done` (answer), plus the unchanged question, action and error orders. Exactly one terminal `done` or `error` still holds; `blocks` and `chips` never follow `done`. A run on the safe template is the same order (a code-built summary, `outcome` `partial`).
+
+**Older clients (no `blocks_v`).** No `blocks` and no `chips` event. The `token` stream carries, in order: the summary and the not-advice line, then each block's plain-text fallback (`text`, one line per row, numbers included, no table), then the meaning section and limits line, then a plain line "You can also ask: ..." naming the chips. The answer is complete and readable with no new client code.
+
+**`data_as_of`** in `done` is unchanged (the oldest as-of date among the facts used). Each block also carries its own `as_of`.
+
+**History.** `GET /chat/threads/{thread_id}` already returns `payload` for every message. For an assistant answer of v3, `kind` stays `text`, `content` is the **complete plain version** (the old-client text above), and `payload` is `{v: 3, prose: {summary, advice, meaning, limits}, blocks: [...], chips: [{id, label, kind}], workflow, depth ("default" \| "deep"), data_as_of}` (no table change, `spec/data.md`). A client that knows blocks renders `payload`; a client that does not renders `content`. Payload size is capped (proposal: 32 KB; blocks beyond the cap are dropped from the payload and remain in `content`). Blocks in history are snapshots with their own as-of dates and are never refreshed.
+
+**Errors.** `404` for a chip that is not the caller's or not on that message; `422` for `blocks_v` other than `1`, a `chip` combined with `message` or `resume`, or an unknown field inside `chip`; `410 pending_expired` is unchanged for question cards (chips do not expire, but the thread must still exist).
+
+**Configuration (names only):** `CHAT_MAX_CHIPS` (4), `BLOCKS_MAX` (4), `BLOCKS_MAX_DEEP` (8), `ROUTER_CONF_RUN`, `ROUTER_CONF_ASK`, `ROUTER_MARGIN`, `PLANNER_OPEN_QUESTIONS_ENABLED` (default off), `PROSE_DIGIT_ALLOWLIST`; values in `spec/agent.md` 15.10.
 
 ### Configuration (names only; no values in this repository)
 | Name | Kind | Meaning |

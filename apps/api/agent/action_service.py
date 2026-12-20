@@ -177,6 +177,8 @@ class ActionService:
                 db.commit()
                 return Decision(str(act.id), act.action_type, "failed", text, thread_id=str(act.thread_id), run_id=str(act.run_id) if act.run_id else None, result={"message": text})
             text = actions_mod.result_sentence(act.action_type, params, result)
+            if params.get("closed_trade") and via == "tapped":
+                text += " Ask me to analyse this trade whenever you like."      # a tap runs no agent turn, so the review is offered, not run
             stored = {**result, "message": text}
             act.status, act.executed_at, act.result, act.error_code = "executed", now, stored, None
             db.commit()
@@ -222,6 +224,8 @@ class ActionService:
                 raise svc.ServiceError(404, "Holding not found", "holding_not_found")
             svc.delete_holding(db, user_id, params["holding_id"])
             return {"holding_id": str(params["holding_id"])}
+        if action_type == "record_sale" and params.get("closed_trade"):
+            return ActionService._execute_closed_trade(db, user_id, params, today, d)
         if action_type == "record_sale":
             before = svc.get_holding(db, user_id, params["holding_id"], held_only=True)
             held_qty = before.quantity if before is not None else None
@@ -239,6 +243,29 @@ class ActionService:
             svc.delete_alert(db, user_id, params["alert_id"])
             return {"alert_id": str(params["alert_id"])}
         raise ValueError("unknown action type")
+
+    @staticmethod
+    def _execute_closed_trade(db, user_id: str, params: Dict[str, Any], today: date, d: Callable[[Any], date]) -> Dict[str, Any]:
+        """Add a closed trade (D9, rule 21f): the REST routes' own two write functions, chained inside the caller's savepoint, so one
+        confirmation saves the holding AND its sale, or neither: any failure here propagates, and `decide` rolls the savepoint back
+        (the purchase row disappears with it). A partial sale leaves the held remainder, exactly as the sell endpoint does."""
+        from services import portfolio_actions as svc
+        models = svc._models()
+        symbol = str(params["stock_symbol"]).strip().upper()
+        qty, sold_qty = int(params["quantity"]), int(params["sold_quantity"])
+        avg, sold_price = float(params["avg_price"]), float(params["sold_price"])
+        bought, sold_on = d(params["purchase_date"]), d(params["sold_date"])
+        if bought > today:
+            raise svc.ServiceError(400, "Purchase date cannot be in the future", "date_future")
+        P = models.PortfolioHolding
+        same = (db.query(P).filter(P.user_id == user_id, P.stock_symbol == symbol, P.status == "sold", P.sold_quantity == sold_qty,
+                                   P.purchase_date == bought, P.sold_date == sold_on, P.avg_price == avg, P.sold_price == sold_price).first())
+        if same is not None:                                         # the same trade was saved after the card was shown
+            raise svc.ServiceError(409, "That trade is already saved", "duplicate_trade")
+        row = svc.create_holding(db, user_id, symbol, qty, avg, bought, params["intended_holding_period"])
+        rows = svc.sell_holding(db, user_id, row.id, sold_qty, sold_price, sold_on, today=today)
+        return {"closed_trade": True, "sold_holding_ids": [str(r.id) for r in rows if r.status == "sold"],
+                "remaining_quantity": max(0, qty - sold_qty)}
 
     # ============================================================================== the tapped result as a thread message
     def post_result_message(self, user_id: str, thread_id: str, action_id: str, text: str) -> None:

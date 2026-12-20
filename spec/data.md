@@ -227,6 +227,33 @@ Seven new tables for the rebuilt Ask AI chatbot (`spec/agent.md`, `spec/capabili
 
 **Delete-my-data (owner confirmed 2026-12-20; `spec/api.md`, `ask-ai-query-log.md` rule 9):** deleting removes `chat_threads`, `chat_messages`, feedback content and checkpoints, and redacts `chat_runs` rows: `query_text`, `answer_text`, `entities`, `interrupt`, `gaps` NULL, `user_id` and `thread_id` NULL, `content_deleted_at` set; a counts-only pseudonymous row remains (legal status: open item Q6). The user's `chat_actions` rows keep the audit row but have `params`, `summary` and `result` nulled (Stage 3a; a privacy-friendly default pending owner and legal confirmation, `ask-ai-query-log.md` Q1/Q13). `user_profiles` (notice and consent record) is kept. A failed first turn leaves a `chat_runs` row with `thread_id` set and no `chat_threads` row; delete-all covers it. No delete-account path exists (Q12 open).
 
+**Answer experience v3 and the playbook router (D15-D19; spec'd 2026-12-20, not built).** **`chat_messages` needs no schema change:** an assistant answer stays `kind = 'text'`; `content` holds the complete plain version of the answer (summary, blocks as text, meaning, limits) and the existing `payload` JSONB holds `{v: 3, prose, blocks, chips, workflow, depth, data_as_of}` (`spec/api.md` -> "Answer experience v3"; blocks and chips contain no secrets and are covered by the same delete-my-data removal as the message). **`chat_runs` gains nullable columns** for the router and the answer shape, applied as manual DDL (staging first, before the code that writes them; nothing here is added by startup code):
+
+```sql
+ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS workflow            text         NULL;
+ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS router_confidence   numeric(4,3) NULL;
+ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS router_alternatives jsonb        NULL;
+ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS router_outcome      text         NULL;
+ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS playbook_version    text         NULL;
+ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS chip_id             text         NULL;
+ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS answer_depth        text         NULL;
+ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS blocks_types        text[]       NOT NULL DEFAULT '{}';
+ALTER TABLE chat_runs ADD CONSTRAINT chat_runs_router_outcome_chk CHECK (router_outcome IS NULL OR router_outcome IN
+    ('structural','ran','asked_slot','asked_which','none_matched','planner'));
+ALTER TABLE chat_runs ADD CONSTRAINT chat_runs_depth_chk CHECK (answer_depth IS NULL OR answer_depth IN ('default','deep'));
+CREATE INDEX IF NOT EXISTS chat_runs_router_outcome_idx ON chat_runs (router_outcome, created_at)
+    WHERE router_outcome IN ('none_matched','planner','asked_which');
+
+CREATE OR REPLACE VIEW v_chat_unmatched_weekly AS
+SELECT date_trunc('week', created_at) AS week, router_outcome, workflow AS closest_workflow,
+       count(*) AS runs,
+       (array_agg(query_text ORDER BY created_at DESC) FILTER (WHERE query_text IS NOT NULL))[1:3] AS example_questions
+FROM chat_runs
+WHERE router_outcome IN ('none_matched','planner') AND content_deleted_at IS NULL
+GROUP BY 1, 2, 3;
+```
+The new columns hold no personal data (a workflow id, a confidence, outcome words); `query_text` is stored only under the existing query-log and consent rules (`ask-ai-query-log.md`), so with the log off the view's example column is empty and only the counts remain. The constraint lines must not be re-run on a database that already has them (check first; `ADD CONSTRAINT` has no `IF NOT EXISTS`). Playbooks are files in the repository (`apps/api/agent/playbooks/`), not a table, for the same reasons as the explainer cards (`explainer-cards.md` E1).
+
 ### Relationships
 All entities relate to a stock via `stock_symbol` (no FK constraint — string join, not enforced at the DB level). `PortfolioHolding`, `Alert`, and `UserDevice` relate to a user via `user_id` (Supabase auth UUID, stored as string, also no FK — Supabase auth is a separate system). No entity has a SQLAlchemy `relationship()` — all joins are done at query time in the routers/services.
 
@@ -488,6 +515,11 @@ CREATE TABLE IF NOT EXISTS chat_actions (
 );
 CREATE INDEX IF NOT EXISTS chat_actions_user_idx    ON chat_actions (user_id, proposed_at DESC);
 CREATE INDEX IF NOT EXISTS chat_actions_pending_idx ON chat_actions (expires_at) WHERE status = 'proposed';
+-- Added 2026-12-20 (D9, `ask-ai-chatbot.md` rule 21f), ONLY if the builder implements "add a closed trade" as its own action type
+-- (not needed if it chains add_holding and record_sale inside one confirmation under one chat_actions row). Apply manually, staging first:
+-- ALTER TABLE chat_actions DROP CONSTRAINT IF EXISTS chat_actions_type_chk;
+-- ALTER TABLE chat_actions ADD CONSTRAINT chat_actions_type_chk CHECK (action_type IN
+--     ('add_holding','edit_holding','remove_holding','record_sale','add_closed_trade','create_alert','edit_alert','delete_alert'));
 
 CREATE TABLE IF NOT EXISTS user_profiles (
     user_id                      text        PRIMARY KEY,

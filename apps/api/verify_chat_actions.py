@@ -1042,6 +1042,26 @@ check("the runner refuses a stream resume on a confirm card before the graph run
 psrc = open(os.path.join(HERE, "services", "portfolio_actions.py"), encoding="utf-8").read()
 check("the undocumented REST behaviour changes are documented in code comments", "null quantity or avg_price is now a 400" in psrc and "non-finite threshold" in psrc and "invalid alert_type" in psrc)
 
+print("--- survivors of the 2026-12-20 mutation run: typed yes needs ONE live proposal; a closed trade re-checks a future purchase date")
+w = World()
+a1, p1, t1 = new_proposal(w)
+a2, p2, t2 = new_proposal(w)
+next(r for r in w.actions() if str(r.id) == a1).status = "proposed"          # a race left the older proposal live as well (the propose-time cancel is only the first line of defence)
+try:
+    w.service.decide(U1, w.thread, p2, a2, None, "confirm", "typed")
+    check("a typed yes with TWO live proposals in the thread is refused, even for the newest", False)
+except ActionRequestError as e:
+    check("a typed yes with two live proposals in the thread is refused (410) and writes nothing", e.status == 410 and len(w.holdings()) == 3)
+check("the same newest proposal can still be confirmed by a tap with its token", w.service.decide(U1, w.thread, p2, a2, t2, "confirm", "tapped").status == "executed")
+w = World()
+FUT = {"closed_trade": True, "stock_symbol": "TCS", "display_name": "Tata Consultancy Services Limited", "quantity": 5, "sold_quantity": 5, "avg_price": 3500.0, "sold_price": 3600.0,
+       "purchase_date": "2026-12-25", "sold_date": "2026-12-19", "intended_holding_period": "medium"}
+fa, fp, ft = new_proposal(w, params=FUT, action_type="record_sale")
+before = len(w.holdings()) + len(w.holdings(status="sold"))
+res = w.service.decide(U1, w.thread, fp, fa, ft, "confirm", "tapped")
+check("a closed trade whose purchase date is in the future FAILS at execution with its own code (date_future) and saves nothing",
+      res.status == "failed" and next(r for r in w.actions() if str(r.id) == fa).error_code == "date_future" and len(w.holdings()) + len(w.holdings(status="sold")) == before)
+
 print()
 if failures:
     print(f"{len(failures)} FAILED:")

@@ -37,6 +37,41 @@ _CURRENCY_PREFIX_RE = re.compile(r"(?:rs\.?|inr|₹)\s?$", re.IGNORECASE)
 _PCT_SUFFIX_RE = re.compile(r"^\s?(?:%|per\s?cent\b|percent\b|pct\b)", re.IGNORECASE)
 _SCALE_FACTORS = {"crore": 1e7, "lakh": 1e5}
 
+# Numbers that sit inside explainer cards are NOT reference numbers for facts (a card saying "above 70" must not let
+# "RSI is 70" through). A card number counts only as a threshold/definition number (the number is within 3 words after a
+# threshold word, or is one end of a range such as "41 to 65"), and a draft may use it only in that same kind of context.
+_THRESHOLD_BEFORE_RE = re.compile(
+    r"\b(?:above|below|under|over|between|from|to|beyond|at\s+least|at\s+most|less\s+than|more\s+than)\b"
+    r"(?:[\s,]+[\w.%+\-]+){0,2}[\s,]*[\-+\u2212\u2013]?\s*(?:rs\.?\s*|inr\s*|\u20b9\s*)?$", re.IGNORECASE)
+_RANGE_AFTER_RE = re.compile(r"^\s*(?:to|and|[-\u2013])\s*[\-+\u2212\u2013]?\s*\d", re.IGNORECASE)
+_SENTENCE_BREAK_RE = re.compile(r"[.!?]\s|\n")
+_SENTIMENT_WORDS_RE = re.compile(r"\b(?:news|sentiment|headlines?|articles?)\b", re.IGNORECASE)
+_SCORE_RANGE_RE = re.compile(r"-\s?100\s*(?:to|and)\s*\+?\s?100\b", re.IGNORECASE)
+
+
+def _is_year_like(tok: NumberToken) -> bool:
+    return tok.decimals == 0 and tok.scale == 1.0 and not tok.pct and 1900 <= abs(tok.value) <= 2100
+
+
+def threshold_context(text: str, tok: NumberToken) -> bool:
+    """True when `tok` (a token of `text`) is stated as a threshold: up to 3 words after above/below/under/over/between/
+    from/to/at least/at most/less than/more than/beyond, or one end of a range ("41 to 65")."""
+    before = text[max(0, tok.start - 60):tok.start]
+    cut = list(_SENTENCE_BREAK_RE.finditer(before))
+    if cut:
+        before = before[cut[-1].end():]
+    if _THRESHOLD_BEFORE_RE.search(before):
+        return True
+    return bool(_RANGE_AFTER_RE.match(text[tok.end:tok.end + 12]))
+
+
+def card_threshold_numbers(card_text: str) -> List[float]:
+    """The absolute values of the genuine threshold/definition numbers stated in one card's text: never dates or years,
+    and only numbers in a threshold context (so a bare Rs / % / crore / lakh figure never qualifies)."""
+    text = normalize_text(card_text)
+    spans = [(d.start, d.end) for d in extract_dates(text)]
+    return [abs(t.value) for t in extract_numbers(text, spans) if not _is_year_like(t) and threshold_context(text, t)]
+
 
 @dataclass
 class Issue:
@@ -61,6 +96,7 @@ class VerifierContext:
     _fact_dates: List[Tuple[int, int, int]] = field(default_factory=list, repr=False)
     _fact_years: Set[int] = field(default_factory=set, repr=False)
     _has_history: bool = field(default=False, repr=False)
+    _card_thresholds: Set[float] = field(default_factory=set, repr=False)
 
     def build(self) -> "VerifierContext":
         if self._built:
@@ -101,8 +137,7 @@ class VerifierContext:
                 self._has_history = True
         add_text_numbers(self.user_message)
         for text in self.card_texts:
-            for t in extract_numbers(normalize_text(text)):
-                cands.append(t.value)
+            self._card_thresholds.update(card_threshold_numbers(text))
         for ph in self.protected_phrases:
             for t in extract_numbers(normalize_text(ph)):
                 cands.append(t.value)
@@ -133,7 +168,7 @@ class VerifierResult:
 
 
 # ------------------------------------------------------------------------------------ checking
-def _number_allowed(tok: NumberToken, ctx: VerifierContext) -> bool:
+def _number_allowed(tok: NumberToken, ctx: VerifierContext, text: str = "") -> bool:
     if number_matches(tok, ctx._candidates, config.HEDGED_SIGNIFICANT_FIGURES, config.HEDGED_RELATIVE_TOLERANCE):
         return True
     v = abs(tok.value)
@@ -143,6 +178,13 @@ def _number_allowed(tok: NumberToken, ctx: VerifierContext) -> bool:
         return True
     if v in _HORIZON_NUMBERS and _HORIZON_UNIT_AFTER_RE.match(tok.after):
         return True
+    if v in (3.0, 15.0) and _HISTORY_DAYS_AFTER_RE.match(tok.after) and _SENTIMENT_WORDS_RE.search(tok.sentence_context):
+        return True      # the sentiment windows the product states: about the last 3, 15 and 30 days of news
+    if v == 100.0 and text and _SCORE_RANGE_RE.search(text[max(0, tok.start - 6):tok.end + 12]):
+        return True      # the score range as the product states it: -100 to +100
+    if (v in ctx._card_thresholds and text and not tok.currency and not tok.pct and tok.scale == 1.0 and not _is_year_like(tok)
+            and threshold_context(text, tok)):
+        return True      # a threshold number a reviewed card states, used by the draft in a threshold context
     if v == 10.0 and ctx._has_history and _HISTORY_DAYS_AFTER_RE.match(tok.after):
         return True
     return False
@@ -166,7 +208,7 @@ def check_text(text: str, ctx: VerifierContext) -> Tuple[List[Issue], List[Issue
         if not date_matches(d, ctx._fact_dates):
             hard.append(Issue("date_not_in_facts", "hard", d.raw, d.start, d.end))
     for tok in extract_numbers(masked, [(d.start, d.end) for d in dates]):
-        if not _number_allowed(tok, ctx):
+        if not _number_allowed(tok, ctx, masked):
             hard.append(Issue("number_not_in_facts", "hard", tok.raw.strip(), tok.start, tok.end))
     for hit in find_banned_wording(text, [normalize_text(p) for p in ctx.protected_phrases], normalize_text(ctx.user_message)):
         hard.append(Issue("banned_wording", "hard", hit.word, hit.start, hit.end))

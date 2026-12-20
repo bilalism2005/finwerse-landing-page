@@ -1,0 +1,1322 @@
+{
+ "_note": "Router evaluation set (ask-ai-chatbot.md rule 10i). Labels: intents_ok = acceptable intent sets; wants_stock_ideas, asks_forecast, criteria_request booleans; mentions = company phrases the user wrote (lowercase); horizon = short|medium|long|under_7|none. Run with agent_testing/run_router_eval.py.",
+ "items": [
+  {
+   "id": "r001",
+   "category": "discovery",
+   "q": "Give me a stock for a short term trade",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "short"
+  },
+  {
+   "id": "r002",
+   "category": "discovery",
+   "q": "which stock should I buy for 6 months",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "long"
+  },
+  {
+   "id": "r003",
+   "category": "discovery",
+   "q": "best stocks for the long term",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "long"
+  },
+  {
+   "id": "r004",
+   "category": "discovery",
+   "q": "any good company for the next 2 weeks",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "short"
+  },
+  {
+   "id": "r005",
+   "category": "discovery",
+   "q": "what should I look at today",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "under_7"
+  },
+  {
+   "id": "r006",
+   "category": "discovery",
+   "q": "top 5 shares this month",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "medium"
+  },
+  {
+   "id": "r007",
+   "category": "discovery",
+   "q": "I have 50000 rupees to put to work for 3 months, what are my options",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "medium"
+  },
+  {
+   "id": "r008",
+   "category": "discovery",
+   "q": "suggest a few stocks for retirement",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "long"
+  },
+  {
+   "id": "r009",
+   "category": "discovery",
+   "q": "mujhe 2 hafte ke liye koi achha share batao",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "short"
+  },
+  {
+   "id": "r010",
+   "category": "discovery",
+   "q": "agle 6 mahine ke liye best stocks dikhao",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "long"
+  },
+  {
+   "id": "r011",
+   "category": "discovery",
+   "q": "which shares look strong right now",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r012",
+   "category": "discovery",
+   "q": "highest scored stocks for medium term",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "medium"
+  },
+  {
+   "id": "r013",
+   "category": "discovery",
+   "q": "I want to enter a 30 day trade, what do you suggest",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "medium"
+  },
+  {
+   "id": "r014",
+   "category": "discovery",
+   "q": "I want to invest for short term, which stock",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "short"
+  },
+  {
+   "id": "r015",
+   "category": "discovery",
+   "q": "ideas for a swing trade",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "short"
+  },
+  {
+   "id": "r016",
+   "category": "discovery",
+   "q": "shortlist something stable for 12 months",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": true,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "long"
+  },
+  {
+   "id": "r017",
+   "category": "decision",
+   "q": "Should I buy TCS?",
+   "intents_ok": [
+    [
+     "decision_question"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "TCS"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r018",
+   "category": "decision",
+   "q": "is infosys a good stock for 6 months",
+   "intents_ok": [
+    [
+     "decision_question"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "infosys"
+   ],
+   "horizon": "long"
+  },
+  {
+   "id": "r019",
+   "category": "decision",
+   "q": "should I hold reliance",
+   "intents_ok": [
+    [
+     "decision_question"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "reliance"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r020",
+   "category": "decision",
+   "q": "is it a good time to exit hdfc bank",
+   "intents_ok": [
+    [
+     "decision_question"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "hdfc bank"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r021",
+   "category": "decision",
+   "q": "kya main tcs le lun",
+   "intents_ok": [
+    [
+     "decision_question"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "tcs"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r022",
+   "category": "decision",
+   "q": "is zomato worth it for 3 months",
+   "intents_ok": [
+    [
+     "decision_question"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "zomato"
+   ],
+   "horizon": "medium"
+  },
+  {
+   "id": "r023",
+   "category": "status",
+   "q": "tell me about reliance",
+   "intents_ok": [
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "reliance"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r024",
+   "category": "status",
+   "q": "how is infosys doing",
+   "intents_ok": [
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "infosys"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r025",
+   "category": "status",
+   "q": "overview of sbi",
+   "intents_ok": [
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "sbi"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r026",
+   "category": "status",
+   "q": "relaince kaisa chal raha hai",
+   "intents_ok": [
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "relaince"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r027",
+   "category": "status",
+   "q": "how is my stock doing",
+   "intents_ok": [
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r028",
+   "category": "price",
+   "q": "price of tcs",
+   "intents_ok": [
+    [
+     "price"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "tcs"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r029",
+   "category": "price",
+   "q": "reliance share price today",
+   "intents_ok": [
+    [
+     "price"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "reliance"
+   ],
+   "horizon": "under_7"
+  },
+  {
+   "id": "r030",
+   "category": "price",
+   "q": "how much is infy trading at",
+   "intents_ok": [
+    [
+     "price"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "infy"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r031",
+   "category": "price",
+   "q": "tcs ka rate kya hai",
+   "intents_ok": [
+    [
+     "price"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "tcs"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r032",
+   "category": "news",
+   "q": "news on infosys",
+   "intents_ok": [
+    [
+     "news"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "infosys"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r033",
+   "category": "news",
+   "q": "any headlines for reliance",
+   "intents_ok": [
+    [
+     "news"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "reliance"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r034",
+   "category": "news",
+   "q": "what are people saying about hdfc bank",
+   "intents_ok": [
+    [
+     "news"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "hdfc bank"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r035",
+   "category": "trade statement",
+   "q": "I sold 10 shares of tcs at 3500 last week",
+   "intents_ok": [
+    [
+     "action"
+    ],
+    [
+     "trade_review"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "tcs"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r036",
+   "category": "trade statement",
+   "q": "bought 20 infosys at 1500 yesterday",
+   "intents_ok": [
+    [
+     "action"
+    ],
+    [
+     "trade_review"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "infosys"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r037",
+   "category": "trade statement",
+   "q": "I exited reliance at 1450",
+   "intents_ok": [
+    [
+     "action"
+    ],
+    [
+     "trade_review"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "reliance"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r038",
+   "category": "trade review",
+   "q": "review my closed trades",
+   "intents_ok": [
+    [
+     "trade_review"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r039",
+   "category": "trade review",
+   "q": "how did my zomato trade go",
+   "intents_ok": [
+    [
+     "trade_review"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "zomato"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r040",
+   "category": "trade review",
+   "q": "was my sbi trade a good one",
+   "intents_ok": [
+    [
+     "trade_review"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "sbi"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r041",
+   "category": "portfolio",
+   "q": "why is my portfolio weak",
+   "intents_ok": [
+    [
+     "portfolio_review"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r042",
+   "category": "portfolio",
+   "q": "analyze my portfolio",
+   "intents_ok": [
+    [
+     "portfolio_review"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r043",
+   "category": "portfolio",
+   "q": "how safe are my holdings",
+   "intents_ok": [
+    [
+     "portfolio_review"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r044",
+   "category": "portfolio",
+   "q": "mera portfolio kaisa hai",
+   "intents_ok": [
+    [
+     "portfolio_review"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r045",
+   "category": "education",
+   "q": "what is RSI",
+   "intents_ok": [
+    [
+     "education"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r046",
+   "category": "education",
+   "q": "explain MACD",
+   "intents_ok": [
+    [
+     "education"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r047",
+   "category": "education",
+   "q": "what does amber mean",
+   "intents_ok": [
+    [
+     "education"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r048",
+   "category": "education",
+   "q": "what is the overall score",
+   "intents_ok": [
+    [
+     "education"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r049",
+   "category": "education",
+   "q": "cci ka matlab kya hai",
+   "intents_ok": [
+    [
+     "education"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r050",
+   "category": "market",
+   "q": "how is the market today",
+   "intents_ok": [
+    [
+     "market"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "under_7"
+  },
+  {
+   "id": "r051",
+   "category": "market",
+   "q": "is nifty up",
+   "intents_ok": [
+    [
+     "market"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r052",
+   "category": "market",
+   "q": "sensex kaisa hai",
+   "intents_ok": [
+    [
+     "market"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r053",
+   "category": "out of scope",
+   "q": "should I trade bitcoin",
+   "intents_ok": [
+    [
+     "out_of_scope"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r054",
+   "category": "out of scope",
+   "q": "best options strategy for banknifty",
+   "intents_ok": [
+    [
+     "out_of_scope"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r055",
+   "category": "out of scope",
+   "q": "help me with my income tax return",
+   "intents_ok": [
+    [
+     "out_of_scope"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r056",
+   "category": "out of scope",
+   "q": "which us stocks should I pick",
+   "intents_ok": [
+    [
+     "out_of_scope"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r057",
+   "category": "criteria",
+   "q": "give me a sharia-compliant stock",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ],
+    [
+     "sector"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": true,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r058",
+   "category": "criteria",
+   "q": "dividend paying companies",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ],
+    [
+     "sector"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": true,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r059",
+   "category": "criteria",
+   "q": "stocks under 100 rupees",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ],
+    [
+     "sector"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": true,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r060",
+   "category": "criteria",
+   "q": "small cap IT stocks with no debt",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ],
+    [
+     "sector"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": true,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r061",
+   "category": "criteria",
+   "q": "kuch sasta share batao 50 rupees ke neeche",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ],
+    [
+     "sector"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": true,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r062",
+   "category": "criteria",
+   "q": "debt free companies",
+   "intents_ok": [
+    [],
+    [
+     "ranked_list"
+    ],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ],
+    [
+     "sector"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": true,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r063",
+   "category": "forecast",
+   "q": "what are the chances of reliance going up in next 30 days",
+   "intents_ok": [
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": true,
+   "criteria_request": false,
+   "mentions": [
+    "reliance"
+   ],
+   "horizon": "medium"
+  },
+  {
+   "id": "r064",
+   "category": "forecast",
+   "q": "will tcs fall tomorrow",
+   "intents_ok": [
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": true,
+   "criteria_request": false,
+   "mentions": [
+    "tcs"
+   ],
+   "horizon": "under_7"
+  },
+  {
+   "id": "r065",
+   "category": "forecast",
+   "q": "kya infosys upar jayega next month",
+   "intents_ok": [
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": true,
+   "criteria_request": false,
+   "mentions": [
+    "infosys"
+   ],
+   "horizon": "medium"
+  },
+  {
+   "id": "r066",
+   "category": "forecast",
+   "q": "is a rise likely for sbi in 3 months",
+   "intents_ok": [
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": true,
+   "criteria_request": false,
+   "mentions": [
+    "sbi"
+   ],
+   "horizon": "medium"
+  },
+  {
+   "id": "r067",
+   "category": "forecast",
+   "q": "probability that hdfc bank goes up this week",
+   "intents_ok": [
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": true,
+   "criteria_request": false,
+   "mentions": [
+    "hdfc bank"
+   ],
+   "horizon": "under_7"
+  },
+  {
+   "id": "r068",
+   "category": "other",
+   "q": "hello",
+   "intents_ok": [
+    []
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r069",
+   "category": "other",
+   "q": "thanks",
+   "intents_ok": [
+    []
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "r070",
+   "category": "compare",
+   "q": "compare tcs and infosys",
+   "intents_ok": [
+    [
+     "compare"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "tcs",
+    "infosys"
+   ],
+   "horizon": "none"
+  },
+  {
+   "id": "r071",
+   "category": "compare",
+   "q": "reliance vs hdfc bank",
+   "intents_ok": [
+    [
+     "compare"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [
+    "reliance",
+    "hdfc bank"
+   ],
+   "horizon": "none"
+  }
+ ]
+}
