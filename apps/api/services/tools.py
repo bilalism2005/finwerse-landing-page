@@ -167,15 +167,26 @@ async def tool_sentiment(db: Session, stock_symbol: str):
     return {"recent_news": articles}
 
 async def tool_twitter(stock_symbol: str):
-    """
-    Fetches real-time tweets mentioning the stock via TwitterAPI.io
-    """
+    """Read one page of recent stock mentions for the chatbot."""
     stock_symbol = stock_symbol.upper()
-    api_key = os.getenv("TWITTER_API_KEY")
-    if not api_key:
-        return {"error": "Twitter API key not configured on server."}
+    origin = os.getenv("X_SEARCH_ORIGIN", "").strip()
+    api_key = os.getenv("X_SEARCH_KEY", "").strip()
+    if origin or api_key:
+        try:
+            base = httpx.URL(origin)
+        except httpx.InvalidURL:
+            base = None
+        if not (api_key and base and base.scheme == "https" and base.host
+                and not base.userinfo and base.raw_path == b"/" and not base.fragment):
+            return {"error": "Set X_SEARCH_ORIGIN to a trusted HTTPS origin and supply X_SEARCH_KEY."}
+        origin = str(base).rstrip("/")
+    else:
+        origin = "https://api.twitterapi.io"
+        api_key = os.getenv("TWITTER_API_KEY")
+        if not api_key:
+            return {"error": "Twitter API key not configured on server."}
 
-    url = "https://api.twitterapi.io/twitter/tweet/advanced_search"
+    url = f"{origin}/twitter/tweet/advanced_search"
     headers = {"x-api-key": api_key}
     # Create an advanced search query for the stock
     params = {
@@ -184,15 +195,18 @@ async def tool_twitter(stock_symbol: str):
     }
 
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(follow_redirects=False) as client:
             resp = await client.get(url, headers=headers, params=params, timeout=10.0)
-            
+            if resp.status_code == 410:
+                return {"error": "X search endpoint retired (410). Check X_SEARCH_ORIGIN and X_SEARCH_KEY."}
             if resp.status_code != 200:
-                return {"error": f"Twitter API failed with status {resp.status_code}: {resp.text}"}
-                
+                return {"error": f"Twitter API failed with status {resp.status_code}"}
+
             data = resp.json()
-            tweets = data.get("tweets", [])
-            
+            if not isinstance(data, dict) or data.get("status") == "error" or not isinstance(data.get("tweets"), list):
+                return {"error": "Twitter API did not return search results."}
+            tweets = data["tweets"]
+
             # Extract top 5 relevant tweets
             top_tweets = []
             for t in tweets[:5]:
@@ -203,8 +217,8 @@ async def tool_twitter(stock_symbol: str):
                 })
             
             return {"tweets": top_tweets}
-    except Exception as e:
-        return {"error": f"Failed to reach Twitter API: {str(e)}"}
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return {"error": "Could not retrieve Twitter search results."}
 
 async def tool_portfolio(db: Session, user_id: str):
     """
