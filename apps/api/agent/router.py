@@ -34,6 +34,7 @@ class RouterResult:
     criteria_request: str = "none"    # "attribute_filter": the user describes stock CRITERIA (rule 15c); model-judged
     criteria_text: str = ""           # any property of the wanted stocks the user stated (also when the request is mainly picks)
     refers_to_own_trade: bool = False  # the user talks about a trade or position of their own (model-judged, any wording; M4)
+    asks_to_act: bool = False         # the user asks whether to act (do something with money, shares or a position), about a stock or not (rule 10g; model-judged)
     unavailable_reason: str = ""      # "rate_limited" | "error" when the model could not be used (keyword fallback)
     source: str = "keyword"        # "model" | "keyword"
     model: Optional[str] = None
@@ -226,12 +227,22 @@ def _bool(v: Any) -> bool:
     return v is True or (isinstance(v, str) and v.strip().lower() == "true")
 
 
+MAX_MENTIONS, MAX_MENTION_CHARS = 10, 80       # list and string caps on the model's JSON (it is untrusted input to the resolver)
+MAX_HORIZON_WORDS, MAX_TOPIC_CHARS = 6, 80
+
+
+def _strs_capped(v: Any, max_items: int, max_chars: int) -> List[str]:
+    return [x.strip()[:max_chars] for x in _strs(v)][:max_items]
+
+
 def normalise_router_data(data: Dict[str, Any]) -> Dict[str, Any]:
-    """Defaults for every missing or mistyped field (json_object mode has no schema to enforce them)."""
+    """Defaults for every missing or mistyped field (json_object mode has no schema to enforce them). List lengths and string lengths are capped."""
     return {
-        "intents": _clean_intents(data.get("intents")), "stock_mentions": _strs(data.get("stock_mentions")),
+        "intents": _clean_intents(data.get("intents")), "stock_mentions": _strs_capped(data.get("stock_mentions"), MAX_MENTIONS, MAX_MENTION_CHARS),
         "uses_my_stock": _bool(data.get("uses_my_stock")), "uses_that_stock": _bool(data.get("uses_that_stock")),
-        "horizon_words": _strs(data.get("horizon_words")), "topic": str(data.get("topic") or "") if isinstance(data.get("topic"), str) else "",
+        "horizon_words": _strs_capped(data.get("horizon_words"), MAX_HORIZON_WORDS, MAX_MENTION_CHARS),
+        "topic": data["topic"][:MAX_TOPIC_CHARS] if isinstance(data.get("topic"), str) else "",
+        "asks_to_act": _bool(data.get("asks_to_act")),
         "answers_pending": _bool(data.get("answers_pending")), "wants_stock_ideas": _bool(data.get("wants_stock_ideas")),
         "asks_forecast": _bool(data.get("asks_forecast")),
         "criteria_request": "attribute_filter" if data.get("criteria_request") == "attribute_filter" else "none",
@@ -295,7 +306,7 @@ async def route(models: ModelChain, message: str, window: Sequence[Dict[str, str
         intents=data["intents"], stock_mentions=data["stock_mentions"], uses_my_stock=data["uses_my_stock"], uses_that_stock=data["uses_that_stock"],
         horizon_words=data["horizon_words"], topic=data["topic"], answers_pending=data["answers_pending"], trade_statement=data["trade_statement"],
         wants_stock_ideas=data["wants_stock_ideas"], asks_forecast=data["asks_forecast"], criteria_request=data["criteria_request"],
-        criteria_text=data["criteria_text"], refers_to_own_trade=data["refers_to_own_trade"],
+        criteria_text=data["criteria_text"], refers_to_own_trade=data["refers_to_own_trade"], asks_to_act=data["asks_to_act"],
         source="model", model=chain.response.model, tokens_in=chain.response.tokens_in, tokens_out=chain.response.tokens_out)
     logger.info("router answered by model %s (attempts %s)", chain.response.model, [a.get("outcome") for a in chain.attempts])
     res.guarantee = kw.guarantee

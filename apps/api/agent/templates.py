@@ -84,6 +84,12 @@ CONFIRM_PROMPT = "Do you mean {company}?"
 CONFIRM_NO = ("__none__", "No, a different stock")
 
 
+# A small safety net on ECHOED user text (F2/F3, not intent routing): action or advice phrases are never shown back as "what Ask AI cannot filter by".
+_ADVICE_ECHO_RE = re.compile(
+    r"\b(?:accumulat\w*|go(?:ing)?\s+all[\s-]*in|all[\s-]*in|book(?:ing)?\s+(?:my\s+|your\s+|some\s+)?profits?|take\s+profits?|exit\w*|dump\w*|load\s+up|"
+    r"get\s+out|double\s+down|average\s+down|top\s+up|add\s+more|hold\w*)\b", re.IGNORECASE)
+
+
 def criteria_sentence(attribute: str) -> str:
     """One plain sentence. The attribute is the router model's few words, so it is shown only when it is short, plain letters, digits and
     spaces, and free of the banned wording; otherwise the generic phrase is used."""
@@ -91,7 +97,7 @@ def criteria_sentence(attribute: str) -> str:
     a = re.sub(r"\s+", " ", (attribute or "").strip())
     squashed = re.sub(r"[^A-Za-z]+", "", a)          # also 'bu-y' and 'b u y': the echo is dropped when the letters run together into banned wording
     ok = (bool(a) and len(a) <= 40 and re.fullmatch(r"[A-Za-z0-9 \-]+", a) is not None and not find_banned_any_form(a)
-          and not find_banned_any_form(squashed))
+          and not find_banned_any_form(squashed) and not _ADVICE_ECHO_RE.search(a))
     return CRITERIA_SENTENCE.format(what=a if ok else CRITERIA_WHAT_FALLBACK)
 
 

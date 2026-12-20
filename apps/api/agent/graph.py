@@ -365,7 +365,11 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 if any(m.chosen.symbol in owned for m in clear_m):
                     intents = ["trade_review"]
         horizon = router_mod.parse_horizon(message, rr.horizon_words)
-        flags = {"guarantee": rr.guarantee, "non_english": rr.non_english, "unresolved_phrases": unresolved,
+        # Rule 10g (F5): a whether-to-act question gets the fixed line in code, about a stock or not. The signal is structural: the model's own
+        # `asks_to_act` or its decision_question label, with the keyword decision rule as the safety net when the model labelled it otherwise or nothing.
+        act_signal = rr.asks_to_act or "decision_question" in rr.intents or "decision_question" in router_mod.keyword_route(message).intents
+        asks_to_act = bool(act_signal and not discovery and not criteria and not ({"education", "out_of_scope", "action", "trade_review", "ranked_list"} & set(intents)))
+        flags = {"guarantee": rr.guarantee, "asks_to_act": asks_to_act, "non_english": rr.non_english, "unresolved_phrases": unresolved,
                  "beyond_12_months": bool(horizon and horizon.beyond_12_months), "topic": rr.topic,
                  "asks_forecast": bool(rr.asks_forecast) and not discovery and not criteria, "router_source": rr.source,
                  "router_unavailable": rr.unavailable_reason}
@@ -1146,7 +1150,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             sentences = sorted({templates.unavailable_sentence(g["code"].split(":", 1)[1]) for g in state.get("gaps", []) if g["code"].startswith("unavailable:")})
             return {"draft": _with_prefix(state, " ".join(sentences) or "That information is not available yet."), "outcome": "partial"}
         if intents == ["market"]:
-            return {"draft": _with_prefix(state, templates.market_answer(facts, state.get("gaps", []))), "outcome": "partial"}
+            market_text = templates.market_answer(facts, state.get("gaps", []))
+            if state.get("flags", {}).get("asks_to_act"):
+                market_text = templates.with_decision_line(market_text)
+            return {"draft": _with_prefix(state, market_text), "outcome": "partial"}
         if "ranked_list" in intents and set(intents) <= {"ranked_list", "decision_question", "stock_overview"} and not symbols:
             hz = (state.get("horizon") or {})
             order = [b for b in (hz.get("buckets") or []) if hz.get("source") == "user_words"] or ["short", "medium", "long"]
@@ -1183,7 +1190,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         budget["tokens_in"] = budget.get("tokens_in", 0) + res.response.tokens_in
         budget["tokens_out"] = budget.get("tokens_out", 0) + res.response.tokens_out
         text = _ensure_gap_statements(state, res.response.text)
-        if "decision_question" in intents:
+        if "decision_question" in intents or state.get("flags", {}).get("asks_to_act"):
             text = templates.with_decision_line(text)           # M2: Ask AI cannot advise whether to act, said first in code
         text = _name_trade_stocks(state, text)
         if state.get("flags", {}).get("asks_forecast"):
@@ -1284,6 +1291,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         safe = templates.safe_template(state.get("facts", []), names, state.get("gaps", []), cards=state.get("cards"),
                                        horizon=state.get("horizon"), intents=state.get("intents"),
                                        asks_forecast=bool(state.get("flags", {}).get("asks_forecast")), model_busy=(busy == "rate_limited"))
+        if state.get("flags", {}).get("asks_to_act") and "decision_question" not in (state.get("intents") or []):
+            safe = templates.with_decision_line(safe)
         out.update({"draft": safe, "safe_template_used": True, "compose_failed": False, "outcome": "partial"})
         return out
 

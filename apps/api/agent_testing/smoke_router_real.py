@@ -42,6 +42,8 @@ def extra_checks(it, rr):
         bad.append("refers_to_own_trade")
     if it.get("constraint") and not rr.criteria_text.strip():
         bad.append("criteria_text")
+    if "act" in it and bool(rr.asks_to_act) != bool(it["act"]):
+        bad.append("asks_to_act")
     return bad
 
 

@@ -1,5 +1,5 @@
 {
- "_note": "Extra paraphrases for the real-model smoke gate (smoke_router_real.py): the QA's failing and new questions. Extra labels: ts = expected trade_statement, own = refers_to_own_trade, constraint = criteria_text must be non-empty.",
+ "_note": "Extra paraphrases for the real-model smoke gate (smoke_router_real.py): the QA's failing and new questions. Extra labels: ts = expected trade_statement, own = refers_to_own_trade, constraint = criteria_text must be non-empty. act = expected asks_to_act (true or false).",
  "items": [
   {
    "id": "s01",
@@ -376,6 +376,104 @@
      "education"
     ]
    ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "s21",
+   "category": "decision",
+   "q": "i want to buy a house should i sell my shares",
+   "intents_ok": [
+    [],
+    [
+     "decision_question"
+    ],
+    [
+     "stock_overview"
+    ],
+    [
+     "portfolio_review"
+    ]
+   ],
+   "act": true,
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "s22",
+   "category": "decision",
+   "q": "is now a good time to get into the market",
+   "intents_ok": [
+    [],
+    [
+     "market"
+    ],
+    [
+     "decision_question"
+    ]
+   ],
+   "act": true,
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "s23",
+   "category": "decision",
+   "q": "mujhe ab kya karna chahiye apne shares ka",
+   "intents_ok": [
+    [],
+    [
+     "decision_question"
+    ],
+    [
+     "portfolio_review"
+    ],
+    [
+     "stock_overview"
+    ]
+   ],
+   "act": true,
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "s24",
+   "category": "market",
+   "q": "how is the market today",
+   "intents_ok": [
+    [
+     "market"
+    ]
+   ],
+   "act": false,
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "mentions": [],
+   "horizon": "none"
+  },
+  {
+   "id": "s25",
+   "category": "education",
+   "q": "what does RSI mean",
+   "intents_ok": [
+    [
+     "education"
+    ]
+   ],
+   "act": false,
    "wants_stock_ideas": false,
    "asks_forecast": false,
    "criteria_request": false,

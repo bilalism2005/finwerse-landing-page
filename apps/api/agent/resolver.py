@@ -395,6 +395,24 @@ def _tokens(message: str) -> List[str]:
     return re.findall(r"[A-Za-z0-9&][A-Za-z0-9&'\-]*", message)
 
 
+# F6 (QA round 3): capitals are a ticker signal only when they stand out and the word is short. A plain word typed in capitals counts as
+# a ticker only when it is at most TYPED_PLAIN_MAX_LETTERS long ("AMBER", "OIL", "APEX"); "ECONOMY" or "GLOBAL" in capitals is shouting or
+# emphasis, not a ticker. A message written entirely in capitals carries no ticker signal for plain words at all. A word that is not a
+# plain word needs no such help: an exact ticker/name/alias hit is enough.
+TYPED_PLAIN_MAX_LETTERS = 5
+
+
+def is_shouting(message: str) -> bool:
+    """True when every word of three or more letters is in capitals (capitals then say nothing about tickers)."""
+    words = [w for w in re.findall(r"[A-Za-z]+", message) if len(w) >= 3]
+    return bool(words) and all(w.isupper() for w in words)
+
+
+def typed_plain_ticker(phrase: str, message: str = "") -> bool:
+    """A plain English word that may still be a ticker typed in capitals: short, in capitals, and capitals stand out in the message."""
+    return (phrase.isupper() and 2 <= len(phrase) <= TYPED_PLAIN_MAX_LETTERS and (not message or not is_shouting(message)))
+
+
 class EntityResolver:
     """Resolves stock mentions in free text over a prepared symbol_mapping index."""
 
@@ -445,13 +463,26 @@ class EntityResolver:
         elif mention.kind == "choices" and fuzzy_only:
             mention.kind = "confirm"
             mention.confidence = "confirm"
+        if mention.kind == "clear" and mention.confidence == "near" and not fuzzy_only and not mention.chosen.exact and self._plain_phrase(phrase):
+            # F7: an ordinary word that only sits inside a longer ticker or name ("bond" in EUROBOND, "trace" in ULTRACEMCO) is never taken silently,
+            # even when the router lists it as a mention: the user is asked "Do you mean ...?".
+            mention.kind = "confirm"
+            mention.confidence = "confirm"
         if mention.kind == "confirm":
             top = matches[0]
-            close = [x for x in matches if x.match_tier == 7 and x.distance <= top.distance + 1]
+            if top.match_tier == 7:
+                close = [x for x in matches if x.match_tier == 7 and x.distance <= top.distance + 1]
+            else:
+                close = [x for x in matches if x.match_tier == top.match_tier]
             mention.candidates = close[:3] or [top]
             mention.chosen = mention.candidates[0]
             mention.assumed = True
         return mention
+
+    @staticmethod
+    def _plain_phrase(phrase: str) -> bool:
+        words = [w for w in re.findall(r"[A-Za-z]+", phrase)]
+        return bool(words) and all(is_plain_word(w) for w in words) and not all(typed_plain_ticker(w) for w in words)
 
     def resolve_phrase_symbol(self, phrase: str) -> Optional[str]:
         """The one symbol a phrase clearly names, or None (no match or a tie). Used for the watchlist, where a guess is not allowed."""
@@ -476,7 +507,7 @@ class EntityResolver:
                 phrase = " ".join(words)
                 if n == 1 and (len(phrase) < 2 or phrase.lower() in STOPWORDS):
                     continue
-                if n == 1 and (phrase.isdigit() or (is_plain_word(phrase) and not (phrase.isupper() and len(phrase) >= 2))):
+                if n == 1 and (phrase.isdigit() or (is_plain_word(phrase) and not typed_plain_ticker(phrase, message))):
                     continue                    # a number or an ordinary word is not a company name
                 mention = self.resolve_phrase(phrase, scan=True)
                 if mention.kind in ("none", "confirm"):
@@ -500,6 +531,6 @@ class EntityResolver:
             return exact or typo
         if any(w.isdigit() for w in words) and not exact:
             return False                       # never across a number and a word ("next 30", "6 mahine")
-        if all(is_plain_word(w) for w in words) and not all(w.isupper() for w in words):
+        if all(is_plain_word(w) for w in words) and not all(typed_plain_ticker(w) for w in words):
             return False                       # "small cap", "mid cap": ordinary words are a ticker only when written in capitals
         return exact or any(m.match_tier <= 4 for m in pool) or (mention.kind == "clear" and mention.confidence == "near")

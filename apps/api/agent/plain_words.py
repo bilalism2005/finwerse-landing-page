@@ -58,6 +58,9 @@ gold silver crude bull bear bullish bearish rally correction volatile volatility
 annual yearly earnings revenue sales margin debt overvalued undervalued breakout support resistance
 candle candles volume entry exit stoploss beginner beginners expert experts advice advise advisor suggestions picks
 shortlist retirement retire pension savings invest investing investor investors investment investments
+apex global globe slowdown economy economic economics inflation recession leader leaders laggard laggards gainer gainers loser losers mover movers
+oil gas energy commodity commodities geopolitical politics election elections government policy budget rates repo war crisis growth
+trillion billion million crore lakh bluechip bluechips diversified diversify diversification stoploss trace traces
 outlook forecast predict prediction predictions compliant compliance halal ethical islamic criteria filter screen
 kya hai hain ho hoga hogi honge kab kaun kaise kitna kitne kyun kyu nahi nahin mein me se ko ki ka ke liye lie par pe aur ya
 bhi abhi aaj kal agle pichle mahine mahina saal din hafte hafta kuch koi acha accha achha batao bataiye dikhao dikhaiye chahiye

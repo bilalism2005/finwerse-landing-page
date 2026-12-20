@@ -307,6 +307,11 @@ def _repair_once(text: str, hard: Sequence[Issue], ctx: VerifierContext) -> Tupl
         for idx, (s, e) in enumerate(segs):
             if s <= max(iss.start, 0) < e:
                 by_seg.setdefault(idx, []).append(iss)
+                if iss.code == "banned_wording":
+                    # a split-letter spelling ("b. u. y.") can run over several segments: all of them go
+                    for idx2 in range(idx + 1, len(segs)):
+                        if segs[idx2][0] < iss.end:
+                            by_seg.setdefault(idx2, []).append(iss)
                 break
     repairs: List[Dict[str, Any]] = []
     dropped: Set[int] = set()

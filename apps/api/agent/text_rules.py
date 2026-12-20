@@ -211,18 +211,69 @@ def mask_protected(text: str, protected_phrases: Sequence[str] = (), user_messag
     return _mask(text, spans) if spans else text
 
 
+# Split-letter evasion in runtime prose (F1, QA round 3). RULE: a candidate is
+#   (a) a run of two or more SINGLE letters separated only by spaces, hyphens, dots, underscores or asterisks
+#       ("b u y", "b-u-y", "b.u.y", "b_u_y", mixed "b u-y"), or
+#   (b) ONE token whose letter chunks are joined only by hyphens, dots, underscores or asterisks, no space
+#       ("bu-y", "inv-est", "s.ell"),
+# with a non-letter (or the text edge) on both ends of the whole candidate. It is collapsed ONLY when the joined
+# letters, folded, spell exactly one banned word form. A multi-letter chunk is never joined across a space
+# ("in vest", "a void" stay as written). Commas are not separators here: "a, b, u, y" is a list, not a word.
+# A single letter glued to the run by a separator ("a b u y" is the run "abuy") makes it a different word.
+_L = r"[^\W\d_]"
+_SPLIT_SEP = r"[\s\-._*]+"
+_RUN_SINGLES_RE = re.compile(rf"(?<!{_L}){_L}(?:{_SPLIT_SEP}{_L})+(?!{_L})")
+_RUN_TOKEN_RE = re.compile(rf"(?<!{_L}){_L}+(?:[\-._*]+{_L}+)+(?!{_L})")
+
+
+def collapse_for_wording(text: str):
+    """(collapsed, starts, ends): split-letter spellings of a banned word joined (rule above). starts[i] / ends[i] are the
+    offsets in `text` of collapsed character i's first character and one past its last, so a hit maps back over the
+    whole spaced or hyphenated run. Returns (text, None, None) when nothing was collapsed."""
+    spans: List[Tuple[int, int, str]] = []
+    for rx in (_RUN_SINGLES_RE, _RUN_TOKEN_RE):
+        for m in rx.finditer(text):
+            joined = "".join(ch for ch in m.group(0) if ch.isalpha())
+            if BANNED_ANY_RE.fullmatch(fold_for_wording(joined)[0]):
+                spans.append((m.start(), m.end(), joined))
+    if not spans:
+        return text, None, None
+    spans.sort()
+    out: List[str] = []
+    starts: List[int] = []
+    ends: List[int] = []
+    pos = 0
+    for s, e, joined in spans:
+        if s < pos:
+            continue                                    # overlaps a run already taken
+        for i in range(pos, s):
+            out.append(text[i]); starts.append(i); ends.append(i + 1)
+        letters = [i for i in range(s, e) if text[i].isalpha()]
+        for ch, i in zip(joined, letters):
+            out.append(ch); starts.append(i); ends.append(i + 1)
+        starts[-len(joined)] = s
+        ends[-1] = e
+        pos = e
+    for i in range(pos, len(text)):
+        out.append(text[i]); starts.append(i); ends.append(i + 1)
+    return "".join(out), starts, ends
+
+
 def find_banned_wording(text: str, protected_phrases: Sequence[str] = (), user_message: str = "") -> List[WordingHit]:
     """Recommendation-style use of buy / sell / avoid / invest in an ANSWER. Conservative: an
     unrecognised use of a base form is treated as a recommendation. Look-alike letters, accents, combining
-    marks and invisible characters are folded first; hit offsets index `text` as given."""
+    marks, invisible characters and split-letter spellings ('b u y', 'b-u-y', 'bu-y') are folded first; hit
+    offsets index `text` as given."""
     masked = mask_protected(text, protected_phrases, user_message)
+    masked, c_starts, c_ends = collapse_for_wording(masked)
     body, imap = fold_for_wording(masked)
     hits: List[WordingHit] = []
 
     def span(m) -> Tuple[int, int]:
-        if imap is None:
-            return m.start(), m.end()
-        return imap[m.start()], imap[m.end() - 1] + 1
+        a, b = (m.start(), m.end() - 1) if imap is None else (imap[m.start()], imap[m.end() - 1])
+        if c_starts is None:
+            return a, b + 1
+        return c_starts[a], c_ends[b]
 
     for m in _STRICT_FORM_RE.finditer(body):
         if _DESCRIPTIVE_AFTER_RE.match(body[m.end():m.end() + 12]):

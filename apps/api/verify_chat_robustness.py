@@ -53,10 +53,10 @@ from agent_testing.fakes import (FakeRepository, FakeTwitter, ScriptedModel, SYM
 
 
 # ---------------------------------------------------------------------------------------------------------- helpers
-def R(intents=(), mentions=(), my=False, that=False, ideas=False, fc=False, crit="none", crit_text="", hw=()):
+def R(intents=(), mentions=(), my=False, that=False, ideas=False, fc=False, crit="none", crit_text="", hw=(), act=False):
     return json.dumps({"intents": list(intents), "stock_mentions": list(mentions), "uses_my_stock": my, "uses_that_stock": that,
                        "horizon_words": list(hw), "topic": "", "answers_pending": False, "wants_stock_ideas": ideas, "asks_forecast": fc,
-                       "criteria_request": crit, "criteria_text": crit_text})
+                       "criteria_request": crit, "criteria_text": crit_text, "asks_to_act": act})
 
 
 def scripted_router(table):
@@ -336,7 +336,7 @@ def corpus_counts(rows, res_cls=EntityResolver):
 
 
 fp_q, fp_m, bad = corpus_counts(FIX_ROWS)
-check(f"fixture index ({len(FIX_ROWS)} real names): {len(CORPUS['no_stock'])} generic questions give zero stock mentions (found {fp_m} in {fp_q} questions)", len(CORPUS["no_stock"]) >= 60 and fp_m == 0)
+check(f"fixture index ({len(FIX_ROWS)} real names): {len(CORPUS['no_stock'])} generic questions give zero stock mentions (found {fp_m} in {fp_q} questions)", len(CORPUS["no_stock"]) >= 170 and fp_m == 0)
 check(f"the {len(CORPUS['positive'])} positive cases resolve exactly (typos 'relaince', 'relience'; zomato, tcs, hdfc bank, sbi, infy; two stocks); 'chances of reliance going up in next 30 days' is RELIANCE only", bad == 0)
 FULL = os.environ.get("ASK_AI_SYMBOL_ROWS_JSON")
 if FULL and os.path.exists(FULL):
@@ -661,6 +661,102 @@ mutate(resolver_mod, "is_plain_word", lambda w: False, sc_resolver_fp, "the plai
 mutate(live_mod.TwitterApiClient, "GONE_TTL_SECONDS", 0.0, sc_twitter, "the 410 skip flag has no lifetime (every call goes to the network)")
 mutate_graph_source([('confirms = [] if (gave_up or state.get("prior_ask")) else [m for m in mentions if m["kind"] == "confirm"]', 'confirms = []')], sc_confirm, "the 'Do you mean ...?' card removed (a loose typo runs silently)")
 mutate(router_mod, "is_criteria_request", lambda *a, **k: False, sc_criteria, "the criteria rule disabled")
+
+# ---------------------------------------------------------------------------------------------------------- QA round 3 (F2/F3, F5, F6, F7, F8)
+FIXED_LINE = templates.NO_ADVICE_SENTENCE
+
+print("--- F5: a whether-to-act question gets the fixed line, about a stock or not (rule 10g)")
+Q_HOUSE = "i want to buy a house should i sell my shares"
+Q_MKT = "is now a good time to get into the market"
+Q_FREE = "mujhe ab kya karna chahiye"            # no keyword of the safety net: only the model's own judgement can flag it
+_act_cases = [
+    ("model labelled nothing, asks_to_act false: the keyword decision rule catches it", Q_HOUSE, R([], my=True), "u_single"),
+    ("model labelled nothing, asks_to_act true", Q_HOUSE, R([], my=True, act=True), "u_single"),
+    ("model labelled market, asks_to_act false: the keyword decision rule catches it", Q_MKT, R(["market"]), "u_none"),
+    ("model labelled market, asks_to_act true", Q_MKT, R(["market"], act=True), "u_none"),
+    ("model labelled stock_overview with asks_to_act true and no keyword in the words", Q_FREE, R(["stock_overview"], my=True, act=True), "u_single"),
+    ("model labelled market with asks_to_act true and no keyword in the words", Q_FREE, R(["market"], act=True), "u_none"),
+    ("model labelled decision_question (unchanged)", "should i hold my stock", R(["decision_question"], my=True), "u_single"),
+]
+for label, q, rj, user in _act_cases:
+    agent, deps, clock = make_agent(router_models=[scripted_router({q: rj})])
+    evs = turn(agent, user, q, f"t-act-{abs(hash(label)) % 10**6}")
+    txt = text_of(evs)
+    check(f"F5: {label}: the answer opens with the fixed line", txt.startswith(FIXED_LINE) and not find_banned_any_form(txt.replace(FIXED_LINE, "")))
+agent, deps, clock = make_agent(router_models=[scripted_router({Q_MKT: R(["market"])})], writer_chain=[ScriptedModel("w", lambda r: (_ for _ in ()).throw(RateLimitError("429")))])
+check("F5: ... and also when the writer is down (market answer is code-built)", text_of(turn(agent, "u_none", Q_MKT, "t-act-w")).startswith(FIXED_LINE))
+agent, deps, clock = make_agent(router_models=[scripted_router({"how is reliance doing": R(["stock_overview"], ["reliance"])})], writer_chain=[ScriptedModel("w", lambda r: (_ for _ in ()).throw(RateLimitError("429")))],
+                                simple_chain=[ScriptedModel("w2", lambda r: (_ for _ in ()).throw(RateLimitError("429")))])
+agent, deps, clock = make_agent(router_models=[scripted_router({Q_HOUSE: R([], my=True)})], writer_chain=[ScriptedModel("w", lambda r: "Buy it now. Sell it later. Invest more today.")])
+txt = text_of(turn(agent, "u_single", Q_HOUSE, "t-act-s"))
+check("F5: ... and on the safe template (the writer wrote only banned wording twice): the fixed line opens it, no banned wording", last(deps)["safe_template_used"] and txt.startswith(FIXED_LINE) and not find_banned_any_form(txt.replace(FIXED_LINE, "")))
+check("F5: a plain status question does NOT get the fixed line (also on the safe template)", FIXED_LINE not in text_of(turn(agent, "u_none", "how is reliance doing", "t-act-n1")))
+for q, rj in (("how is the market today", R(["market"])), ("what does hold mean", R(["education"])), ("give me a stock for a short term trade", R(["decision_question"], ideas=True, hw=["short term"]))):
+    agent, deps, clock = make_agent(router_models=[scripted_router({q: rj})])
+    check(f"F5: '{q}' (no whether-to-act question, or discovery/education) does not get the fixed line", FIXED_LINE not in text_of(turn(agent, "u_none", q, f"t-act-n-{len(q)}")))
+check("F5: the router prompt and schema carry the new field and stay free of the banned words", "asks_to_act" in prompts.ROUTER_SYSTEM and "asks_to_act" in prompts.ROUTER_SCHEMA["required"] and not find_banned_any_form(prompts.ROUTER_SYSTEM))
+
+print("--- F6: ordinary words never resolve to a stock in the fallback, and capitals alone do not make a long plain word a ticker")
+with open(os.path.join(HERE, "agent_testing", "symbol_rows_fixture.json"), encoding="utf-8") as fh:
+    _rows6 = [tuple(r) for r in json.load(fh)]
+_rs6 = EntityResolver(index_from_rows(_rows6, {}))
+_PLAIN_Q = ["Show me the apex of the score range", "Is there a global slowdown affecting markets", "show me stocks like the market leaders", "what is happening in oil and gas",
+            "Can you rank energy companies", "I want to know about the economy", "Tell me about the ECONOMY", "WHAT IS HAPPENING IN THE ECONOMY AND ENERGY SECTOR",
+            "Is there a GLOBAL slowdown", "Show me the market LEADERS", "inflation and recession worry me"]
+check("F6: the scan resolves none of the plain-word questions (apex, global slowdown, leaders, oil and gas, energy, economy; also in capitals)", all(not _rs6.scan_message(q) for q in _PLAIN_Q))
+_rs6b = EntityResolver(index_from_rows([("GLOBALENRG", "GLOBAL ENERGY LIMITED", "[]", 1)] + _rows6, {}))
+check("F6: a phrase of plain words resolves only when EVERY word is a short ticker-style capital ('GLOBAL ENERGY' in capitals is emphasis; the fixed rule is length-limited too)",
+      not _rs6b.scan_message("tell me about GLOBAL ENERGY") and not _rs6b.scan_message("tell me about global energy"))
+check("F6: positives still resolve: relaince, infosis, hdfc bnk, zomato, TCS, tcs",
+      [[m.chosen.symbol for m in _rs6.scan_message(q)] for q in ("relaince", "tell me about infosis", "how is hdfc bnk", "zomato", "TCS", "tcs price")]
+      == [["RELIANCE"], ["INFY"], ["HDFCBANK"], ["ETERNAL"], ["TCS"], ["TCS"]])
+check("F6: a short plain word in capitals still counts as a typed ticker ('AMBER', 'OIL') when the message is not all in capitals; not when it is shouting",
+      [m.chosen.symbol for m in _rs6.scan_message("tell me about AMBER")] == ["AMBER"] and not _rs6.scan_message("TELL ME ABOUT AMBER") and resolver_mod.typed_plain_ticker("AMBER") and not resolver_mod.typed_plain_ticker("ECONOMY")
+      and not resolver_mod.typed_plain_ticker("amber"))
+_ECON = [("ECONOMY", "ECONOMY LIMITED", "[]", 2), ("ENERGY", "ENERGY DEVELOPMENT COMPANY LIMITED", "[]", 2)]
+agent, deps, clock = make_agent(router_models=[scripted_router({"tell me about the ECONOMY": R(["stock_overview"]), "show me ENERGY news": R(["news"])})], extra_rows=_ECON)
+evs = turn(agent, "u_none", "tell me about the ECONOMY", "t-f6a")
+_no_stock = lambda deps_, evs_, *names: not any(r["stock_symbols"] for r in deps_.persister.records) and not any(n.lower() in text_of(evs_).lower() for n in names)
+check("F6: with the router model up, an all-capitals plain word that is also a real symbol ('ECONOMY') is not a stock (the stock question is asked instead)", _no_stock(deps, evs, "Economy Limited") and len(cards(evs)) == 1)
+evs = turn(agent, "u_none", "show me ENERGY news", "t-f6b")
+check("F6: ... nor 'ENERGY'", _no_stock(deps, evs, "Energy Development") and len(cards(evs)) == 1)
+agent, deps, clock = make_agent(router_models=[down_router(RateLimitError)], extra_rows=_ECON + [("APEX", "APEX LIMITED", "[]", 2), ("GLOBAL", "GLOBAL LIMITED", "[]", 2)])
+evs = turn(agent, "u_none", "I want to know about the economy", "t-f6c")
+check("F6: router model down: 'I want to know about the economy' resolves no stock (buttons card, no guessed stock)", _no_stock(deps, evs, "Economy Limited") and len(cards(evs)) == 1 and cards(evs)[0].data["kind"] == "menu")
+
+print("--- F7: a plain word that only sits inside a longer name is a 'Do you mean ...?' card, never a silent match (even when the router lists it)")
+_rs7 = EntityResolver(index_from_rows(_rows6, {}))        # the fixture holds EUROBOND and ULTRACEMCO
+_b, _t = _rs7.resolve_phrase("bond"), _rs7.resolve_phrase("trace")
+check("F7: resolve_phrase('bond') and ('trace') give kind confirm, with the candidate named", _b.kind == "confirm" and _t.kind == "confirm" and _b.chosen and _b.chosen.symbol == "EUROBOND" and _t.chosen and _t.chosen.symbol == "ULTRACEMCO")
+check("F7: exact names and near-exact typos are unaffected (reliance, relaince, zomato, TCS)", [(_rs7.resolve_phrase(p).kind, _rs7.resolve_phrase(p).chosen.symbol) for p in ("reliance", "relaince", "zomato", "TCS")]
+      == [("clear", "RELIANCE"), ("clear", "RELIANCE"), ("clear", "ETERNAL"), ("clear", "TCS")])
+agent, deps, clock = make_agent(router_models=[scripted_router({"how is bond doing": R(["stock_overview"], ["bond"])})], extra_rows=[("EUROBOND", "EUROBOND INDUSTRIES LIMITED", "[]", 2)])
+evs = turn(agent, "u_none", "how is bond doing", "t-f7")
+ch = cards(evs)
+check("F7: the router listing 'bond' gives ONE confirm card 'Do you mean Eurobond ...?', no stock answered", len(ch) == 1 and ch[0].data["kind"] == "stock_confirm" and "Eurobond" in ch[0].data["prompt"] and not any(e.event == "token" for e in evs))
+
+print("--- F2/F3: echoed criteria text and the router JSON are capped and screened")
+for adv in ("accumulate on dips", "go all in", "book profit", "exit now", "dump it", "all in on it", "hold for long"):
+    check(f"F2: criteria echo '{adv}' falls back to the generic phrase", "that kind of property" in templates.criteria_sentence(adv))
+check("F2: a plain attribute is still echoed ('dividend paying', 'IT sector', 'under 100 rupees')", all(a in templates.criteria_sentence(a) for a in ("dividend paying", "IT sector", "under 100 rupees")))
+_big = router_mod.normalise_router_data({"intents": ["market"], "stock_mentions": [f"co{i}" + "x" * 200 for i in range(40)], "horizon_words": [f"{i} days" for i in range(30)],
+                                         "topic": "t" * 500, "criteria_text": "c" * 500})
+check("F3: stock_mentions max 10 items of max 80 chars; horizon_words max 6; topic max 80; criteria_text max 80",
+      len(_big["stock_mentions"]) == 10 and all(len(x) <= 80 for x in _big["stock_mentions"]) and len(_big["horizon_words"]) == 6 and len(_big["topic"]) == 80 and len(_big["criteria_text"]) == 80)
+
+print("--- F8: tests for four earlier survivors")
+_nr = router_mod.normalise_router_data
+check("F8: router._bool accepts only true or the string 'true' (1, 'yes', 'false', [], {}, 'x' are all False)",
+      all(router_mod._bool(v) is False for v in (1, 2, "yes", "false", "", [], {}, [1], "x", None, 0)) and router_mod._bool(True) is True and router_mod._bool("true") is True and router_mod._bool(" True ") is True
+      and _nr({"uses_my_stock": 1, "asks_forecast": "yes", "wants_stock_ideas": ["x"]})["uses_my_stock"] is False and _nr({"asks_forecast": "yes"})["asks_forecast"] is False)
+check("F8: router._clean_intents keeps only the closed set, once each, in order", router_mod._clean_intents(["market", "bogus", "market", 5, None, "price", "DROP TABLE"]) == ["market", "price"]
+      and _nr({"intents": ["made_up_intent"]})["intents"] == [])
+check("F8: the criteria_text cap is 80 characters", len(_nr({"criteria_text": "z" * 81})["criteria_text"]) == 80 and len(_nr({"criteria_text": "z" * 5000})["criteria_text"]) == 80)
+agent, deps, clock = make_agent(router_models=[scripted_router({"what do you think about tcs": R(["stock_overview"]), "what do you think about TCS": R(["stock_overview"])})])
+evs = turn(agent, "u_none", "what do you think about tcs", "t-f8a")
+check("F8: with the router model up, a stock the model did not name and the user typed in lower case ('tcs') is NOT added by the scan alone (no stock; asks which)", _no_stock(deps, evs, "Tata Consultancy") and len(cards(evs)) == 1)
+evs = turn(agent, "u_none", "what do you think about TCS", "t-f8b")
+check("F8: ... but typed as a ticker in capitals ('TCS') it is", last(deps)["stock_symbols"] == ["TCS"])
 
 print()
 if failures:

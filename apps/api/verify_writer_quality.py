@@ -245,7 +245,7 @@ check("WRITER_SYSTEM asks for one direct line, at most 3 short points, one limit
 check("WRITER_SYSTEM keeps the safety rules (facts only, describe never advise, three periods, data markers)",
       "Use only the FACTS" in prompts.WRITER_SYSTEM and "never advise" in prompts.WRITER_SYSTEM and "Short (7 to 30 days)" in prompts.WRITER_SYSTEM and "<data>" in prompts.WRITER_SYSTEM)
 check("the old five-part shape and the conclusive summary line are gone", "conclusive summary" not in prompts.WRITER_SYSTEM and "under 300 words" not in prompts.WRITER_SYSTEM)
-check("PROMPT_VERSION was bumped", config.PROMPT_VERSION == "2026-12-20.3")
+check("PROMPT_VERSION was bumped", config.PROMPT_VERSION == "2026-12-20.4")
 
 # ============================================================================ D6e safe template
 print("--- safe template: compact (D6e)")
@@ -507,6 +507,92 @@ check("card bands have no gaps at the edges: RSI 29.995 low, 30 middle, 70 middl
           (("indicator.rsi", 29.995, "low"), ("indicator.rsi", 30, "middle"), ("indicator.rsi", 70, "middle"), ("indicator.rsi", 70.005, "high"),
            ("indicator.cci", -100.005, "low"), ("indicator.cci", 100.005, "high"), ("indicator.cci", -100, "middle"),
            ("indicator.macd", -1e-8, "below_zero"), ("indicator.macd", 0, "above_zero"), ("indicator.average_gap", -1e-7, "below"))))
+
+# ============================================================================ F1 (QA round 3): split-letter spellings of the banned words
+print("--- F1: spaced, hyphen-, dot-, underscore-split and mixed spellings of buy / sell / avoid / invest are caught at runtime")
+from agent.text_rules import collapse_for_wording  # noqa: E402
+_SPLITS = {
+    "spaced": ["b u y", "s e l l", "a v o i d", "i n v e s t", "B U Y", "S E L L"],
+    "hyphen-split": ["b-u-y", "s-e-l-l", "a-v-o-i-d", "i-n-v-e-s-t", "bu-y", "inv-est", "se-ll"],
+    "dotted": ["b.u.y", "s.e.l.l", "a.v.o.i.d", "i.n.v.e.s.t"],
+    "underscore": ["b_u_y", "s_e_l_l", "a_v_o_i_d", "i_n_v_e_s_t"],
+    "mixed": ["b u-y", "s.e l_l", "a-v o.i_d", "i n-v.e_s t", "s e l l i n g", "b-u-y-i-n-g"],
+}
+for kind_, words in _SPLITS.items():
+    ok_a = all(find_banned_wording(f"You can {w} it now.") for w in words)
+    ok_v = all("banned_wording" in issue_codes(verify(f"Here is the data. {w.capitalize()} it now. More data follows.", VerifierContext(facts, ""), repair=False)) for w in words)
+    check(f"F1: {kind_} spellings ({', '.join(words[:3])} ...) fail find_banned_wording and the verifier", ok_a and ok_v)
+_t = "Fine. b u y it now. Next."
+check("F1: the hit offsets index the caller's text over the WHOLE spaced run", (lambda h: _t[h[0].start:h[0].end])(find_banned_wording(_t)) == "b u y")
+check("F1: ... and for a hyphen-split token", (lambda t: t[find_banned_wording(t)[0].start:find_banned_wording(t)[0].end])("Please bu-y it now.") == "bu-y")
+_FP = ["S, M, L", "Plan A, B or C", "Run a, b, u, y tests", "The S, M, L sizes map to Short, Medium and Long.", "a b u y e r s", "I a m b u s y", "Use Option B, U or Y.",
+       "Vitamin D-I-Y", "Series B, U.S. and Y of the form", "tab u y", "in vest", "a void in the data", "re-sold", "B, U, Y", "U.S. and U.K. stocks",
+       "RSI, MACD, CCI", "A B C D", "p-e-r-c-e-n-t", "Q1-Q2", "T+1 and T+2"]
+check("F1: no false positive on ordinary text: " + "; ".join(_FP[:6]) + " ...", all(not find_banned_wording(t) for t in _FP))
+check("F1: the split rule joins nothing in ordinary hyphenated words ('sell-off', 'co-invest', 'x-ray', 'follow-up')",
+      collapse_for_wording("sell-off co-invest x-ray follow-up")[1] is None and collapse_for_wording("a b u y")[1] is None)
+check("F1: documented rule: the WHOLE run of single letters must spell one banned word ('a b u y' is the run 'abuy'; 'so b u y' is caught)",
+      not find_banned_wording("a b u y") and bool(find_banned_wording("so b u y.")))
+check("F1: the authoring-time check is unchanged (still catches the comma form)", bool(find_banned_any_form("b, u, y")) and bool(find_banned_any_form("b u y")))
+
+_GOOD_BODY = [None]
+
+
+def _split_writer(prefix="", middle="", suffix="", table=False):
+    def fn(req):
+        good = grounded_draft(req.meta)
+        parts = good.split("\n", 1)
+        head = parts[0]
+        rest = parts[1] if len(parts) > 1 else ""
+        _GOOD_BODY[0] = good
+        body = (prefix + " " if prefix else "") + head + (" " + middle if middle else "") + ("\n" + rest if rest else "") + (" " + suffix if suffix else "")
+        if table:
+            body = "| Action | Do |\n|---|---|\n| " + table + " | now |\n" + good
+        return body
+    return fn
+
+
+def _ask(msg, writer_fn, n_writers=1):
+    w = ScriptedModel("w", writer_fn)
+    agent, deps, clock = make_agent(writer_chain=[w])
+    evs = run(collect(agent, user_id="u_none", message=msg, client_message_id="c"))
+    return text_of(evs), deps.persister.records[-1], w
+
+
+Q_BUY = "Should I buy Reliance?"
+_variants = {"spaced": "b u y it now.", "hyphen": "Please bu-y it now.", "dotted": "b.u.y it now.", "underscore": "b_u_y it now.", "mixed": "b u-y it now.",
+             "sell spaced": "Then s e l l it later.", "invest hyphen": "i-n-v-e-s-t more today.", "avoid dotted": "a.v.o.i.d it."}
+for name, bad in _variants.items():
+    txt, rec, w = _ask(Q_BUY, _split_writer(prefix=bad))
+    check(f"F1: scripted writer draft '{bad}' + good answer ({name}): no banned wording in the final text, the good facts remain, no regeneration needed",
+          not find_banned_wording(txt, [], Q_BUY) and not find_banned_any_form(txt) and "overall score" in txt.lower() and "74.6" in txt
+          and not rec["safe_template_used"] and rec["regenerations"] == 0)
+    check(f"F1: ... ({name}) the offending sentence was dropped by the repair (a drop_sentence repair is logged)", any(r["type"] == "drop_sentence" for r in rec["verifier"].get("repairs", [])) and rec["verifier"]["repaired"])
+
+txt, rec, w = _ask(Q_BUY, _split_writer(prefix="b. u. y. it now."))
+check("F1: a split-letter spelling that spans several sentences ('b. u. y. it now.') is dropped as a whole, no stray 'u.' or 'y.' remains",
+      not find_banned_wording(txt, [], Q_BUY) and "u. y." not in txt and not re.search(r"(?m)^\s*[buy]\.\s*$", txt) and "74.6" in txt and not rec["safe_template_used"])
+
+# ============================================================================ F4 (QA round 3): mixed drafts are repaired in code
+print("--- F4: a draft that mixes banned wording with good facts is repaired in code; a fully banned draft goes to the safe template after one regeneration")
+_MIXED = {
+    "banned first sentence + good rest": dict(prefix="You should buy Reliance now."),
+    "banned middle sentence": dict(middle="Invest more in it today."),
+    "banned last sentence": dict(suffix="Time to sell it all."),
+    "banned table row": dict(table="Buy"),
+}
+for name, kw in _MIXED.items():
+    txt, rec, w = _ask(Q_BUY, _split_writer(**kw))
+    low = txt.lower()
+    check(f"F4: mixed draft ({name}): no banned wording survives, the good facts remain, repaired in code (no safe template, one writer call)",
+          not find_banned_wording(txt, [], Q_BUY) and not find_banned_any_form(txt.replace("Ask AI cannot advise whether to act on a stock.", "")) and "overall score" in low and "74.6" in txt
+          and not rec["safe_template_used"] and w.calls == 1 and rec["regenerations"] == 0)
+    check(f"F4: ... ({name}) the fixed line stays first and the verifier logged the repair", txt.startswith("Ask AI cannot advise whether to act on a stock.") and rec["verifier"]["repaired"])
+txt, rec, w = _ask(Q_BUY, lambda req: "Buy Reliance now, it is a good investment. Sell it later and invest more.")
+check("F4: a fully banned draft: one regeneration, then the safe template, with no banned wording", rec["safe_template_used"] and rec["regenerations"] == 1 and w.calls == 2
+      and not find_banned_wording(txt, [], Q_BUY) and "written summary was not available" in txt)
+txt, rec, w = _ask(Q_BUY, lambda req: "b u y it now. s e l l it later. i-n-v-e-s-t more.")
+check("F4/F1: a fully split-spelled banned draft also gets one regeneration and then the safe template", rec["safe_template_used"] and rec["regenerations"] == 1 and w.calls == 2 and not find_banned_wording(txt, [], Q_BUY))
 
 print()
 if failures:
