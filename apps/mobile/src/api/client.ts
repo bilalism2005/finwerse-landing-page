@@ -2,7 +2,7 @@ import axios from 'axios';
 import { getSupabase } from '@finwerse/shared';
 
 const isProd = process.env.APP_ENV === 'production';
-const API_BASE_URL = isProd
+export const API_BASE_URL = isProd
   ? 'https://finwerse-api.onrender.com'
   : 'https://finwerse-api-staging.onrender.com';
 

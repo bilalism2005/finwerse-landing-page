@@ -30,6 +30,15 @@ const MAPPING: Record<string, React.ComponentProps<typeof MaterialIcons>['name']
   'arrow.up': 'arrow-upward',
   'bolt.fill': 'bolt',
   'rectangle.portrait.and.arrow.right': 'logout',
+  'hand.thumbsup': 'thumb-up-off-alt',
+  'hand.thumbsup.fill': 'thumb-up',
+  'hand.thumbsdown': 'thumb-down-off-alt',
+  'hand.thumbsdown.fill': 'thumb-down',
+  'list.bullet': 'forum',
+  'plus': 'add',
+  'xmark': 'close',
+  'stop.fill': 'stop',
+  'lock.shield': 'privacy-tip',
 };
 
 export type IconSymbolName = keyof typeof MAPPING;

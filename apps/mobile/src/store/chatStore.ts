@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import apiClient from '../api/client';
+import { CHAT_V2_ENABLED } from '../config/chat';
 
 // Exported so the chat screen can detect this exact error response (to apply
 // Negative-tinted error styling) without hardcoding a second copy of this
@@ -31,6 +32,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
   clearHistory: () => set({ messages: [] }),
 
   sendMessage: async (query: string) => {
+    // Ask AI v2 on: callers outside the chat tab (the Health handoff) feed the new store.
+    // Switch off (default): the code below runs exactly as before.
+    if (CHAT_V2_ENABLED) {
+      // Lazy require: the v2 store (and expo/fetch) is never evaluated while the switch is off.
+      await require('./chatV2Store').useChatV2Store.getState().sendMessage(query);
+      return;
+    }
     const { messages, addMessage } = get();
     
     // Add user message

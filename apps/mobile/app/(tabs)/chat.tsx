@@ -16,6 +16,7 @@ import { useChatStore, CHAT_ERROR_MESSAGE } from '../../src/store/chatStore';
 import { IconSymbol } from '../../components/ui/IconSymbol';
 import { useThemeTokens, useThemeStore } from '../../src/store/themeStore';
 import type { ThemeTokens } from '../../src/theme/tokens';
+import { CHAT_V2_ENABLED, pickByFlag } from '../../src/config/chat';
 
 const SUGGESTIONS = [
   "Why is my portfolio weak?",
@@ -74,7 +75,7 @@ function DotPulse({ styles }: { styles: ReturnType<typeof createStyles> }) {
   );
 }
 
-export default function ChatScreen() {
+function LegacyChatScreen() {
   const tokens = useThemeTokens();
   const mode = useThemeStore((s) => s.mode);
   const styles = useMemo(() => createStyles(tokens), [tokens]);
@@ -411,3 +412,11 @@ function createStyles(tokens: ThemeTokens) {
     },
   });
 }
+
+// Ask AI v2 is behind EXPO_PUBLIC_CHAT_V2 (default off). When off, the screen above is used unchanged.
+// The v2 module is required lazily so nothing from it is evaluated while the switch is off.
+export default pickByFlag<typeof LegacyChatScreen>(
+  CHAT_V2_ENABLED,
+  LegacyChatScreen,
+  () => require('../../src/components/chat/ChatV2Screen').ChatV2Screen,
+);

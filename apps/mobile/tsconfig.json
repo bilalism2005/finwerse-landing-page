@@ -19,7 +19,8 @@
     "android",
     "ios",
     "src/search/*.test.ts",
-    "src/search/*.bench.ts"
+    "src/search/*.bench.ts",
+    "src/chat/*.test.ts"
   ],
   "include": [
     "**/*.ts",
