@@ -9,6 +9,8 @@ import { IconSymbol } from '../../../components/ui/IconSymbol';
 import type { ChatStyles } from './chatStyles';
 import type { ThemeTokens } from '../../theme/tokens';
 import { formatAsOf } from '../../chat/format';
+import { isStructured } from '../../chat/blocks';
+import { AnswerBody } from './blocks/AnswerBody';
 import { FEEDBACK_FAILED, FEEDBACK_THANKS, STOPPED_NOTE } from '../../chat/copy';
 
 interface Props {
@@ -19,12 +21,18 @@ interface Props {
   onChoose: (cardId: string, optionId: string, label: string) => void;
   onFreeText: (cardId: string, text: string) => void;
   onDecide: (cardId: string, d: 'confirm' | 'cancel') => void;
+  mode: 'dark' | 'light';
+  /** The newest assistant message: the only one whose chips can be tapped. */
+  isLatest: boolean;
+  busy: boolean;
+  onChip: (messageId: string, chipId: string) => void;
   onRate: (serverId: string, rating: 'up' | 'down', code?: string, text?: string) => Promise<boolean>;
 }
 
-export function MessageItem({ msg, styles, tokens, statusLine, onChoose, onFreeText, onDecide, onRate }: Props) {
+export function MessageItem({ msg, styles, tokens, statusLine, onChoose, onFreeText, onDecide, onRate, mode, isLatest, busy, onChip }: Props) {
   const [sheet, setSheet] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [asText, setAsText] = useState(false);
 
   if (msg.role === 'user') {
     return (
@@ -42,9 +50,11 @@ export function MessageItem({ msg, styles, tokens, statusLine, onChoose, onFreeT
     return <ConfirmCard msg={msg} styles={styles} onDecide={(d) => onDecide(msg.id, d)} />;
   }
 
-  const waiting = msg.streaming && msg.content === '';
+  const structured = isStructured(msg);
+  const hasBody = msg.content !== '' || structured;
+  const waiting = msg.streaming && !hasBody;
   const asOf = formatAsOf(msg.dataAsOf);
-  const canRate = !!msg.serverId && !msg.streaming && msg.content !== '';
+  const canRate = !!msg.serverId && !msg.streaming && hasBody;
   const rate = async (r: 'up' | 'down', code?: string, text?: string) => {
     const ok = await onRate(msg.serverId!, r, code, text);
     setToast(ok ? FEEDBACK_THANKS : FEEDBACK_FAILED);
@@ -56,7 +66,24 @@ export function MessageItem({ msg, styles, tokens, statusLine, onChoose, onFreeT
         <StatusIndicator label={statusLine} styles={styles} />
       ) : (
         <>
-          <Markdown text={msg.content} styles={styles} />
+          {structured && !asText ? (
+            <AnswerBody
+              msg={msg} styles={styles} tokens={tokens} mode={mode} isLatest={isLatest} busy={busy}
+              onChip={(chipId) => onChip(msg.id, chipId)}
+            />
+          ) : (
+            <Markdown text={msg.content} styles={styles} />
+          )}
+          {structured && !msg.streaming && msg.content !== '' ? (
+            <Pressable
+              style={asTextStyle.btn}
+              onPress={() => setAsText((v) => !v)}
+              accessibilityRole="button"
+              accessibilityLabel={asText ? 'Show the answer with the numbers laid out' : 'Show this answer as plain text'}
+            >
+              <Text style={[styles.caption, asTextStyle.text]}>{asText ? 'Show the numbers' : 'Show as plain text'}</Text>
+            </Pressable>
+          ) : null}
           {msg.streaming && statusLine ? <StatusIndicator label={statusLine} styles={styles} /> : null}
           {msg.stopped ? <Text style={styles.stopped}>{STOPPED_NOTE}</Text> : null}
           {asOf && !msg.streaming ? <Text style={styles.caption}>Data as of {asOf}</Text> : null}
@@ -98,3 +125,5 @@ export function MessageItem({ msg, styles, tokens, statusLine, onChoose, onFreeT
     </View>
   );
 }
+
+const asTextStyle = { btn: { minHeight: 44, justifyContent: 'center' as const, alignSelf: 'flex-start' as const }, text: { textDecorationLine: 'underline' as const, marginTop: 0 } };

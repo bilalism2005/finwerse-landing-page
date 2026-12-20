@@ -98,8 +98,8 @@ test('F2: /chat/confirm body is exactly the spec body, no via', async () => {
   await store.getState().decide(card.id, 'confirm');
   const c = calls[1];
   assert.equal(c.url, 'https://api.test/chat/confirm');
-  assert.deepEqual(Object.keys(c.body).sort(), ['action_id', 'confirmation_token', 'decision', 'pending_id', 'thread_id']);
-  assert.deepEqual(c.body, { thread_id: 't-1', pending_id: 'p1', action_id: 'a1', confirmation_token: 'ct', decision: 'confirm' });
+  assert.deepEqual(Object.keys(c.body).sort(), ['action_id', 'blocks_v', 'confirmation_token', 'decision', 'pending_id', 'thread_id']);
+  assert.deepEqual(c.body, { thread_id: 't-1', pending_id: 'p1', action_id: 'a1', confirmation_token: 'ct', decision: 'confirm', blocks_v: 1 });
   assert.equal(store.getState().messages.find((m) => m.id === card.id)?.resolved, 'Confirmed');
 });
 
@@ -211,7 +211,7 @@ test('send posts only the new message and thread id, never history; 403 gate the
   const s2 = setup({}, [forbidden, resp([ev('token', { seq: 1, text: 'Hi' }), ev('done', { seq: 2, thread_id: 't-1' })])]);
   await s2.store.getState().sendMessage('hello');
   assert.equal(s2.store.getState().noticeRequired, true);
-  assert.deepEqual(Object.keys(s2.calls[0].body).sort(), ['client_message_id', 'message']);
+  assert.deepEqual(Object.keys(s2.calls[0].body).sort(), ['blocks_v', 'client_message_id', 'message']);
   await s2.store.getState().acceptNotice(false);
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(s2.calls.length, 2);
@@ -309,4 +309,282 @@ test('a choices card a different prompt is added, and a moved-on card stays Skip
   const cards = store.getState().messages.filter((m) => m.kind === 'choices');
   assert.equal(cards.filter((m) => m.note === NOTE_SKIPPED).length, 2);
   assert.equal(cards.filter((m) => !m.note).length, 1);
+});
+
+// ---- Answer experience v3 -------------------------------------------------------------------------
+import { latestAssistantId } from './store.ts';
+
+const v3strip = (id = 'b1', extra: object = {}) => ({
+  id, type: 'score_strip', v: 1, title: 'Overall', caption: 'c', as_of: '2026-12-18', status: 'fresh', text: 'Short 12.4 weak', a11y: 'a',
+  data: { periods: [{ period: 'short', score: 12.4 }, { period: 'medium', score: 48.1 }, { period: 'long', score: 71 }] }, ...extra,
+});
+const ADVICE = 'This is analysis of Finwerse scores, not trade advice.';
+const chipsEv = (seq: number) => ev('chips', { seq, chips: [{ id: 'c1', label: 'Deeper analysis', kind: 'deeper' }, { id: 'c2', label: 'What does RSI mean?', kind: 'explain_term' }] });
+const v3stream = (msgId = 'srv-1') => [
+  ev('tool_status', { seq: 1, label: 'Checking scores...', state: 'started' }),
+  ev('token', { seq: 2, text: 'Reliance reads okayish for the Medium period.\n\n', part: 'summary' }),
+  ev('token', { seq: 3, text: ADVICE, part: 'summary' }),
+  ev('blocks', { seq: 4, blocks: [v3strip('b1'), v3strip('b2', { type: 'brand_new', data: { x: 1 }, text: 'plain fallback' })] }),
+  ev('token', { seq: 5, text: '- **Technical** reads weak.\n\n', part: 'meaning' }),
+  ev('token', { seq: 6, text: 'Some data is older than usual.', part: 'meaning' }),
+  chipsEv(7),
+  ev('done', { seq: 8, message_id: msgId, thread_id: 't-1', data_as_of: '2026-12-18' }),
+];
+
+test('v3: every /chat/stream request declares blocks_v 1; a chip tap sends only the ids', async () => {
+  const { store, calls } = setup({}, [resp(v3stream()), resp([ev('token', { seq: 1, text: 'More.', part: 'summary' }), ev('done', { seq: 2, message_id: 'srv-2' })])]);
+  await store.getState().sendMessage('Should I buy graphyte');
+  assert.equal(calls[0].body.blocks_v, 1);
+  const a = store.getState().messages.find((m) => m.role === 'assistant')!;
+  await store.getState().tapChip(a.id, 'c1');
+  assert.deepEqual(calls[1].body.chip, { message_id: 'srv-1', chip_id: 'c1' });
+  assert.equal(calls[1].body.blocks_v, 1);
+  assert.equal(calls[1].body.message, undefined, 'no free text is sent for a chip');
+  assert.equal(calls[1].body.resume, undefined);
+  assert.equal(calls[1].body.thread_id, 't-1');
+  assert.deepEqual(Object.keys(calls[1].body.chip).sort(), ['chip_id', 'message_id']);
+  // the chip's label appears as the user's message
+  const users = store.getState().messages.filter((m) => m.role === 'user');
+  assert.equal(users[users.length - 1].content, 'Deeper analysis');
+});
+
+test('v3: parts, blocks and chips attach to the one assistant message, in received order, with done last', async () => {
+  const { store } = setup({}, [resp(v3stream())]);
+  await store.getState().sendMessage('q');
+  const msgs = store.getState().messages;
+  assert.equal(msgs.length, 2);
+  const a = msgs[1];
+  assert.equal(a.summary, `Reliance reads okayish for the Medium period.\n\n${ADVICE}`);
+  assert.equal(a.meaning, '- **Technical** reads weak.\n\nSome data is older than usual.');
+  assert.deepEqual(a.blocks!.map((b) => b.id), ['b1', 'b2']);
+  assert.deepEqual(a.chips!.map((c) => c.id), ['c1', 'c2']);
+  assert.equal(a.serverId, 'srv-1');
+  assert.equal(a.dataAsOf, '2026-12-18');
+  assert.equal(a.streaming, false);
+  assert.equal(store.getState().streaming, false);
+  assert.ok(a.content.includes('Reliance reads okayish'));
+});
+
+test('v3: the summary shows before the blocks arrive (no skeleton) and the message stays streaming until done', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const parts = [v3stream()[1], v3stream()[2]];
+  let i = 0;
+  const slow = {
+    ok: true, status: 200, headers: { get: () => 't-1' },
+    body: { getReader: () => ({ read: async () => {
+      if (i < parts.length) return { done: false, value: enc.encode(parts[i++]) };
+      await gate;
+      const rest = v3stream().slice(3);
+      if (i - parts.length < rest.length) return { done: false, value: enc.encode(rest[i++ - parts.length]) };
+      return { done: true };
+    } }) },
+    json: async () => ({}),
+  };
+  const { store } = setup({}, [slow]);
+  const p = store.getState().sendMessage('q');
+  await tick();
+  const mid = store.getState().messages[1];
+  assert.ok(mid.summary?.startsWith('Reliance reads okayish'));
+  assert.equal(mid.blocks, undefined);
+  assert.equal(mid.streaming, true);
+  assert.equal(store.getState().streaming, true);
+  release();
+  await p;
+  assert.equal(store.getState().messages[1].blocks!.length, 2);
+});
+
+test('v3: repeated or late blocks/chips events are idempotent; events after done change nothing', async () => {
+  const s = v3stream();
+  const late = [ev('blocks', { seq: 9, blocks: [v3strip('late')] }), ev('chips', { seq: 10, chips: [{ id: 'z', label: 'Late', kind: 'next' }] }), ev('token', { seq: 11, text: 'late', part: 'summary' })];
+  const { store } = setup({}, [resp([...s.slice(0, 4), s[3], ...s.slice(4, 7), s[6], s[7], ...late])]);
+  await store.getState().sendMessage('q');
+  const a = store.getState().messages[1];
+  assert.deepEqual(a.blocks!.map((b) => b.id), ['b1', 'b2']);
+  assert.equal(a.chips!.length, 2);
+  assert.ok(!a.summary!.includes('late'));
+});
+
+test('v3: malformed blocks and chips never crash; unusable entries are dropped, the text is still shown', async () => {
+  const { store } = setup({}, [resp([
+    ev('token', { seq: 1, text: 'Summary.', part: 'summary' }),
+    ev('blocks', { seq: 2, blocks: 'not-an-array' }),
+    ev('chips', { seq: 3, chips: [null, 5, { id: 'x' }, { label: 'y' }] }),
+    ev('done', { seq: 4, message_id: 'srv-9' }),
+  ])]);
+  await store.getState().sendMessage('q');
+  const a = store.getState().messages[1];
+  assert.equal(a.summary, 'Summary.');
+  assert.deepEqual(a.blocks, []);
+  assert.deepEqual(a.chips, []);
+  assert.equal(store.getState().error, null);
+});
+
+test('v3: an answer that is only blocks (no summary tokens) still creates the message and is not removed', async () => {
+  const { store } = setup({}, [resp([ev('blocks', { seq: 1, blocks: [v3strip()] }), ev('done', { seq: 2, message_id: 'srv-3' })])]);
+  await store.getState().sendMessage('q');
+  assert.equal(store.getState().messages[1].blocks!.length, 1);
+});
+
+test('older server (no blocks, no chips, no parts): the text answer is exactly as before', async () => {
+  const { store } = setup({}, [resp([ev('token', { seq: 1, text: 'Reliance: Short 12.4 weak. ' }), ev('token', { seq: 2, text: 'Medium 48.1.' }), ev('done', { seq: 3, message_id: 'srv-4' })])]);
+  await store.getState().sendMessage('q');
+  const a = store.getState().messages[1];
+  assert.equal(a.content, 'Reliance: Short 12.4 weak. Medium 48.1.');
+  assert.equal(a.summary, undefined);
+  assert.equal(a.meaning, undefined);
+  assert.equal(a.blocks, undefined);
+  assert.equal(a.chips, undefined);
+});
+
+test('chips: tapping while a turn runs is ignored; the run can still be stopped', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const held = () => { let n = 0; return { ok: true, status: 200, headers: { get: () => 't-1' }, body: { getReader: () => ({ read: async () => { if (n++ === 0) return { done: false, value: enc.encode(ev('token', { seq: 1, text: 'x', part: 'summary' })) }; await gate; return { done: true }; } }) }, json: async () => ({}) }; };
+  const { store, calls } = setup({}, [resp(v3stream('srv-1')), held()]);
+  await store.getState().sendMessage('q1');
+  const first = store.getState().messages[1];
+  const p = store.getState().sendMessage('q2');
+  await tick();
+  assert.equal(store.getState().streaming, true);
+  await store.getState().tapChip(first.id, 'c1');
+  assert.equal(calls.length, 2, 'no request for a chip tapped while busy');
+  assert.equal(store.getState().messages.filter((m) => m.role === 'user').length, 2);
+  store.getState().stop();
+  release();
+  await p;
+  assert.equal(store.getState().streaming, false);
+});
+
+test('chips: an older answer\'s chips and unknown ids do nothing; the newest answer\'s chips send', async () => {
+  const { store, calls } = setup({}, [resp(v3stream('srv-1')), resp(v3stream('srv-2')), resp(v3stream('srv-3'))]);
+  await store.getState().sendMessage('q1');
+  await store.getState().sendMessage('q2');
+  const [, a1, , a2] = store.getState().messages;
+  assert.equal(latestAssistantId(store.getState().messages), a2.id);
+  await store.getState().tapChip(a1.id, 'c1'); // older answer
+  await store.getState().tapChip(a2.id, 'nope'); // not on this message
+  await store.getState().tapChip('missing', 'c1');
+  assert.equal(calls.length, 2);
+  await store.getState().tapChip(a2.id, 'c2');
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[2].body.chip, { message_id: 'srv-2', chip_id: 'c2' });
+});
+
+test('chips: a chip on a message the server has not stored yet (no server id) cannot be sent', async () => {
+  const { store, calls } = setup();
+  store.setState({ messages: [{ id: 'm1', role: 'assistant', kind: 'text', content: 'S', summary: 'S', chips: [{ id: 'c1', label: 'Deeper analysis', kind: 'deeper' }] }] });
+  await store.getState().tapChip('m1', 'c1');
+  assert.equal(calls.length, 0);
+});
+
+test('history: a v3 payload round-trips to parts, blocks and chips; no payload or a bad one shows content', () => {
+  const payload = {
+    v: 3, prose: { summary: 'Reads okayish.', advice: ADVICE, meaning: '- **Technical** weak.', limits: 'Older data.' },
+    blocks: [v3strip('b1'), { id: 'junk' }, v3strip('b2', { type: 'brand_new' })],
+    chips: [{ id: 'c1', label: 'Deeper analysis', kind: 'deeper' }], workflow: 'overview', depth: 'default', data_as_of: '2026-12-18',
+  };
+  const mk = (m: object) => mapServerMessages({ id: 't', title: null, pending: null, next_before: null, messages: [{ id: 'm', role: 'assistant', kind: 'text', content: 'PLAIN VERSION', created_at: '2026-12-18T10:00:00Z', ...m } as any] })[0];
+  const ok = mk({ payload });
+  assert.equal(ok.summary, 'Reads okayish.');
+  assert.equal(ok.advice, ADVICE);
+  assert.equal(ok.limits, 'Older data.');
+  assert.deepEqual(ok.blocks!.map((b) => b.id), ['b1', 'b2']);
+  assert.equal(ok.chips!.length, 1);
+  assert.equal(ok.serverId, 'm');
+  assert.equal(ok.content, 'PLAIN VERSION');
+  for (const bad of [undefined, null, { v: 2 }, { v: 3 }, 'x', { v: 3, prose: null, blocks: null }]) {
+    const m = mk({ payload: bad });
+    assert.equal(m.summary, undefined, JSON.stringify(bad));
+    assert.equal(m.blocks, undefined);
+    assert.equal(m.content, 'PLAIN VERSION');
+  }
+  // user messages and cards ignore a payload of this shape
+  const u = mapServerMessages({ id: 't', title: null, pending: null, next_before: null, messages: [{ id: 'u', role: 'user', kind: 'text', content: 'hi', payload, created_at: '1' } as any] })[0];
+  assert.equal(u.blocks, undefined);
+});
+
+test('history reopened: chips of the newest historical answer are usable; blocks stay as stored', async () => {
+  const payload = { v: 3, prose: { summary: 'S.', advice: '', meaning: '', limits: '' }, blocks: [v3strip()], chips: [{ id: 'c1', label: 'Deeper analysis', kind: 'deeper' }] };
+  const { store, calls } = setup({
+    listThreads: async () => [{ id: 't-1', title: 'x', last_active_at: '2026-12-18' }],
+    getThread: async () => ({ id: 't-1', title: 'x', pending: null, next_before: null, messages: [
+      { id: 'u1', role: 'user', kind: 'text', content: 'q', created_at: '1' }, { id: 'm1', role: 'assistant', kind: 'text', content: 'PLAIN', payload, created_at: '2' }] }),
+  }, [resp([ev('token', { seq: 1, text: 'Deep.', part: 'summary' }), ev('done', { seq: 2, message_id: 'm2' })])]);
+  await store.getState().init();
+  const a = store.getState().messages[1];
+  assert.equal(a.fresh, undefined, 'history is not announced or focused');
+  await store.getState().tapChip(a.id, 'c1');
+  assert.deepEqual(calls[0].body.chip, { message_id: 'm1', chip_id: 'c1' });
+});
+
+test('a stream replay (reconnect) clears the partial v3 parts so nothing is doubled', async () => {
+  const s = v3stream();
+  const broken = resp([s[1], s[3]]); // closes with no terminal event -> replay
+  const { store } = setup({}, [broken, resp(v3stream())]);
+  await store.getState().sendMessage('q');
+  const a = store.getState().messages[1];
+  assert.equal(a.summary, `Reliance reads okayish for the Medium period.\n\n${ADVICE}`);
+  assert.equal(a.blocks!.length, 2);
+});
+
+test('v3: /chat/confirm declares blocks_v; its result message takes chips and blocks, and the analyse_trade chip sends only the ids', async () => {
+  const result = [
+    ev('token', { seq: 1, text: 'Done. I added the trade.', part: 'summary' }),
+    ev('blocks', { seq: 2, blocks: [v3strip('r1')] }),
+    ev('chips', { seq: 3, chips: [{ id: 'analyse_trade', label: 'Analyse this trade', kind: 'next' }] }),
+    ev('done', { seq: 4, message_id: 'srv-conf', thread_id: 't-1' }),
+  ];
+  const { store, calls } = setup({}, [resp([confirmCard(), ev('done', { seq: 2 })]), resp(result), resp([ev('token', { seq: 1, text: 'Analysis.', part: 'summary' }), ev('done', { seq: 2, message_id: 'srv-an' })])]);
+  await store.getState().sendMessage('add 10 TCS');
+  const card = store.getState().messages.find((m) => m.kind === 'confirm')!;
+  await store.getState().decide(card.id, 'confirm');
+  assert.equal(calls[1].url, 'https://api.test/chat/confirm');
+  assert.equal(calls[1].body.blocks_v, 1);
+  const res = store.getState().messages[store.getState().messages.length - 1];
+  assert.equal(res.kind, 'text');
+  assert.equal(res.serverId, 'srv-conf');
+  assert.equal(res.blocks!.length, 1);
+  assert.deepEqual(res.chips, [{ id: 'analyse_trade', label: 'Analyse this trade', kind: 'next' }]);
+  await store.getState().tapChip(res.id, 'analyse_trade');
+  assert.equal(calls[2].url, 'https://api.test/chat/stream');
+  assert.deepEqual(calls[2].body.chip, { message_id: 'srv-conf', chip_id: 'analyse_trade' });
+  assert.equal(calls[2].body.message, undefined);
+});
+
+test('survivor: tapChip is ignored while a turn is running even on the newest answer', async () => {
+  const { store, calls } = setup();
+  store.setState({
+    streaming: true,
+    messages: [{ id: 'm1', role: 'assistant', kind: 'text', content: 'S', summary: 'S', serverId: 'srv-1', chips: [{ id: 'c1', label: 'Deeper analysis', kind: 'deeper' }] }],
+  });
+  await store.getState().tapChip('m1', 'c1');
+  assert.equal(calls.length, 0);
+  assert.equal(store.getState().messages.length, 1);
+});
+
+test('survivor: a blocks event replaces the list (a different later event leaves only the new blocks); chips too', async () => {
+  const { store } = setup({}, [resp([
+    ev('token', { seq: 1, text: 'S.', part: 'summary' }),
+    ev('blocks', { seq: 2, blocks: [v3strip('b1')] }),
+    ev('blocks', { seq: 3, blocks: [v3strip('b2'), v3strip('b3')] }),
+    ev('chips', { seq: 4, chips: [{ id: 'c1', label: 'One', kind: 'next' }] }),
+    ev('chips', { seq: 5, chips: [{ id: 'c2', label: 'Two', kind: 'next' }] }),
+    ev('done', { seq: 6, message_id: 'srv-r' }),
+  ])]);
+  await store.getState().sendMessage('q');
+  const a = store.getState().messages[1];
+  assert.deepEqual(a.blocks!.map((b) => b.id), ['b2', 'b3']);
+  assert.deepEqual(a.chips!.map((c) => c.id), ['c2']);
+});
+
+test('survivor: tokens, blocks and chips that arrive after done in the same stream are not applied', async () => {
+  const s = v3stream();
+  const after = [ev('token', { seq: 20, text: ' LATE', part: 'summary' }), ev('blocks', { seq: 21, blocks: [v3strip('late')] }), ev('chips', { seq: 22, chips: [{ id: 'late', label: 'Late', kind: 'next' }] })];
+  const { store } = setup({}, [resp([s.join('') + after.join('')])]);
+  await store.getState().sendMessage('q');
+  const a = store.getState().messages[1];
+  assert.ok(!a.summary!.includes('LATE'));
+  assert.deepEqual(a.blocks!.map((b) => b.id), ['b1', 'b2']);
+  assert.deepEqual(a.chips!.map((c) => c.id), ['c1', 'c2']);
 });

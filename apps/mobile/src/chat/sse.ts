@@ -55,7 +55,7 @@ export class SseParser {
   }
 }
 
-const KNOWN = new Set(['tool_status', 'token', 'choices', 'confirm', 'done', 'error']);
+const KNOWN = new Set(['tool_status', 'token', 'blocks', 'chips', 'choices', 'confirm', 'done', 'error']);
 
 /** Turn a raw SSE record into a typed event; unknown or malformed records return null. */
 export function toChatEvent(raw: RawSse): ChatEvent | null {

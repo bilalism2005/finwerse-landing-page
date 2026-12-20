@@ -39,9 +39,9 @@ export const MAX_MESSAGE_CHARS = 2000;
 export const COUNTER_THRESHOLD = 200;
 
 export const DELETE_THIS_TITLE = 'Delete this chat?';
-export const DELETE_THIS_BODY = "This removes this conversation and its saved summary from your account. This can't be undone.";
+export const DELETE_THIS_BODY = "This deletes this chat and its saved notes. You cannot undo this.";
 export const DELETE_ALL_TITLE = 'Delete all chats?';
-export const DELETE_ALL_BODY = "This removes all your conversations and their saved summaries from your account. This can't be undone.";
+export const DELETE_ALL_BODY = "This deletes all your chats and their saved notes. You cannot undo this.";
 export const DELETE_FAILED = "Your chats couldn't be deleted. Please try again.";
 export const DELETE_BUSY = 'Ask AI is still answering. Wait for it to finish, then try again.';
 

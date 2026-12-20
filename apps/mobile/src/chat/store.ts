@@ -11,6 +11,8 @@ import type {
   ChatEvent, ChoicesPayload, ConfirmPayload, ConsentState, ThreadDetail, ThreadSummary,
 } from './types.ts';
 import { MAX_MESSAGE_CHARS, DELETE_BUSY, DELETE_FAILED } from './copy.ts';
+import { normalizeBlocks, normalizeChips, parseAnswerPayload } from './blocks.ts';
+import type { Block, Chip } from './types.ts';
 
 export interface ChatApi {
   listThreads: () => Promise<ThreadSummary[]>;
@@ -32,6 +34,14 @@ export interface UiMessage {
   choices?: ChoicesPayload;
   confirm?: ConfirmPayload;
   serverId?: string;
+  /** v3 answer parts (spec/ui.md "Ask AI answer experience v3"). Present only when the server sent them. */
+  summary?: string;
+  meaning?: string;
+  /** History only: the stored prose parts; live streams carry advice/limits inside summary/meaning. */
+  advice?: string;
+  limits?: string;
+  blocks?: Block[];
+  chips?: Chip[];
   dataAsOf?: string | null;
   dataGaps?: string[] | null;
   feedback?: 'up' | 'down' | null;
@@ -73,6 +83,7 @@ export interface ChatV2State {
   openThread: (id: string) => Promise<void>;
   newChat: () => void;
   sendMessage: (text: string) => Promise<void>;
+  tapChip: (messageId: string, chipId: string) => Promise<void>;
   chooseOption: (cardId: string, optionId: string, label: string) => Promise<void>;
   answerFreeText: (cardId: string, text: string) => Promise<void>;
   decide: (cardId: string, decision: 'confirm' | 'cancel') => Promise<void>;
@@ -113,9 +124,26 @@ export function mapServerMessages(d: ThreadDetail): UiMessage[] {
         ? { ...base, ...state, choices: p, content: p.prompt ?? base.content }
         : { ...base, ...state, confirm: p, content: p.summary ?? base.content };
     }
+    if (m.role === 'assistant' && m.kind === 'text') {
+      const a = parseAnswerPayload(m.payload);
+      if (a) {
+        return {
+          ...base, summary: a.summary, advice: a.advice, meaning: a.meaning, limits: a.limits,
+          blocks: a.blocks, chips: a.chips, dataAsOf: a.dataAsOf,
+        };
+      }
+    }
     return base;
   });
 }
+
+/** The newest assistant message of the thread: the only one whose chips can be tapped. */
+export function latestAssistantId(messages: UiMessage[]): string | null {
+  for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === 'assistant') return messages[i].id;
+  return null;
+}
+
+const hasBody = (m: UiMessage) => m.content !== '' || !!(m.blocks && m.blocks.length) || !!m.summary || !!m.meaning;
 
 export function createChatV2Store(deps: StoreDeps) {
   let controller: AbortController | null = null;
@@ -128,6 +156,11 @@ export function createChatV2Store(deps: StoreDeps) {
   return create<ChatV2State>((set, get) => {
     const patch = (id: string, change: Partial<UiMessage>) =>
       set((s) => ({ messages: s.messages.map((m) => (m.id === id ? { ...m, ...change } : m)) }));
+
+    const upsert = (id: string, change: (m: UiMessage) => Partial<UiMessage>) =>
+      set((s) => (s.messages.some((m) => m.id === id)
+        ? { messages: s.messages.map((m) => (m.id === id ? { ...m, ...change(m) } : m)) }
+        : { messages: [...s.messages, { id, role: 'assistant', kind: 'text', content: '', streaming: true, fresh: true, ...change({ id, role: 'assistant', kind: 'text', content: '' }) }] }));
 
     const isOpen = (m: UiMessage) => (m.kind === 'choices' || m.kind === 'confirm') && !m.resolved && !m.note && !m.expired;
 
@@ -146,6 +179,7 @@ export function createChatV2Store(deps: StoreDeps) {
       const mySeq = ++runSeq;
       const isCurrent = () => mySeq === runSeq;
       let cardShown = false;
+      let finished = false; // a late event after `done` must change nothing
       // No empty assistant bubble before the first token: "Thinking..." is drawn by the screen.
       set({ streaming: true, error: null, statusLine: null });
 
@@ -155,10 +189,27 @@ export function createChatV2Store(deps: StoreDeps) {
           case 'tool_status':
             if (e.state !== 'failed') set({ statusLine: e.label });
             break;
-          case 'token':
-            set((s) => (s.messages.some((m) => m.id === assistantId)
-              ? { messages: s.messages.map((m) => (m.id === assistantId ? { ...m, content: m.content + e.text } : m)) }
-              : { messages: [...s.messages, { id: assistantId, role: 'assistant', kind: 'text', content: e.text, streaming: true, fresh: true }] }));
+          case 'token': {
+            if (finished || typeof e.text !== 'string') break;
+            const text = e.text;
+            upsert(assistantId, (m) => {
+              // An untagged token inside an answer that already has parts continues the current part.
+              const part = e.part === 'summary' || e.part === 'meaning' ? e.part
+                : m.meaning !== undefined ? 'meaning' : m.summary !== undefined ? 'summary' : null;
+              return {
+                content: m.content + text,
+                ...(part === 'summary' ? { summary: (m.summary ?? '') + text } : {}),
+                ...(part === 'meaning' ? { meaning: (m.meaning ?? '') + text } : {}),
+              };
+            });
+            break;
+          }
+          case 'blocks':
+            // Replaces (never appends) so a repeated event is harmless; bad blocks are dropped here.
+            if (!finished) upsert(assistantId, () => ({ blocks: normalizeBlocks(e.blocks) }));
+            break;
+          case 'chips':
+            if (!finished) upsert(assistantId, () => ({ chips: normalizeChips(e.chips) }));
             break;
           case 'choices':
           case 'confirm': {
@@ -171,7 +222,7 @@ export function createChatV2Store(deps: StoreDeps) {
               const dup = s.messages.findIndex((m) => m.kind === card.kind && isOpen(m) && !m.busy && m.content === card.content);
               const base = s.messages
                 .map((m) => (m.id === assistantId ? { ...m, streaming: false } : m))
-                .filter((m) => !(m.id === assistantId && m.content === ''));
+                .filter((m) => !(m.id === assistantId && !hasBody(m)));
               const di = dup < 0 ? -1 : base.findIndex((m) => m.id === s.messages[dup].id);
               const messages = di >= 0 ? base.map((m, i) => (i === di ? { ...card, id: m.id } : m)) : [...base, card];
               return { messages, streaming: false, statusLine: null };
@@ -179,6 +230,7 @@ export function createChatV2Store(deps: StoreDeps) {
             break;
           }
           case 'done':
+            finished = true;
             patch(assistantId, {
               serverId: e.message_id, dataAsOf: e.data_as_of ?? null, dataGaps: e.data_gaps ?? null, streaming: false,
             });
@@ -194,7 +246,12 @@ export function createChatV2Store(deps: StoreDeps) {
         {
           onEvent,
           onThreadId: (id) => set({ threadId: id }),
-          onReset: () => { if (isCurrent()) { patch(assistantId, { content: '' }); set({ statusLine: null }); } },
+          onReset: () => {
+            if (isCurrent()) {
+              patch(assistantId, { content: '', summary: undefined, meaning: undefined, blocks: undefined, chips: undefined });
+              set({ statusLine: null });
+            }
+          },
         },
         ctl.signal,
         deps.stream,
@@ -207,7 +264,7 @@ export function createChatV2Store(deps: StoreDeps) {
           ...(isCurrent() ? { streaming: false, statusLine: null } : {}),
           messages: s.messages
             .map((m) => (m.id === assistantId ? { ...m, streaming: false, stopped: stopped || undefined } : m))
-            .filter((m) => !(m.id === assistantId && m.content === '' && !stopped)),
+            .filter((m) => !(m.id === assistantId && !hasBody(m) && !stopped)),
         }));
 
       if (outcome.status === 'done') {
@@ -332,9 +389,26 @@ export function createChatV2Store(deps: StoreDeps) {
         // A typed yes/confirm leaves an open confirm card alone until the server answers.
         dismissOpenCards(typedYes);
         set((s) => ({ messages: [...s.messages, { id: localId(), role: 'user', kind: 'text', content: message }] }));
-        const body: Record<string, unknown> = { message, client_message_id: uuidv4() };
+        const body: Record<string, unknown> = { message, client_message_id: uuidv4(), blocks_v: 1 };
         if (get().threadId) body.thread_id = get().threadId;
         await run({ path: '/chat/stream', body }, undefined, typedYes);
+      },
+
+      tapChip: async (messageId, chipId) => {
+        const st = get();
+        if (st.streaming) return; // chips are disabled while a turn runs
+        const msg = st.messages.find((m) => m.id === messageId);
+        const chip = msg?.chips?.find((c) => c.id === chipId);
+        // Only the newest answer's chips work, and only once the server has stored the message.
+        if (!msg || !chip || !msg.serverId || latestAssistantId(st.messages) !== msg.id) return;
+        dismissOpenCards(false);
+        set((s) => ({ messages: [...s.messages, { id: localId(), role: 'user', kind: 'text', content: chip.label }] }));
+        // The id is sent, never text: the server runs the stored intent and records the label itself.
+        const body: Record<string, unknown> = {
+          client_message_id: uuidv4(), blocks_v: 1, chip: { message_id: msg.serverId, chip_id: chip.id },
+        };
+        if (st.threadId) body.thread_id = st.threadId;
+        await run({ path: '/chat/stream', body });
       },
 
       chooseOption: async (cardId, optionId, label) => {
@@ -342,7 +416,7 @@ export function createChatV2Store(deps: StoreDeps) {
         if (!card?.choices || get().streaming || card.busy || card.resolved || card.note) return;
         patch(cardId, { busy: true, resolved: label });
         const body: Record<string, unknown> = {
-          thread_id: get().threadId, client_message_id: uuidv4(),
+          thread_id: get().threadId, client_message_id: uuidv4(), blocks_v: 1,
           resume: { pending_id: card.choices.pending_id, option_id: optionId },
         };
         await run({ path: '/chat/stream', body }, cardId);
@@ -355,7 +429,7 @@ export function createChatV2Store(deps: StoreDeps) {
         if (!card?.choices || !t || get().streaming || card.busy || card.resolved || card.note) return;
         patch(cardId, { busy: true, resolved: t });
         const body: Record<string, unknown> = {
-          thread_id: get().threadId, client_message_id: uuidv4(),
+          thread_id: get().threadId, client_message_id: uuidv4(), blocks_v: 1,
           resume: { pending_id: card.choices.pending_id, text: t.slice(0, MAX_MESSAGE_CHARS) },
         };
         await run({ path: '/chat/stream', body }, cardId);
@@ -370,7 +444,7 @@ export function createChatV2Store(deps: StoreDeps) {
         // Exactly the spec/api.md body; the endpoint records "tapped" itself.
         const body: Record<string, unknown> = {
           thread_id: get().threadId, pending_id: c.pending_id, action_id: c.action_id,
-          confirmation_token: c.confirmation_token, decision,
+          confirmation_token: c.confirmation_token, decision, blocks_v: 1,
         };
         await run({ path: '/chat/confirm', body }, cardId);
         if (get().error) patch(cardId, { resolved: null });

@@ -4,6 +4,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useChatV2Store } from '../../store/chatV2Store';
+import { latestAssistantId } from '../../chat/store';
 import { useThemeStore, useThemeTokens } from '../../store/themeStore';
 import { IconSymbol } from '../../../components/ui/IconSymbol';
 import { createChatStyles } from './chatStyles';
@@ -35,7 +36,9 @@ export function ChatV2Screen() {
   const busy = s.streaming;
   const last = s.messages[s.messages.length - 1];
   // No empty bubble is created before the first token, so the "thinking" row lives here.
-  const showThinking = s.streaming && !(last && last.role === 'assistant' && last.kind === 'text' && last.streaming && last.content !== '');
+  const lastHasBody = !!last && (last.content !== '' || !!(last.blocks && last.blocks.length));
+  const showThinking = s.streaming && !(last && last.role === 'assistant' && last.kind === 'text' && last.streaming && lastHasBody);
+  const latestAssistant = latestAssistantId(s.messages);
   const canSend = text.trim().length > 0 && !busy;
   const send = (t: string) => {
     if (!t.trim() || busy) return;
@@ -160,6 +163,10 @@ export function ChatV2Screen() {
                 onFreeText={(id, t) => void s.answerFreeText(id, t)}
                 onDecide={(id, d) => void s.decide(id, d)}
                 onRate={s.rate}
+                mode={mode}
+                isLatest={item.id === latestAssistant}
+                busy={busy}
+                onChip={(id, chipId) => void s.tapChip(id, chipId)}
               />
             )}
           />

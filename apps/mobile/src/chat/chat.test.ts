@@ -294,3 +294,279 @@ test('markdown: valid table pads short rows; br becomes a line break', () => {
   const [t2] = parseMarkdown('| A | B |\n|---|---|\n| a<br>b | c |');
   assert.equal((t2 as any).rows[0][0][0].text, 'a\nb');
 });
+
+// ---- Answer experience v3 (spec/ui.md "Ask AI answer experience v3", spec/agent.md 15.3-15.5) -------
+import {
+  normalizeBlocks, normalizeChips, blockRenderMode, validateBlockData, bandView, formatScore, formatRupees,
+  changeWords, barGeometry, compareUsesColumns, stripWraps, splitAdvice, splitLimits, blockA11yLabel,
+  chipA11yLabel, chipState, parseAnswerPayload, announcementFor, answerParts, isStructured, safeHttpsUrl,
+  gainWords, toneView, statusWord, BAND_LABELS, MAX_BLOCKS, MAX_CHIPS,
+} from './blocks.ts';
+import { getBand } from '../theme/score-band.ts';
+
+const strip = (extra: object = {}) => ({
+  id: 'b1', type: 'score_strip', v: 1, title: 'Reliance, overall score', caption: 'Three periods.', as_of: '2026-12-18',
+  status: 'fresh', text: 'Short 12.4 weak', a11y: 'Reliance overall. As of 18 December 2026. Short: 12.4, weak, red band.',
+  data: { subject: { symbol: 'RELIANCE', name: 'Reliance' }, score_type: 'overall', highlight_period: 'medium',
+    periods: [{ period: 'short', score: 12.4 }, { period: 'medium', score: 48.1 }, { period: 'long', score: 71 }] },
+  ...extra,
+});
+
+test('v3: the SSE parser delivers blocks, chips and the part field on token', () => {
+  const p = new SseParser();
+  const out = p.feed(
+    'event: token\ndata: {"seq":1,"text":"Hi","part":"summary"}\n\n' +
+    `event: blocks\ndata: ${JSON.stringify({ seq: 2, blocks: [strip()] })}\n\n` +
+    'event: chips\ndata: {"seq":3,"chips":[{"id":"c1","label":"Deeper analysis","kind":"deeper"}]}\n\n');
+  const evs = out.map(toChatEvent) as any[];
+  assert.equal(evs[0].part, 'summary');
+  assert.equal(evs[1].type, 'blocks');
+  assert.equal(evs[2].type, 'chips');
+});
+
+test('band mapping equals the app getBand at the edges, with a text label for every band', () => {
+  for (const [score, band] of [[39.99, 'red'], [40, 'amber'], [40.5, 'amber'], [65, 'amber'], [65.5, 'green'], [66, 'green'], [0, 'red'], [-100, 'red'], [100, 'green']] as const) {
+    assert.equal(bandView(score).band, getBand(score), `score ${score}`);
+    assert.equal(bandView(score).band, band, `score ${score}`);
+    assert.equal(bandView(score).label, BAND_LABELS[band]);
+  }
+  assert.deepEqual([BAND_LABELS.red, BAND_LABELS.amber, BAND_LABELS.green], ['Weak', 'Okayish', 'Strong']);
+  // a missing score is "No score yet" and unbanded; a score of 0 is a score
+  assert.deepEqual(bandView(null), { band: null, label: 'No score yet' });
+  assert.deepEqual(bandView(undefined), { band: null, label: 'No score yet' });
+  assert.deepEqual(bandView(Number.NaN), { band: null, label: 'No score yet' });
+  assert.equal(bandView(0).band, 'red');
+  assert.equal(formatScore(0), '0.0');
+  assert.equal(formatScore(-0.04), '0.0');
+  assert.equal(formatScore(12.44), '12.4');
+});
+
+test('formatting: rupees with Indian grouping, change always in words', () => {
+  assert.equal(formatRupees(1420.5), '\u20B91,420.50');
+  assert.equal(formatRupees(123456.789), '\u20B91,23,456.79');
+  assert.equal(formatRupees(12), '\u20B912.00');
+  assert.equal(changeWords('up', 1.2), 'up 1.2%');
+  assert.equal(changeWords('down', -0.44), 'down 0.4%');
+  assert.equal(changeWords(null, -2), 'down 2.0%');
+  assert.equal(changeWords('flat', 0), 'unchanged');
+  assert.equal(changeWords(null, null), null);
+  assert.deepEqual(gainWords(1500, 14.7), { word: 'gain', text: 'gain \u20B91,500.00 (14.7%)' });
+  assert.equal(gainWords(-200, -3).word, 'loss');
+  assert.deepEqual(toneView('negative', 'negative'), { word: 'negative', kind: 'negative' });
+  assert.deepEqual(toneView('weird'), { word: 'unknown', kind: 'neutral' });
+  assert.equal(safeHttpsUrl('https://example.com/a'), 'https://example.com/a');
+  assert.equal(safeHttpsUrl('http://example.com'), null);
+  assert.equal(safeHttpsUrl('javascript:alert(1)'), null);
+  assert.equal(safeHttpsUrl(null), null);
+});
+
+test('bar geometry: centre tick at zero, fill from the centre toward the value, clamped', () => {
+  assert.deepEqual(barGeometry({ min: -100, max: 100, value: 50 }), { left: 50, width: 25, centre: 50 });
+  assert.deepEqual(barGeometry({ min: -100, max: 100, value: -50 }), { left: 25, width: 25, centre: 50 });
+  assert.deepEqual(barGeometry({ min: -100, max: 100, value: 500 }), { left: 50, width: 50, centre: 50 });
+  assert.equal(barGeometry(null), null);
+  assert.equal(barGeometry({ value: 'x' }), null);
+  assert.deepEqual(barGeometry({ value: 0 }), { left: 50, width: 0, centre: 50 });
+});
+
+test('blocks: normalisation drops bad entries, de-duplicates by id, caps at 8, keeps received order', () => {
+  assert.deepEqual(normalizeBlocks(null), []);
+  assert.deepEqual(normalizeBlocks('x'), []);
+  assert.deepEqual(normalizeBlocks({}), []);
+  const many = Array.from({ length: 12 }, (_, i) => strip({ id: `b${i}` }));
+  const out = normalizeBlocks([null, 5, 'x', { type: 'score_strip' }, { id: 'z' }, ...many, strip({ id: 'b0' })]);
+  assert.equal(out.length, MAX_BLOCKS);
+  assert.deepEqual(out.map((b) => b.id), many.slice(0, 8).map((b: any) => b.id));
+  const odd = normalizeBlocks([{ id: 'a', type: 'future_type', status: 'bogus', data: 'nope', title: 5, a11y: null }])[0];
+  assert.equal(odd.status, 'fresh');
+  assert.deepEqual(odd.data, {});
+  assert.equal(odd.title, '');
+  assert.equal(odd.a11y, '');
+  assert.equal(odd.as_of, null);
+});
+
+test('blocks: unknown type, malformed data and missing status fall back correctly; known data renders visually', () => {
+  const b = (o: object) => normalizeBlocks([{ id: 'x', type: 'score_strip', data: {}, ...o }])[0];
+  assert.equal(blockRenderMode(normalizeBlocks([strip()])[0]), 'visual');
+  assert.equal(blockRenderMode(b({ type: 'brand_new', data: { a: 1 }, text: 'Plain line' })), 'text');
+  assert.equal(blockRenderMode(b({ data: { periods: 'oops' } })), 'text');
+  assert.equal(blockRenderMode(b({ data: { periods: [{ period: 5 }] } })), 'text');
+  assert.equal(blockRenderMode(b({ status: 'missing' })), 'missing');
+  assert.equal(blockRenderMode(b({ type: 'nonsense', status: 'missing' })), 'missing');
+  // minimum shapes of every known type
+  assert.equal(validateBlockData('driver_list', { rows: [{ label: 'Technical' }] }), true);
+  assert.equal(validateBlockData('driver_list', { rows: [] }), false);
+  assert.equal(validateBlockData('price_card', { price: 10, symbol: 'X' }), true);
+  assert.equal(validateBlockData('price_card', { price: '10', symbol: 'X' }), false);
+  assert.equal(validateBlockData('compare_grid', { stocks: [{}, {}], rows: [{ cells: [] }] }), true);
+  assert.equal(validateBlockData('compare_grid', { stocks: [{}], rows: [{ cells: [] }] }), false);
+  assert.equal(validateBlockData('trade_card', { symbol: 'T', buy: {}, sell: {} }), true);
+  assert.equal(validateBlockData('trade_card', { symbol: 'T' }), false);
+  assert.equal(validateBlockData('news_list', { items: [{ headline: 'h' }] }), true);
+  assert.equal(validateBlockData('ranked_list', { periods: [{ period: 'long', rows: [] }] }), true);
+  assert.equal(validateBlockData('holdings_list', { rows: [{ symbol: 'A' }] }), true);
+  assert.equal(validateBlockData('fact_list', { rows: [{ label: 'PE' }] }), true);
+  assert.equal(validateBlockData('spark_line', { points: [] }), false); // reserved, never drawn
+});
+
+test('blocks: status words and accessibility labels (row by row, as-of, Not available)', () => {
+  const blk = normalizeBlocks([strip()])[0];
+  assert.equal(blockA11yLabel(blk), 'Reliance overall. As of 18 December 2026. Short: 12.4, weak, red band.');
+  // no server label: title, as-of date, then the plain text rows
+  const noA11y = normalizeBlocks([strip({ a11y: '', text: 'Short 12.4 weak\nMedium 48.1 okayish' })])[0];
+  assert.equal(blockA11yLabel(noA11y), 'Reliance, overall score. As of 18 Dec 2026. Short 12.4 weak. Medium 48.1 okayish.');
+  const missing = normalizeBlocks([strip({ status: 'missing' })])[0];
+  assert.equal(blockA11yLabel(missing), 'Reliance, overall score. Not available.');
+  const review = normalizeBlocks([strip({ status: 'under_review' })])[0];
+  assert.ok(blockA11yLabel(review).startsWith('Under review. '));
+  assert.equal(statusWord('under_review'), 'Under review');
+  assert.equal(statusWord('stale'), 'Older than usual');
+  assert.equal(statusWord('fresh'), null);
+  assert.equal(statusWord('missing'), null);
+});
+
+test('chips: normalisation (max 4, no duplicates, labels required) and accessible labels per state', () => {
+  assert.deepEqual(normalizeChips(undefined), []);
+  const raw = [
+    { id: 'a', label: 'Deeper analysis', kind: 'deeper' }, { id: 'a', label: 'dup id', kind: 'next' },
+    { id: 'b', label: 'deeper ANALYSIS', kind: 'next' }, { id: 'c', label: '  ', kind: 'next' }, { label: 'no id' }, null,
+    { id: 'd', label: 'What does RSI mean?', kind: 'explain_term' }, { id: 'e', label: 'Compare with another stock', kind: 'compare' },
+    { id: 'f', label: 'Show Short and Long' }, { id: 'g', label: 'fifth' },
+  ];
+  const out = normalizeChips(raw);
+  assert.deepEqual(out.map((c) => c.id), ['a', 'd', 'e', 'f']);
+  assert.equal(out.length, MAX_CHIPS);
+  assert.equal(out[3].kind, 'next');
+  const chip = out[0];
+  assert.equal(chipA11yLabel(chip, 'enabled'), 'Deeper analysis');
+  assert.match(chipA11yLabel(chip, 'busy'), /Wait until the answer is finished/);
+  assert.match(chipA11yLabel(chip, 'older'), /newest answer/);
+  assert.equal(chipState({ isLatest: true, busy: false, hasServerId: true }), 'enabled');
+  assert.equal(chipState({ isLatest: true, busy: true, hasServerId: true }), 'busy');
+  assert.equal(chipState({ isLatest: true, busy: false, hasServerId: false }), 'busy');
+  assert.equal(chipState({ isLatest: false, busy: false, hasServerId: true }), 'older');
+});
+
+test('layout choices: compare grid falls back to stacked cards at large text or a narrow screen; strip wraps at large text', () => {
+  assert.equal(compareUsesColumns(390 - 60, 1, 2), true);
+  assert.equal(compareUsesColumns(390 - 60, 1, 3), true);
+  assert.equal(compareUsesColumns(390 - 60, 1, 4), false); // 4 columns do not fit a phone
+  assert.equal(compareUsesColumns(800, 1, 4), true);
+  assert.equal(compareUsesColumns(800, 2, 2), false); // 200% text: stacked
+  assert.equal(compareUsesColumns(800, 1, 5), false);
+  assert.equal(compareUsesColumns(800, 1, 1), false);
+  assert.equal(stripWraps(1), false);
+  assert.equal(stripWraps(2), true);
+});
+
+test('summary and meaning parts: the advice line and the limits line are split off, nothing is lost', () => {
+  const adv = 'This is analysis of Finwerse scores, not trade advice.';
+  assert.deepEqual(splitAdvice(`Reliance reads okayish for the Medium period.\n\n${adv}`), { summary: 'Reliance reads okayish for the Medium period.', advice: adv });
+  assert.deepEqual(splitAdvice(`Reads weak. ${adv}`), { summary: 'Reads weak.', advice: adv });
+  assert.deepEqual(splitAdvice('Just a summary.'), { summary: 'Just a summary.', advice: '' });
+  assert.deepEqual(splitAdvice(adv), { summary: '', advice: adv });
+  const m = '- **Technical** reads weak.\n- **Safety** reads strong.\n\nSome data is older than usual.';
+  assert.deepEqual(splitLimits(m), { meaning: '- **Technical** reads weak.\n- **Safety** reads strong.', limits: 'Some data is older than usual.' });
+  assert.deepEqual(splitLimits('- one\n- two'), { meaning: '- one\n- two', limits: '' });
+  assert.deepEqual(splitLimits('Only a limits line.'), { meaning: '', limits: 'Only a limits line.' });
+  // while streaming nothing is split; history parts are taken as stored
+  assert.deepEqual(answerParts({ summary: `S.\n\n${adv}`, meaning: '- a\n\nLimit.' }, false),
+    { summary: `S.\n\n${adv}`, advice: '', meaning: '- a\n\nLimit.', limits: '' });
+  assert.deepEqual(answerParts({ summary: 'S.', advice: 'A', meaning: '- M', limits: 'L' }, true), { summary: 'S.', advice: 'A', meaning: '- M', limits: 'L' });
+  assert.equal(isStructured({}), false);
+  assert.equal(isStructured({ summary: '' }), true);
+  assert.equal(isStructured({ blocks: [] }), false);
+});
+
+test('history payload: a v3 payload round-trips; anything else renders content', () => {
+  const payload = {
+    v: 3, prose: { summary: 'Reads okayish.', advice: 'Not advice.', meaning: '- **Technical** weak.', limits: 'Older data.' },
+    blocks: [strip(), { id: 'bad' }, strip({ id: 'b2', type: 'new_kind', text: 'fallback' })],
+    chips: [{ id: 'c1', label: 'Deeper analysis', kind: 'deeper' }, { id: 'c1', label: 'dup', kind: 'x' }],
+    workflow: 'overview', depth: 'default', data_as_of: '2026-12-18',
+  };
+  const a = parseAnswerPayload(payload)!;
+  assert.equal(a.summary, 'Reads okayish.');
+  assert.equal(a.limits, 'Older data.');
+  assert.deepEqual(a.blocks.map((b) => b.id), ['b1', 'b2']);
+  assert.equal(a.chips.length, 1);
+  assert.equal(a.dataAsOf, '2026-12-18');
+  assert.equal(a.deep, false);
+  for (const bad of [null, undefined, 'x', 5, [], {}, { v: 2, prose: { summary: 'x' } }, { v: 3 }, { v: 3, prose: {}, blocks: 'no' }]) {
+    assert.equal(parseAnswerPayload(bad), null, JSON.stringify(bad));
+  }
+  assert.equal(parseAnswerPayload({ v: 3, prose: { summary: '' }, blocks: [strip()] })!.blocks.length, 1);
+});
+
+test('announcement: the summary, then "Numbers are below" when there are blocks', () => {
+  assert.equal(announcementFor({ summary: 'Reads **okayish**.', blocks: [normalizeBlocks([strip()])[0]], content: 'x' }), 'Reads okayish. Numbers are below.');
+  assert.equal(announcementFor({ summary: 'Reads okayish.', content: 'x' }), 'Reads okayish.');
+  assert.equal(announcementFor({ content: 'A *plain* old answer' }), 'A plain old answer');
+});
+
+test('large lists: 200 rows normalise and validate quickly and keep order', () => {
+  const rows = Array.from({ length: 200 }, (_, i) => ({ rank: i + 1, label: `Row ${i}`, score: i % 100, value_text: String(i) }));
+  const t0 = Date.now();
+  const [b] = normalizeBlocks([{ id: 'big', type: 'driver_list', title: 't', data: { rows } }]);
+  assert.equal(blockRenderMode(b), 'visual');
+  assert.equal(b.data.rows.length, 200);
+  assert.equal(b.data.rows[199].label, 'Row 199');
+  assert.ok(Date.now() - t0 < 200);
+});
+
+test('dates in blocks are formatted by the client: ISO strings and timestamps never show raw', () => {
+  assert.equal(formatAsOf('2026-12-18'), '18 Dec 2026');
+  assert.equal(formatAsOf('2026-12-18T10:15:00Z'), '18 Dec 2026');
+  assert.equal(formatAsOf('2026-03-05T00:00:00+05:30'), '5 Mar 2026');
+  const noA11y = normalizeBlocks([strip({ a11y: '', as_of: '2026-12-18T10:15:00Z' })])[0];
+  assert.ok(blockA11yLabel(noA11y).includes('As of 18 Dec 2026'));
+  assert.ok(!/\d{4}-\d{2}-\d{2}/.test(blockA11yLabel(noA11y)));
+});
+
+const RANKED_MEANING = "Finwerse's probability scores are not available yet, so today's overall scores are used.";
+const NEWS_MEANING = 'Some data is older than usual; the date is shown on each block. Social-media chatter is not available yet.';
+
+test('F2: a meaning part with only the limits sentence is the limits line, live and from history', () => {
+  for (const text of [RANKED_MEANING, NEWS_MEANING]) {
+    assert.deepEqual(splitLimits(text), { meaning: '', limits: text });
+    const live = answerParts({ summary: 'x.', meaning: text }, true);
+    assert.deepEqual([live.meaning, live.limits], ['', text]);
+    const streaming = answerParts({ summary: 'x.', meaning: text }, false); // never flashes under the heading
+    assert.deepEqual([streaming.meaning, streaming.limits], ['', text]);
+    const hist = answerParts({ summary: 'x.', advice: '', meaning: text, limits: '' }, true);
+    assert.deepEqual([hist.meaning, hist.limits], ['', text]);
+  }
+  // with bullets, the last paragraph is still the limits line and the items stay under the heading
+  const cmp = answerParts({ summary: 'x.', meaning: `- **Overall score**: How.\n- **Technical score**: How.\n\n${NEWS_MEANING}` }, true);
+  assert.equal(cmp.meaning, '- **Overall score**: How.\n- **Technical score**: How.');
+  assert.equal(cmp.limits, NEWS_MEANING);
+  // a streaming list keeps its (partial) item under the heading
+  assert.equal(answerParts({ summary: 'x.', meaning: '- **Tech' }, false).meaning, '- **Tech');
+  assert.equal(answerParts({ summary: 'x.', meaning: '' }, true).meaning, '');
+});
+
+test('F8: score cells say Under review / Not available in words, never coloured; scores stay banded', () => {
+  assert.deepEqual(bandView(null, 'under_review'), { band: null, label: 'Under review' });
+  assert.deepEqual(bandView(null, 'missing'), { band: null, label: 'Not available' });
+  assert.deepEqual(bandView(null, 'fresh'), { band: null, label: 'No score yet' });
+  assert.deepEqual(bandView(null, undefined), { band: null, label: 'No score yet' });
+  assert.equal(bandView(48.1, 'under_review').label, 'Okayish'); // a real score keeps its band and word
+  assert.equal(bandView(0, 'missing').band, 'red');
+});
+
+test('F8: gainWords accepts the server direction words and falls back to the sign', () => {
+  assert.equal(gainWords(100, 5, 'gain').word, 'gain');
+  assert.equal(gainWords(-100, -5, 'loss').word, 'loss');
+  assert.equal(gainWords(0, 0, 'flat').word, 'no change');
+  assert.equal(gainWords(100, 5, 'up').word, 'gain');
+  assert.equal(gainWords(-100, -5, 'down').word, 'loss');
+  assert.equal(gainWords(-100, -5).word, 'loss');
+  assert.equal(gainWords(100, 5, 'sideways').word, 'gain');
+  assert.equal(gainWords(null, null).word, 'no change');
+});
+
+test('plain words: the band words are Weak, Okayish, Strong and fixed texts avoid hard words', () => {
+  assert.deepEqual([BAND_LABELS.red, BAND_LABELS.amber, BAND_LABELS.green], ['Weak', 'Okayish', 'Strong']);
+  const fixed = [chipA11yLabel({ id: 'a', label: 'L', kind: 'next' }, 'busy'), chipA11yLabel({ id: 'a', label: 'L', kind: 'next' }, 'older'), announcementFor({ summary: 's', blocks: [normalizeBlocks([strip()])[0]], content: '' })];
+  for (const t of fixed) assert.ok(!/middling|suggestion|available while|laid out/i.test(t), t);
+});
