@@ -98,6 +98,13 @@ Endpoints: `GET /stocks/top`, `GET /stocks/search`, `GET /stocks/{symbol}/score`
 
 ---
 
+**Optional stock mentions in chat.** [TwitterAPI.io](https://twitterapi.io/) has retired its API.
+To use a compatible search service, set both `X_SEARCH_ORIGIN` (a trusted HTTPS origin without a path)
+and `X_SEARCH_KEY` (issued by that service) in the API environment and restart the API.
+Each tool call requests one page of Latest results. The provider can bill the entire page even though
+the chat sees at most five posts. Remove both settings to restore the legacy `TWITTER_API_KEY` path
+(which returns 410). No search key is required for other tools.
+
 ## 4. Mobile app (`apps/mobile`)
 
 Expo app (SDK 57) that reuses `@finwerse/shared` and Supabase.
