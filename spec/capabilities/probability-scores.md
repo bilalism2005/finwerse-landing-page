@@ -193,6 +193,8 @@ The colour band of the score follows the score (rule 21), not the confidence. Ex
 
 57. **Development results and frozen candidates (2026-12-22):** see `research/probability-phase2.md`. Today's technical score showed no edge on the same cases (-1.0 to +0.4 points); the trained methods showed +3 to +5 points in every development year. Candidates frozen in `research/training-registry.jsonl`: 15-day rise, fall and beat = an equal-weight blend of the 8 family models; 60-day rise and fall = one model on all families; 60-day beat = the momentum family. Splits by market condition and single-stock models did not help and are not used. **The final exam on the locked years waits for the owner's approval.**
 
+58. **The shown up/down line (owner, 2026-12-22).** "In past cases like this, it went up (or down) X times in 100" is the share of ALL earlier, finished cases of stocks whose score fell in the same tenth of the day's ranking, over every year since 2011 (no market-trend condition), for 15 and 60 days alike. On later years it was about 4 points off at 15 days and about 12 at 60 days, against a year-to-year swing of about 7 and 16 (`training/condition_stats.py`, definition B). Market-trend conditioning and separate models per trend are dropped: today's Nifty trend barely predicts the next weeks (rose next 63 in 100 after a bullish trend and 60 after a bearish one, 15 days, 2011-2021). The beat-Nifty and beats-most-stocks lines are the more accurate ones (about 2-3 points off at 15 days).
+
 ## Open decisions (for the owner; each has a recommendation)
 | # | Decision | Recommendation |
 |---|---|---|
