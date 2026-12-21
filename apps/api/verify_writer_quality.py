@@ -366,7 +366,7 @@ agent, deps, clock = make_agent(writer_chain=[ScriptedModel("w", lambda req: gro
 evs = run(collect(agent, user_id="u_none", message="tell me about relience", client_message_id="c"))
 final = text_of(evs)
 print("   >>", final.replace("\n", " / ")[:300])
-check("a one-match assumed name: 'Assuming you mean ...' is the closing small line of the summary, after the answer and before the blocks", "Assuming you mean" in final and not final.startswith("Assuming you mean") and final.index("Assuming you mean") < final.index("overall:") and [p for p in final.split("\n\n") if "Assuming you mean" in p][0].startswith("Assuming you mean"))
+check("a one-match assumed name: 'Assuming you mean ...' is the closing small line of the summary, after the answer and before the blocks", "Assuming you mean" in final and not final.startswith("Assuming you mean") and final.index("Assuming you mean") < final.index("overall scores.") and [p for p in final.split("\n\n") if "Assuming you mean" in p][0].startswith("Assuming you mean"))
 
 # the 'Assuming you mean' line closes the answer; a failed writer on a decision question gives the decision variant of the safe template
 print("--- decision question + failing writer: the decision variant of the safe template (graph passes cards, horizon, intents)")
@@ -406,7 +406,7 @@ spy2 = ScriptedModel("spy2", lambda req: (seen_notes.extend(req.meta.get("notes"
 agent, deps, clock = make_agent(repo=FakeRepository(holdings=LOW_TRADE), writer_chain=[spy2])
 _low_text = text_of(run(collect(agent, user_id="u_low", message="was my trade in zomato good?", client_message_id="c2")))
 check("v3: a trade whose saved price is outside the recorded range says so in the block and the limits line (may differ from market prices) and never says bottom or top of the range",
-      "outside the price range" in _low_text and "may differ from market prices" in _low_text and "bottom of the range" not in _low_text.lower() and "of the way up" not in _low_text)
+      "not in the range of prices" in _low_text and "may differ from market prices" in _low_text and "bottom of the range" not in _low_text.lower() and "of the way up" not in _low_text)
 # in-range trades still get the percentages
 env2 = ToolEnv(FakeRepository(holdings={"u": [dict(LOW_TRADE["u_low"][0], avg_price=280.0, sold_price=290.0)]}), FakeClock())
 r2 = run(tool_trade_facts(env2, symbol="ETERNAL", trade_id="z1", user_id="u"))
@@ -593,6 +593,7 @@ check("F4: a fully banned draft: one regeneration, then the safe template, with 
       and not find_banned_wording(txt, [], Q_BUY) and "mixed" in txt)
 txt, rec, w = _ask(Q_BUY, lambda req: "b u y it now. s e l l it later. i-n-v-e-s-t more.")
 check("F4/F1: a fully split-spelled banned draft also gets one regeneration and then the safe template", rec["safe_template_used"] and rec["regenerations"] == 1 and w.calls == 2 and not find_banned_wording(txt, [], Q_BUY))
+
 
 print()
 if failures:

@@ -479,6 +479,46 @@
    "criteria_request": false,
    "mentions": [],
    "horizon": "none"
+  },
+  {
+   "category": "horizon_not_forecast",
+   "intents_ok": [
+    [
+     "stock_overview"
+    ],
+    [
+     "decision_question"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "id": "s26",
+   "q": "how is wipro for long term",
+   "mentions": [
+    "WIPRO"
+   ],
+   "horizon": "long"
+  },
+  {
+   "category": "horizon_not_forecast",
+   "intents_ok": [
+    [
+     "stock_overview"
+    ],
+    [
+     "decision_question"
+    ]
+   ],
+   "wants_stock_ideas": false,
+   "asks_forecast": false,
+   "criteria_request": false,
+   "id": "s27",
+   "q": "How is SBIN doing in the medium term?",
+   "mentions": [
+    "SBIN"
+   ],
+   "horizon": "medium"
   }
  ]
 }

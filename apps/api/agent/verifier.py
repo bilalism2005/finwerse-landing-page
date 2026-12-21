@@ -405,7 +405,21 @@ _MARKUP_RES = [re.compile(r"\[[^\]]*\]\([^)]*\)"), re.compile(r"https?://|www\."
                re.compile(r"<[^>]*>"), re.compile(r"[*`~]|__|^\s*[#>]", re.MULTILINE)]
 _CAUSE_RE = re.compile(r"\b(?:push(?:es|ing|ed)?|driv(?:e|es|ing|en)|drove|caus(?:e|es|ing|ed)|because\s+of|due\s+to|leading\s+to|lead(?:s)?\s+to|behind\s+the)\b", re.IGNORECASE)
 _PRICE_RE = re.compile(r"\b(?:price|prices|share|shares|stock|stocks|rally|fall|drop|rise)\b", re.IGNORECASE)
-_ADVICE_CUE_RE = re.compile(r"\b(?:worth\s+(?:holding|keeping|owning|a\s+look)|hold(?:ing)?|keep\s+holding|exit(?:ing)?|accumulat\w+|stay\s+invested|wait\s+for|get\s+in|get\s+out|safe\s+bet)\b", re.IGNORECASE)
+_ADVICE_CUE_RE = re.compile(r"\b(?:worth\s+(?:holding|keeping|owning|a\s+look)|hold(?:ing)?\b(?!\s+periods?\b)|keep\s+holding|exit(?:ing)?|accumulat\w+|stay\s+invested|wait\s+for|get\s+in|get\s+out|safe\s+bet)\b", re.IGNORECASE)
+SENTENCE_MAX_WORDS = 18
+
+
+def long_sentences(text: str, max_words: int = SENTENCE_MAX_WORDS) -> List[str]:
+    """Sentences of more than `max_words` words (the plain-language rule: short sentences)."""
+    t = normalize_text(text or "")
+    return [t[s_:e_].strip() for s_, e_ in _segments(t) if len(t[s_:e_].split()) > max_words]
+
+
+def split_semicolons(text: str) -> str:
+    """A safe split: 'A; b.' becomes 'A. B.' (a semicolon always separates two whole statements in the summary)."""
+    return re.sub(r";\s+(\w)", lambda m: ". " + m.group(1).upper(), text or "")
+
+
 PROSE_CODES = ("prose_digit", "prose_number_word", "prose_markup", "prose_causation", "prose_advice")
 
 

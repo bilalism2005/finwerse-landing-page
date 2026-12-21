@@ -2,7 +2,7 @@
   "card_id": "indicator.macd",
   "name": "MACD",
   "kind": "signal",
-  "what_it_is": "MACD compares a quick average of the price with a slow one. The signal line is a smoother copy of the MACD line.",
+  "what_it_is": "MACD compares a quick average of the price with a slow average. The signal line is a smoother copy of the MACD line.",
   "how_to_read": {
     "rounded": false,
     "bands": [
@@ -11,16 +11,16 @@
         "min": null,
         "max": -1e-09,
         "range_text": "below 0",
-        "reading": "Below zero, the quick average is under the slow one.",
-        "plain_reading": "The quick average is under the slow one."
+        "reading": "Below zero, the quick average is lower than the slow one.",
+        "plain_reading": "The recent price is weaker than the longer trend."
       },
       {
         "band_id": "above_zero",
         "min": 0,
         "max": null,
         "range_text": "above 0",
-        "reading": "Above zero, the quick average is over the slow one.",
-        "plain_reading": "The quick average is over the slow one."
+        "reading": "Above zero, the quick average is higher than the slow one.",
+        "plain_reading": "The recent price is stronger than the longer trend."
       }
     ]
   },
@@ -50,6 +50,6 @@
   "text_origin": "own",
   "language": "en",
   "review_note": "Reviewed and approved by the owner on 2026-12-20.",
-  "short_meaning": "MACD compares a quick average of the price with a slow one.",
+  "short_meaning": "MACD compares the recent price with the longer trend.",
   "reviewed_note": "plain-language rewrite 2026-12-21, owner to review"
 }

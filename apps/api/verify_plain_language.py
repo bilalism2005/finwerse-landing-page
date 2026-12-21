@@ -91,6 +91,39 @@ for k in ("CHOICE_QUESTION", "PURCHASE_ONLY", "TRADE_NOT_FOUND", "NO_SOLD_TRADES
         texts.append((f"trades.{k}", getattr(trades, k)))
 
 
+# every question, validation message, card field and result sentence of the action flow (agent/actions.py), read from its source so none is missed
+import ast  # noqa: E402
+
+
+def action_texts():
+    src = open(os.path.join(HERE, "agent", "actions.py"), encoding="utf-8").read()
+    tree = ast.parse(src)
+    skip, children = set(), set()
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.FunctionDef, ast.ClassDef, ast.Module)) and n.body and isinstance(n.body[0], ast.Expr) and isinstance(getattr(n.body[0], "value", None), ast.Constant):
+            skip.add(id(n.body[0].value))
+        if isinstance(n, ast.JoinedStr):
+            children.update(id(v) for v in n.values)
+    out = []
+    for n in ast.walk(tree):
+        if id(n) in skip or id(n) in children:
+            continue
+        if isinstance(n, ast.Constant) and isinstance(n.value, str):
+            t = n.value
+        elif isinstance(n, ast.JoinedStr):
+            t = "".join(v.value if isinstance(v, ast.Constant) else "it" for v in n.values)
+        else:
+            continue
+        t = t.strip()
+        if len(t.split()) >= 5 and "\\" not in t and "`" not in t and re.match(r"^[A-Z][a-z]", t) and not re.search(r"rule \d|spec/|ask-ai|\bD\d\b", t):
+            out.append(t)
+    return sorted(set(out))
+
+
+for _t in action_texts():
+    texts.append(("action: " + _t[:50], _t))
+
+
 def run(coro):
     return asyncio.run(coro)
 
@@ -116,6 +149,22 @@ for u, q in (("u_none", "Tell me about Reliance"), ("u_none", "Should I buy tcs"
                 texts.append((f"chip {c['id']}", c["label"]))
     texts.append((f"limits for {q!r}", dp.persister.records[-1]["payload"]["prose"]["limits"] or "") if dp.persister.records else ("", ""))
 texts = [(s, t) for s, t in texts if t and t.strip()]
+
+# live answers: no sentence longer than 18 words reaches the user from the summary, the meaning, the limits or any block's text (news headlines are third-party text)
+live_longest = {}
+for u, q in (("u_none", "Should I buy tcs"), ("u_none", "How is TCS doing?"), ("u_none", "highest scores today"), ("u_none", "compare tcs infy and wipro for the long run"),
+             ("u_loss", "review my trades"), ("u_many", "why is my portfolio weak"), ("u_none", "price of tcs"), ("u_none", "how is the market today"), ("u_none", "Tell me about Reliance")):
+    ag, dp, _ = make_agent()
+    evs = run(collect(ag, user_id=u, message=q, client_message_id="L", blocks_v=1))
+    pay = dp.persister.records[-1]["payload"]
+    parts = [pay["prose"]["summary"], pay["prose"]["advice"], pay["prose"]["meaning"], pay["prose"]["limits"]] + [b_["text"] for b_ in pay["blocks"] if b_["type"] != "news_list"]
+    allsent = [s_ for p_ in parts for s_ in sentences(p_)]
+    longest = max(allsent, key=lambda s_: len(words_of(s_)))
+    live_longest[q] = len(words_of(longest))
+    for s_ in allsent:
+        if len(words_of(s_)) > MAX_SENTENCE_WORDS:
+            texts.append((f"LIVE {q!r}", s_))
+print("longest sentence in live answers (words):", live_longest)
 
 bad, grades = [], []
 for src, t in texts:

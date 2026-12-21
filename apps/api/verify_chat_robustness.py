@@ -309,7 +309,7 @@ check("writer up: the answer still opens with the fixed forecast sentence (added
 agent, deps, clock = make_agent(router_models=[scripted_router({"how is reliance doing": R(["stock_overview"], ["reliance"])})],
                                 writer_chain=[ScriptedModel("w", lambda r: (_ for _ in ()).throw(RateLimitError("429")))], simple_chain=[ScriptedModel("w2", lambda r: (_ for _ in ()).throw(RateLimitError("429")))])
 txt = text_of(turn(agent, "u_none", "how is reliance doing", "t-fc4"))
-check("an overview with the writer rate-limited starts with the verdict for all three periods, not a bare fact", txt.startswith("Reliance Industries Limited: mixed: Short reads strong (Green band), Medium reads okayish (Amber band), Long reads weak (Red band)."))
+check("an overview with the writer rate-limited starts with the verdict for all three periods, not a bare fact", txt.startswith("Reliance Industries Limited: mixed. Short reads strong (Green band). Medium reads okayish (Amber band). Long reads weak (Red band)."))
 
 # ---------------------------------------------------------------------------------------------------------- D12 resolver
 print("--- D12: the entity scan on a broad corpus of questions that name no stock")

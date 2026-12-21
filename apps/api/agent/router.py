@@ -316,3 +316,16 @@ async def route(models: ModelChain, message: str, window: Sequence[Dict[str, str
     if "out_of_scope" in kw.intents:
         res.intents = ["out_of_scope"]
     return res
+
+
+# A message-level safety check for the "cannot forecast" sentence (owner QA, 2026-12-21): a horizon phrase ("for long term", "in the medium term")
+# is not a question about where a price will go. The router model's `asks_forecast` flag counts only when the message also carries a cue about the
+# direction or likelihood of a price move. Model-independent, deliberately small, and only ever turns the flag OFF.
+_FORECAST_CUE_RE = re.compile(
+    r"\b(?:chances?|likel\w*|probab\w*|odds|forecast\w*|predict\w*|expect\w*|going\s+(?:up|down)|go(?:es)?\s+(?:up|down)|will\s+(?:it|they|\w+)\s+(?:go|rise|fall|drop|jump|double|cross|reach|hit|crash|rally|grow|move)"
+    r"|(?:rise|rises|fall|falls|drop|drops|jump|jumps|crash|crashes|rally|rallies|double|doubles)\b|upar|neeche|jayega|jaayega|girega|badhega|badhne|girne)\b|\bwill\s+\w+\s+(?:go|rise|fall|drop|jump|double)\b",
+    re.IGNORECASE)
+
+
+def forecast_cue(message: str) -> bool:
+    return bool(_FORECAST_CUE_RE.search(message or ""))

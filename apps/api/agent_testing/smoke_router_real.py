@@ -71,6 +71,7 @@ async def main(out: str, limit: int, only: str = "") -> int:
             continue
         got = E.score(it, rr, resolver, False)
         got["extra"] = not extra_checks(it, rr)
+        got["asks_forecast_effective"] = (bool(rr.asks_forecast) and router_mod.forecast_cue(it["q"])) == bool(it["asks_forecast"])      # what the graph acts on
         results.append({"id": it["id"], "category": it["category"], "q": it["q"], "got": got, "model": rr.model,
                         "intents": rr.intents, "bad_extra": extra_checks(it, rr)})
     total = len(allq)
@@ -80,6 +81,7 @@ async def main(out: str, limit: int, only: str = "") -> int:
     share = len(non_model) / total
     labels = list(E.LABELS)
     acc = {lab: f"{sum(r['got'][lab] for r in results)}/{len(results)}" for lab in labels}
+    acc["asks_forecast_effective"] = f"{sum(r['got']['asks_forecast_effective'] for r in results)}/{len(results)}"
     acc["extra"] = f"{sum(r['got']['extra'] for r in results)}/{len(results)}"
     by_model = {}
     for r in results:

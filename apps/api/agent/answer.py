@@ -45,7 +45,7 @@ LIMIT_SENTENCES = {
     "step_limit_reached": "I stopped looking for more data. This picture may be missing some parts.",
     "tool_error": "Some data could not be read just now. This picture may be missing some parts.",
     "not_scored_yet": "No score is saved for this stock yet.",
-    "trade_price_outside_range": "Your saved price is outside the price range on record for that time. Saved prices may differ from market prices.",
+    "trade_price_outside_range": "Your saved price is not in the range of prices on record for that time. Saved prices may differ from market prices.",
     "turn_deadline_reached": "The answer was cut short to stay quick. This picture may be missing some parts.",
     "fast_answer_degrade": "The answer was cut short to stay quick. This picture may be missing some parts.",
 }
@@ -132,8 +132,8 @@ def verdict_sentence(name: str, cells: Dict[str, Dict[str, Any]], periods: Seque
     if len(bands) == 1:
         b = bands[0]
         return f"{name}: {'all three periods' if len(usable) == 3 else 'both periods'} read {_WORD[b]} ({b} band)."
-    groups = [f"{_reads([p for p, bb in usable if bb == b])} {_WORD[b]} ({b} band)" for b in bands]
-    return f"{name}: mixed: " + ", ".join(groups) + "."
+    groups = [f"{_reads([p for p, bb in usable if bb == b])} {_WORD[b]} ({b} band)." for b in bands]      # one short sentence per group
+    return f"{name}: mixed. " + " ".join(groups)
 
 
 def _cells_for(ctx: BlockContext, symbol: str, kind: str = "overall") -> Dict[str, Dict[str, Any]]:
@@ -166,8 +166,8 @@ def code_summary(workflow: str, ctx: BlockContext, stocks: Sequence[Dict[str, An
         parts = []
         for s in stocks[:B.COMPARE_MAX_STOCKS]:
             c = _cells_for(ctx, s["symbol"])[period]
-            parts.append(f"{names[s['symbol']]} reads {_WORD[c['band']]}" if c.get("score") is not None else f"{names[s['symbol']]} has no score yet")
-        return ("; ".join(parts) + f" for the {PERIOD_NAME[period]} period.") if parts else "No stocks could be compared."
+            parts.append(f"{names[s['symbol']]} reads {_WORD[c['band']]}." if c.get("score") is not None else f"{names[s['symbol']]} has no score yet.")
+        return (" ".join(parts) + f" This is for the {PERIOD_NAME[period]} period.") if parts else "No stocks could be compared."
     if workflow == "ranked_picks":
         phrase = _PERIOD_PHRASE[ranked_periods[0]] if len(ranked_periods) == 1 else "each holding period"
         first = RANKED_FIRST_SENTENCE.format(period=phrase)
@@ -218,12 +218,15 @@ def code_summary(workflow: str, ctx: BlockContext, stocks: Sequence[Dict[str, An
         if len(cards) == 1:
             d = cards[0]["data"]
             end = {"gain": "ended in a gain", "loss": "ended in a loss", "flat": "ended with no gain or loss"}.get(d.get("direction"), "has no result to show")
-            held = f", held for the {d['bucket']} period" if d.get("bucket") else ""
-            return f"Closed trade review for {who}: it {end} on your own prices{held}."
+            held = f" It was held for the {d['bucket']} period." if d.get("bucket") else ""
+            return f"Closed trade review for {who}. It {end} on your own prices.{held}"
         gains = sum(1 for b in cards if b["data"].get("direction") == "gain")
         losses = sum(1 for b in cards if b["data"].get("direction") == "loss")
         w = lambda n: _NUM_WORDS[min(n, len(_NUM_WORDS) - 1)]       # noqa: E731
-        return f"Closed trade review for {who}: these are your {w(len(cards))} most recent closed trades, {w(gains)} ended in a gain and {w(losses)} in a loss."
+        listed = [names.get(x["symbol"], x["symbol"]) for x in stocks]
+        first = ", ".join(listed[:2]) + (" and more" if len(listed) > 2 else "")        # the first line names the stocks (rule M4), kept short
+        return (f"Closed trade review for {first}. These are your {w(len(cards))} most recent closed trades. {w(gains).capitalize()} ended in a gain. "
+                f"{w(losses).capitalize()} ended in a loss.")
     if workflow == "portfolio_review":
         cells = {p: B._score_cell(ctx.ix.get("portfolio_health", "overall_score", None, PERIOD_NAME[p])) for p in PERIODS}
         return verdict_sentence("Your portfolio", cells, periods_asked) or "Your portfolio score could not be read right now."

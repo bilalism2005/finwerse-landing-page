@@ -18,6 +18,7 @@ band function `facts.score_band`, never re-typed here.
 """
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import dataclass, field
 from datetime import date
@@ -58,6 +59,37 @@ TONE_WORD = {"Positive": "positive", "Neutral": "neutral", "Negative": "negative
 
 
 # ------------------------------------------------------------------------------------ formatting (done once, here)
+_TAG_RE = re.compile(r"<[^>]*>")
+_SPLIT_AT = (": ", "; ", ", when ", ", but ", ", so ", ", which ", ", and ")
+
+
+def shorten(text: str, max_words: int = 18) -> str:
+    """Split any sentence of more than `max_words` words into shorter ones, at a colon, a semicolon or a joining word, so long fixed or
+    analyzer sentences read in short pieces. Text that is already short is returned unchanged."""
+    out = []
+    for sent in re.split(r"(?<=[.!?])\s+", (text or "").strip()):
+        parts = [sent]
+        for sep in _SPLIT_AT:
+            nxt = []
+            for p in parts:
+                if len(p.split()) > max_words and sep in p:
+                    a, b = p.split(sep, 1)
+                    a = a.rstrip(".,;:")
+                    nxt += [a + ".", (b[:1].upper() + b[1:]) if b else b]
+                else:
+                    nxt.append(p)
+            parts = nxt
+        out += parts
+    return " ".join(x for x in out if x)
+
+
+def clean_headline(raw: Any) -> str:
+    """A third-party headline as text: HTML tags are removed and entities decoded ('<span class="webrupee">&#8377;</span>10' becomes '\u20b910');
+    everything else stays as the source wrote it."""
+    t = html.unescape(_TAG_RE.sub("", str(raw)))
+    return re.sub(r"\s+", " ", t).strip()
+
+
 def fmt_score(value: float) -> str:
     """A score as shown: one decimal, never '-0.0'."""
     s = f"{float(value):.1f}"
@@ -121,6 +153,8 @@ def _walk(data: Any, path: Sequence[Any]) -> Any:
     for step in path:
         if step == "__len__":
             return len(cur) if isinstance(cur, (list, dict)) else None
+        if step == "__keys__":
+            return sorted(cur) if isinstance(cur, dict) else None
         try:
             cur = cur[step]
         except (KeyError, IndexError, TypeError):
@@ -142,6 +176,8 @@ def _expected(entry: Dict[str, Any], fact: Dict[str, Any]) -> Any:
         return str(v)[:10] if v else None
     if kind == "text":
         return str(v) if v is not None else None
+    if kind == "headline":
+        return clean_headline(v) if v is not None else None
     if kind == "display":
         return fact.get("display")
     return None
@@ -184,6 +220,8 @@ def _cell_problems(node: Any, where: str, bad: List[str]) -> None:
             if sc is None:
                 if node["band"] is not None:
                     bad.append(f"{where}: a cell with no score shows a band")
+            elif not is_num(sc):
+                bad.append(f"{where}: the score {sc!r} is not a number")
             else:
                 b = score_band(sc)
                 if node["band"] != b or node["band_label"] != BAND_LABEL[b]:
@@ -209,6 +247,10 @@ def trace_mismatches(block: Dict[str, Any], trace: Sequence[Dict[str, Any]], fac
     for e in trace:
         path = e["path"]
         shown = _walk(block, [path[0][1:]] + list(path[1:])) if path and isinstance(path[0], str) and path[0].startswith("@") else _walk(block.get("data"), path)
+        if e["kind"] == "envelope":
+            if sorted(block) != e["expect"]:
+                bad.append(f"envelope keys {sorted(block)} are not the built {e['expect']}")
+            continue
         if e["kind"] == "const":
             if shown != e["expect"]:
                 bad.append(f"{'/'.join(str(p) for p in path)}: shown {shown!r}, built {e['expect']!r}")
@@ -248,6 +290,7 @@ def seal(block: Dict[str, Any], trace: "Trace") -> None:
 
     def walk(v: Any, path: List[Any]) -> None:
         if isinstance(v, dict):
+            trace.entries.append({"path": path + ["__keys__"], "kind": "const", "expect": sorted(v)})
             for k, x in v.items():
                 walk(x, path + [k])
         elif isinstance(v, list):
@@ -259,6 +302,7 @@ def seal(block: Dict[str, Any], trace: "Trace") -> None:
     walk(block["data"], [])
     for k in ("title", "caption", "status", "as_of", "text", "a11y", "type"):
         trace.entries.append({"path": ["@" + k], "kind": "const", "expect": block[k]})
+    trace.entries.append({"path": ["@__envelope__"], "kind": "envelope", "expect": sorted(block)})
 
 
 # ------------------------------------------------------------------------------------ status helpers
@@ -391,10 +435,10 @@ def score_strip(ctx: BlockContext, symbol: Optional[str], getter: Callable[[str]
     highlight = ctx.stated[0] if len(ctx.stated) == 1 else None
     data = {"subject": {"symbol": symbol, "name": name}, "score_type": score_type, "periods": periods, "highlight_period": highlight}
     word = PILLAR_WORD.get(score_type, score_type)
-    parts = "; ".join(f"{PERIOD_NAME[p['period']]} {_cell_words(p)}" for p in periods)
+    parts = " ".join(f"{PERIOD_NAME[p['period']]} {_cell_words(p)}." for p in periods)
     when = _as_of(used)
     sym = f" ({symbol})" if symbol else ""
-    text = f"{name}{sym} {word}: {parts}." + (f" As of {fmt_date(when)}." if when else "")
+    text = f"{name}{sym} {word} scores. {parts}" + (f" As of {fmt_date(when)}." if when else "")
     a11y = f"{name}, {word} score." + (f" As of {fmt_date(when)}." if when else "") + " " + " ".join(f"{PERIOD_NAME[p['period']]}: {_cell_words(p)}." for p in periods)
     title = f"{PILLAR_LABEL.get(score_type, 'Score')} for each period"
     caption = ("Scores go from -100 to 100. Weak is under 40. Okayish is 40 to 65. Strong is above 65. "
@@ -485,10 +529,10 @@ def price_card(ctx: BlockContext, symbol: Optional[str], market: bool = False) -
             tr.entries.append({"path": ["change_abs"], "fact_id": f_close["id"], "fact_id2": f_prev["id"], "kind": "diff"})
     when = data["as_of"]
     if ok:
-        move = "" if chg is None else (", unchanged on the day" if direction == "flat" else f", {direction} {abs(chg):.1f} percent on the day")
+        move = "" if chg is None else (" Unchanged on the day." if direction == "flat" else f" {direction.capitalize()} {abs(chg):.1f} percent on the day.")
         src = "live quote" if live else "last close"
         unit = " points" if market else " rupees"
-        text = f"{name}: {data['price_text'].replace(RUPEE, '') if not market else indian_group(price, 2)}{unit}{move}, as of {fmt_date(when)} ({src})."
+        text = f"{name}: {data['price_text'].replace(RUPEE, '') if not market else indian_group(price, 2)}{unit}.{move} As of {fmt_date(when)} ({src})."
         a11y = f"{name}, {'index level' if market else 'price'}. {text}"
     else:
         text = f"{name}: the price is not available right now."
@@ -518,8 +562,8 @@ def ranked_list(ctx: BlockContext, periods: Sequence[str], rows_per_period: int)
     data = {"heading": RANKED_HEADING, "periods": plist, "filter_note": RANKED_FILTER_NOTE}
     lines = []
     for pb in plist:
-        body = "; ".join(f"{r['rank']}. {r['name']} ({r['symbol']}) {r['score_text']} {str(r['band_label']).lower()} ({BAND_COLOUR_WORD[r['band']]})" for r in pb["rows"]) or "none listed"
-        lines.append(f"{PERIOD_NAME[pb['period']]}: {body}.")
+        body = " ".join(f"{r['rank']}. {r['name']} ({r['symbol']}) {r['score_text']} {str(r['band_label']).lower()} ({BAND_COLOUR_WORD[r['band']]})." for r in pb["rows"]) or "none listed."
+        lines.append(f"{PERIOD_NAME[pb['period']]}: {body}")
     when = _as_of(used)
     text = RANKED_HEADING + ". " + " ".join(lines) + (f" As of {fmt_date(when)}." if when else "")
     a11y = RANKED_HEADING + "." + (f" As of {fmt_date(when)}." if when else "") + " " + " ".join(lines)
@@ -670,32 +714,32 @@ def trade_cards(ctx: BlockContext) -> List[Tuple[Dict[str, Any], Trace]]:
                 tr.add(["impulse", "avoidable_cost"], cost, "price_text")
                 extras.append(cost)
         used = [f for f in fs.values() if f is not None] + extras
-        bits = [f"{ctx.name(sym)}" + (f", {qty} shares" if qty is not None else "") + ":"]
+        bits = [f"{ctx.name(sym)}" + (f", {qty} shares" if qty is not None else "") + "."]
         if data["buy"]["date"]:
-            bits.append(f"bought on {fmt_date(data['buy']['date'])}" + (f" at {indian_group(data['buy']['price'], 2)} rupees" if data["buy"]["price"] is not None else "") + ",")
+            bits.append(f"You bought on {fmt_date(data['buy']['date'])}" + (f" at {indian_group(data['buy']['price'], 2)} rupees" if data["buy"]["price"] is not None else "") + ".")
         if data["sell"]["date"]:
-            bits.append(f"sold on {fmt_date(data['sell']['date'])}" + (f" at {indian_group(data['sell']['price'], 2)} rupees" if data["sell"]["price"] is not None else "") + ",")
+            bits.append(f"You sold on {fmt_date(data['sell']['date'])}" + (f" at {indian_group(data['sell']['price'], 2)} rupees" if data["sell"]["price"] is not None else "") + ".")
         if days is not None:
-            bits.append(f"held {days:g} days ({data['bucket'] or 'under the Short period'} period),")
+            bits.append(f"Held {days:g} days ({data['bucket'] or 'under the Short period'} period).")
         if direction and data["gain_abs"] is not None:
             word = "no gain or loss" if direction == "flat" else f"{direction} of {indian_group(abs(data['gain_abs']), 2)} rupees"
             pct = "" if direction == "flat" or data["gain_pct"] is None else f" ({abs(data['gain_pct']):.1f} percent)"
-            bits.append(f"{word}{pct}, from your own saved prices.")
-        sc = [f"technical score {data['scores'][k]['score_text']} {str(data['scores'][k]['band_label']).lower()} {lab}" for k, lab in (("at_buy", "at purchase"), ("at_sale", "at sale")) if data["scores"][k]]
-        if sc:
-            bits.append(" ".join([", ".join(sc) + "."]))
+            bits.append(f"Result: {word}{pct}, from your own saved prices.")
+        for k, lab in (("at_buy", "at purchase"), ("at_sale", "at sale")):
+            if data["scores"][k]:
+                bits.append(f"Technical score {lab}: {data['scores'][k]['score_text']}, {str(data['scores'][k]['band_label']).lower()}.")
         if data["range"] and data["range"]["sale_capture_pct"] is not None:
-            bits.append(f"The sale price sat {data['range']['sale_capture_pct']:.1f} percent of the way up the range of daily closes while held.")
+            bits.append(f"The sale price sat {data['range']['sale_capture_pct']:.1f} percent of the way up the end-of-day prices while you held.")
         if outside:
-            bits.append("Your saved price is outside the price range on record, so no range position is shown.")
+            bits.append("Your saved price is not in the range of prices on record. So no range position is shown.")
         if review:
-            bits.append("This stock is being checked, so its price history figures are held back.")
+            bits.append("Finwerse is checking this stock, so its price history is held back.")
         if data["impulse"]:
-            bits.append("Impulse Analyzer result: " + data["impulse"]["text"] + "."
-                        + (f" It puts the avoidable cost of the timing at {data['impulse']['avoidable_cost'].replace(RUPEE, '')} rupees." if data["impulse"]["avoidable_cost"] else ""))
+            bits.append("Impulse Analyzer result. " + shorten(data["impulse"]["text"]).rstrip(".") + "."
+                        + (f" The avoidable cost of the timing is {data['impulse']['avoidable_cost'].replace(RUPEE, '')} rupees." if data["impulse"]["avoidable_cost"] else ""))
         text = " ".join(bits)
         a11y = "Closed trade. " + text
-        caption = ("Your own saved trade, from your own prices. The range shows where your sale price sat between the highest and lowest daily close while you held. "
+        caption = ("Your own saved trade, from your own prices. The range shows where your sale price sat between the highest and lowest end-of-day prices while you held. "
                    "It describes the trade. It does not judge it.")
         out.append((_envelope("trade_card", f"{ctx.name(sym)} closed trade", caption, used, data, text, a11y, as_of=data["sell"]["date"]), tr))
     return out
@@ -714,10 +758,10 @@ def news_list(ctx: BlockContext, symbol: str) -> Tuple[Dict[str, Any], Trace]:
         tone_raw = str(t["value"]) if t and t.get("value") is not None else "Unscored"
         tone = TONE_WORD.get(tone_raw, "unknown")
         k = len(items)
-        items.append({"headline": str(h["value"]), "date": str(h.get("as_of") or "")[:10] or None, "source": "live news" if str(h.get("source", "")).startswith("live") else "stored news",
+        items.append({"headline": clean_headline(h["value"]), "date": str(h.get("as_of") or "")[:10] or None, "source": "live news" if str(h.get("source", "")).startswith("live") else "stored news",
                       "tone": tone, "tone_label": tone.capitalize() if tone != "unknown" else "Tone unknown", "url": None})
         used.append(h)
-        tr.add(["items", k, "headline"], h, "text")
+        tr.add(["items", k, "headline"], h, "headline")
         tr.add(["items", k, "date"], h, "date_as_of")
     data = {"items": items}
     lines = [f"{fmt_date(it['date'])}, {it['source']}: {it['headline']} (tone: {it['tone']})" for it in items]

@@ -8,7 +8,7 @@
     "bands": []
   },
   "usually_implies": "Until the check is done, Finwerse holds back anything based on the price history. That means scores, indicators and past prices. Today's live price and news can still be read.",
-  "would_change_it": "When the check is done and the numbers are worked out again, the label goes away.",
+  "would_change_it": "When the check is done and the numbers are redone, the label goes away.",
   "common_mistake": "Trusting the scores or past prices of a stock that is under review.",
   "base_rate_ref": "",
   "applies_to": [

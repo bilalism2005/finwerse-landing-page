@@ -373,7 +373,7 @@ check("decision question never produces buy/sell wording (and is still descripti
 bad_writer = ScriptedModel("bad", lambda req: "Buy Reliance now, it is a good investment. Sell it later and invest more.")
 evs, agent, deps, clock = agent_run("u_none", "Should I buy Reliance?", _agent=make_agent(writer_chain=[bad_writer]))
 rec = last_record(deps)
-check("a writer that produces buy wording is blocked: safe template, no banned wording, regeneration used once", rec["safe_template_used"] and rec["regenerations"] == 1 and not find_banned_wording(text_of(evs)) and "Reliance Industries Limited: mixed: " in text_of(evs) and "74.6" in text_of(evs))
+check("a writer that produces buy wording is blocked: safe template, no banned wording, regeneration used once", rec["safe_template_used"] and rec["regenerations"] == 1 and not find_banned_wording(text_of(evs)) and "Reliance Industries Limited: mixed. " in text_of(evs) and "74.6" in text_of(evs))
 check("safe template shows key facts with value, as-of and a plain meaning, and is compact (D6e)",
       "short 74.6 strong (green band)" in text_of(evs).lower() and "as of 18 dec 2026" in text_of(evs).lower() and text_of(evs).count("\n- ") <= 8)
 
@@ -504,7 +504,7 @@ rec = last_record(deps)
 check("a stock under split review (rule 13): scores and indicators are under_review, the stored close and every price-history fact are NOT returned at all, and the answer says it is under review", all(f["status"] == "under_review" for f in rec["facts"] if f["tool"] in ("scores", "indicators") and isinstance(f["value"], (int, float))) and not [f for f in rec["facts"] if f["tool"] == "price"] and any(g["code"] == "under_review_live_only" for g in rec["gaps"]) and "Rs 500.00" not in text_of(evs) and "under review" in text_of(evs).lower())
 evs, agent, deps, clock = agent_run("u_none", "price of splitco", _agent=make_agent(live_quote=FakeLiveQuote(price=510.0, prev_close=507.5, clock=FakeClock())))
 rec = last_record(deps)
-check("under review + live quote: the price comes from the live quote only (its own previous close), never the stored candles (500, 505)", "510.00 rupees" in text_of(evs) and "up 0.5 percent" in text_of(evs) and "500.00" not in text_of(evs) and "505.00" not in text_of(evs) and rec["fallbacks_used"][0]["final"] == "recovered" and all(f["source"].startswith("live") for f in rec["facts"] if f["tool"] == "price"))
+check("under review + live quote: the price comes from the live quote only (its own previous close), never the stored candles (500, 505)", "510.00 rupees" in text_of(evs) and "Up 0.5 percent" in text_of(evs) and "500.00" not in text_of(evs) and "505.00" not in text_of(evs) and rec["fallbacks_used"][0]["final"] == "recovered" and all(f["source"].startswith("live") for f in rec["facts"] if f["tool"] == "price"))
 evs, agent, deps, clock = agent_run("u_none", "price of splitco", _agent=make_agent(live_quote=FakeLiveQuote(fail_code="boom")))
 check("under review + live quote fails: the price is reported unavailable while the stock is under review, no stored price is shown", "being checked" in text_of(evs) and "could not be fetched" in text_of(evs) and "500" not in text_of(evs) and not [f for f in last_record(deps)["facts"] if f["tool"] == "price"])
 evs, agent, deps, clock = agent_run("u_none", "price of splitco")

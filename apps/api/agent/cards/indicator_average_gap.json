@@ -2,7 +2,7 @@
   "card_id": "indicator.average_gap",
   "name": "Gap to its average",
   "kind": "signal",
-  "what_it_is": "This is how far an indicator is from its own average line. For MACD, it is how far the MACD line is from its signal line. It is just a number. It is not a count of days.",
+  "what_it_is": "This shows if an indicator is above or below its own average. For MACD, it compares the MACD line with its signal line. It is only a number. It is not a count of days.",
   "how_to_read": {
     "rounded": false,
     "bands": [
@@ -11,7 +11,7 @@
         "min": null,
         "max": -1e-09,
         "range_text": "below zero",
-        "reading": "Negative: the indicator is below its own average. For MACD, the MACD line is below its signal line. The size shows how far apart they are.",
+        "reading": "Negative: the indicator is below its own average. For MACD, the MACD line is below its signal line. A bigger number means a bigger gap.",
         "plain_reading": "The indicator is below its average. It is weaker than usual."
       },
       {
@@ -19,13 +19,13 @@
         "min": 0,
         "max": null,
         "range_text": "zero or above",
-        "reading": "Positive: the indicator is above its own average. For MACD, the MACD line is above its signal line. The size shows how far apart they are.",
+        "reading": "Positive: the indicator is above its own average. For MACD, the MACD line is above its signal line. A bigger number means a bigger gap.",
         "plain_reading": "The indicator is above its average. It is stronger than usual."
       }
     ]
   },
-  "usually_implies": "A number above zero means the indicator is stronger than its average. A number below zero means it is weaker. When the sign changes, the two lines have crossed.",
-  "would_change_it": "Every new candle moves both lines. The gap gets smaller as the lines come close. It changes sign when they cross.",
+  "usually_implies": "Above zero means the indicator is stronger than its average. Below zero means it is weaker. When it moves to the other side, the two lines have crossed.",
+  "would_change_it": "Every new candle moves both lines. The gap gets smaller when the lines move close. It changes side when they cross.",
   "common_mistake": "Reading the gap as a number of days. It is a distance, not a time.",
   "base_rate_ref": "",
   "applies_to": [
@@ -57,6 +57,6 @@
   "text_origin": "own",
   "language": "en",
   "review_note": "Reviewed and approved by the owner on 2026-12-20. Relabelled 2026-12-20 (D3): the stored crossover fields are value minus average, not days.",
-  "short_meaning": "How far an indicator is from its own average line.",
+  "short_meaning": "Is the line above or below its own average?",
   "reviewed_note": "plain-language rewrite 2026-12-21, owner to review"
 }

@@ -244,7 +244,7 @@ Content to cover, in this order, in plain language:
 2. What to watch: concentration in one sector, a weak holding that is also a large share of the portfolio, or a score close to a band edge.
 3. How the holdings compare across the three timeframes (Short 7-30 days, Medium 1-4 months, Long 4-12 months): say where a holding looks weaker or stronger in one timeframe than in the others.
 
-Meaning of the numbers: scores run from -100 to +100. Below 40 is the red band (weak), 40 to 65 is amber (middling), above 65 is green (strong). Whenever you quote a number, say in the same sentence what it means in plain words. Weights are the share of the portfolio's money in that stock.
+Meaning of the numbers: scores run from -100 to +100. Below 40 is the red band (weak), 40 to 65 is amber (okayish), above 65 is green (strong). Whenever you quote a number, say in the same sentence what it means in plain words. Weights are the share of the portfolio's money in that stock.
 
 Format: a short paragraph, then 2 to 4 short bullet lines starting with "- ", then a short paragraph on timeframes. Under 220 words. No headings, no tables. Do not use the word "bottleneck" more than twice."""
 
@@ -255,7 +255,7 @@ def _band_word(score: Optional[int]) -> str:
     if score < 40:
         return "red band, weak"
     if score <= 65:
-        return "amber band, middling"
+        return "amber band, okayish"
     return "green band, strong"
 
 
@@ -297,7 +297,7 @@ def build_fallback_report(requested: str, by_tf: dict) -> str:
     parts.append(
         f"For the {TIMEFRAME_LABELS[requested]} timeframe the portfolio's overall score is "
         f"{primary.overall_score}, which sits in the {_band_word(primary.overall_score)} range. "
-        "Scores run from -100 to +100; below 40 is red (weak), 40 to 65 is amber (middling) and above 65 is green (strong)."
+        "Scores run from -100 to +100; below 40 is red (weak), 40 to 65 is amber (okayish) and above 65 is green (strong)."
     )
     if scored:
         weakest = scored[: min(3, len(scored))]

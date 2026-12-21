@@ -33,7 +33,7 @@ from .resolver import EntityResolver, Mention, build_index, index_from_rows, nor
 from .schema import Fact, facts_from_dicts, gap
 from .store import ContextStore, InMemoryContextStore, NoopPersister, Persister
 from .tools import TOOL_LABELS, ToolEnv, run_step
-from .verifier import VerifierContext, issue_codes, prose_issues, repair_prose, verify
+from .verifier import VerifierContext, issue_codes, long_sentences, prose_issues, repair_prose, split_semicolons, verify
 from .text_rules import find_banned_wording
 
 logger = logging.getLogger(__name__)
@@ -111,6 +111,7 @@ class AgentState(TypedDict, total=False):
     answer: Optional[Dict[str, Any]]
     answer_payload: Optional[Dict[str, Any]]
     writer_raw: str
+    shorter_note: bool
     # output
     refusal: Optional[Dict[str, Any]]
     terminal_error: Optional[Dict[str, Any]]
@@ -235,7 +236,7 @@ def _fresh_turn() -> Dict[str, Any]:
         "terminal_error": None, "outcome": "", "final_text": "", "trace": [],
         "action_draft": None, "action_answer": None, "action_text": "", "action_outcome": "",
         "trade_ctx": None, "trade_choice": None, "action_prefill": None, "lead_text": "",
-        "depth": "default", "workflow": "", "blocks": [], "block_traces": {}, "blocks_dropped": [], "answer": None, "answer_payload": None, "writer_raw": "",
+        "depth": "default", "workflow": "", "blocks": [], "block_traces": {}, "blocks_dropped": [], "answer": None, "answer_payload": None, "writer_raw": "", "shorter_note": False,
     }
 
 
@@ -386,9 +387,9 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         asks_to_act = bool(act_signal and not discovery and not criteria and not ({"education", "out_of_scope", "action", "trade_review", "ranked_list"} & set(intents)))
         flags = {"guarantee": rr.guarantee, "asks_to_act": asks_to_act, "non_english": rr.non_english, "unresolved_phrases": unresolved,
                  "beyond_12_months": bool(horizon and horizon.beyond_12_months), "topic": rr.topic,
-                 "asks_forecast": bool(rr.asks_forecast) and not discovery and not criteria, "router_source": rr.source,
+                 "asks_forecast": bool(rr.asks_forecast) and router_mod.forecast_cue(message) and not discovery and not criteria, "router_source": rr.source,
                  "router_unavailable": rr.unavailable_reason}
-        if discovery and rr.criteria_text.strip():
+        if discovery and rr.criteria_text.strip() and router_mod.parse_horizon(rr.criteria_text, []) is None:       # 'short term' is a period, not a filter
             flags["criteria_note"] = templates.criteria_sentence(rr.criteria_text)        # M1: the picks are shown, and the extra wish is named as not filterable
         # D8 (rule 21e): the router MODEL judged this a past-tense trade statement; code reads its details and decides what happens next.
         trade_ctx = None
@@ -1261,6 +1262,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         view = answer_mod.words_view(wf, ctx, stocks, periods_asked)
         notes = [n for n in _notes(state, resolver) if not n.startswith(("These are facts about the user's own closed", "For a trade where", "Several closed"))]
         notes = [n for n in notes if "closed trades" not in n]
+        if state.get("shorter_note"):
+            notes.append("Your last try had long sentences. Use short sentences: at most 15 words each, one sentence for each period, about 35 words in all.")
         max_words = answer_mod.SUMMARY_MAX_WORDS_DEEP if state.get("depth") == "deep" else answer_mod.SUMMARY_MAX_WORDS
         window = [m for m in state.get("context", {}).get("messages", [])][-config.WRITER_WINDOW_MESSAGES:]
         user_msg = prompts.build_summary_user_message(state["message"], view, state.get("horizon") or {}, notes, state.get("context", {}).get("summary", ""))
@@ -1514,6 +1517,13 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             raw = state.get("writer_raw") or ""
             if raw:       # the model's own words are cleaned BEFORE the fixed sentences are added around them
                 text, repairs = repair_prose(raw, names, strict=True)
+                text = split_semicolons(text)
+                cap = answer_mod.SUMMARY_MAX_WORDS_DEEP if state.get("depth") == "deep" else answer_mod.SUMMARY_MAX_WORDS
+                if (long_sentences(text) or len(text.split()) > cap) and wf in _WRITER_WORKFLOWS and busy_reason != "rate_limited" \
+                        and state.get("regenerations", 0) < config.VERIFIER_MAX_REGENERATIONS and text.strip():
+                    # long sentences or too many words: the single existing regeneration, with a 'shorter sentences' note (never the safe template for length)
+                    return {"regenerations": state.get("regenerations", 0) + 1, "compose_attempt": state.get("compose_attempt", 0) + 1, "compose_failed": False,
+                            "shorter_note": True, "verifier": {"passed": False, "repaired": True, "repairs": repairs, "issue_codes": ["sentence_too_long"]}}
                 text = _decorate_summary(state, text) if text.strip() else ""
             else:
                 text, repairs = state.get("draft", ""), []

@@ -104,6 +104,49 @@ check("context_text: an older message is read as stored", context_text("old text
 ctx = PostgresContextStore(SessionLocal)._load("U1", T)
 check("the context store feeds the router and writer window the summary only: no headline in any message", ctx.messages and all("SECRETHEADLINE" not in m["text"] for m in ctx.messages)
       and any(m["text"] == "Reliance reads weak." for m in ctx.messages))
+
+# --- the role filter and the rolling-summary source, each proven by breaking a copy of the source
+import types  # noqa: E402
+
+UM = str(uuid.uuid4())
+T3 = str(uuid.uuid4())
+s = SessionLocal()
+s.add(models.ChatThread(id=T3, user_id="U1", title="t", entity_memory={}, message_count=0, created_at=now, last_active_at=now))
+s.flush()
+s.add(models.ChatMessage(id=UM, thread_id=T3, user_id="U1", role="user", kind="text", content="x", payload=payload, created_at=now - dt.timedelta(minutes=30)))
+for i in range(8):
+    s.add(models.ChatMessage(id=str(uuid.uuid4()), thread_id=T3, user_id="U1", role="assistant" if i % 2 else "user", kind="text",
+                             content="Plain SECRETHEADLINE block text" if i % 2 else f"question {i}", payload=payload if i % 2 else None, created_at=now - dt.timedelta(minutes=20 - i)))
+s.commit()
+s.close()
+
+
+def role_ok(service):
+    return service.find_chip("U1", T3, UM, "deeper") is None
+
+
+def summary_ok(store):
+    st = store._summary_state("U1", T3)
+    return bool(st.new_messages) and all("SECRETHEADLINE" not in m["text"] for m in st.new_messages) and any(m["text"] == "Reliance reads weak." for m in st.new_messages)
+
+
+def mutated_module(path, old, new):
+    src = open(os.path.join(HERE, path), encoding="utf-8").read()
+    assert old in src, old
+    name = path[:-3].replace("/", ".") + "_mut"
+    mod = types.ModuleType(name)
+    mod.__package__, mod.__file__ = name.rsplit(".", 1)[0], os.path.join(HERE, path)
+    sys.modules[name] = mod
+    exec(compile(src.replace(old, new, 1), mod.__file__, "exec"), mod.__dict__)
+    return mod
+
+
+check("find_chip: a chip on a USER message of the caller's own thread is not found (assistant messages only)", role_ok(svc))
+m1 = mutated_module("services/chat_service.py", 'models.ChatMessage.role == "assistant")).scalar_one_or_none()', "True)).scalar_one_or_none()")
+check("mutation: find_chip stops requiring role == 'assistant' -> the check fails", not role_ok(m1.ChatService(SessionLocal, checkpoints=NoCheckpoints())))
+check("the rolling summary reads the summary prose, never block text or headlines", summary_ok(PostgresContextStore(SessionLocal)))
+m2 = mutated_module("agent/pg_store.py", "context_text(row[2], row[3] if len(row) > 3 else None)", "row[2]")
+check("mutation: the rolling summary reads the raw content -> the check fails", not summary_ok(m2.PostgresContextStore(SessionLocal)))
 print()
 if failures:
     print(f"{len(failures)} FAILED:")

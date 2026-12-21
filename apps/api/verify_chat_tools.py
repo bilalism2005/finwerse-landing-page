@@ -1003,7 +1003,7 @@ lq = FakeLiveQuote(price=24350.5, prev_close=24280.0, clock=FakeClock())
 evs, agent, deps = agent_run("u_none", "how is the market today", live_quote=lq)
 rec = last_rec(deps)
 check("market: the Nifty 50 level from the live quote (requested by the index key), with the date, change and an explanation; no history, so a labelled gap",
-      lq.calls == 1 and "The Nifty 50 is up on the day." in text_of(evs) and "24,350.50 points, up 0.3 percent on the day, as of 19 Dec 2026" in text_of(evs) and any(g["code"] == "nifty_history_not_stored" for g in rec["gaps"])
+      lq.calls == 1 and "The Nifty 50 is up on the day." in text_of(evs) and "24,350.50 points. Up 0.3 percent on the day. As of 19 Dec 2026" in text_of(evs) and any(g["code"] == "nifty_history_not_stored" for g in rec["gaps"])
       and "does not store Nifty 50 history" in text_of(evs) and rec["outcome"] == "partial")
 check("market: facts carry the level, previous close and change with source live:angel_one", {f["field"] for f in rec["facts"] if f["tool"] == "market"} == {"level", "prev_close", "change_pct"} and all(f["source"] == "live:angel_one" for f in rec["facts"] if f["tool"] == "market"))
 evs, agent, deps = agent_run("u_none", "how is the market today", live_quote=FakeLiveQuote(fail_code="circuit_open"))

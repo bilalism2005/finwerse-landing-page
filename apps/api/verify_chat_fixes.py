@@ -252,7 +252,7 @@ sale_ids = [f["id"] for f in rec["facts"] if f["tool"] == "trade_facts" and f["f
 check("7 closed trades: only the 5 most recent, newest sale first, each tagged A-E; no choice list", choices_count(evs) == 0 and len(sale_ids) == 5 == config.TRADE_REVIEW_MAX_TRADES
       and [i.split(".")[-1] for i in sale_ids] == list("ABCDE") and [i.split(".")[1] for i in sale_ids] == ["RELIANCE", "ETERNAL", "HDFCBANK", "MRF", "SBIN"])
 check("v3: the review is five trade cards, one per trade, with a chip to analyse another trade (no writer)", not any(m.get("role") == "writer" for m in rec["models"]) and "Analyse another trade" in text_of(evs))
-check("... all are profits, so no Impulse Analyzer run; the compact review reads one card per trade", not any(f["tool"] == "impulse" for f in rec["facts"]) and text_of(evs).count(" shares: bought on ") + text_of(evs).count(" share: bought on ") == 5)
+check("... all are profits, so no Impulse Analyzer run; the compact review reads one card per trade", not any(f["tool"] == "impulse" for f in rec["facts"]) and text_of(evs).count("You bought on ") == 5)
 evs = turn(agent, "u_many", "review my sbi trade", "t-tr3b")
 check("a named stock narrows the review to that stock's trade (one trade: full, untagged)", [f["symbol"] for f in last(deps)["facts"] if f["tool"] == "trade_facts" and f["field"] == "sale_date"] == ["SBIN"])
 evs = turn(agent, "u_mix", "review my trades", "t-tr4")
@@ -453,7 +453,7 @@ exp = fake_close(WORLD["ETERNAL"], date(2026, 12, 18))
 check("... after the quantity the price comes from the raw close of 18 Dec 2026 (looked up for ETERNAL on that date), and the card is ready",
       isinstance(res, Ready) and CALLS[-1] == ("ETERNAL", date(2026, 12, 18)) and res.params["sold_price"] == exp and res.params["sold_date"] == "2026-12-18")
 check("... the card tags the price 'Closing price on 18 Dec 2026' and says the price is the market close, not split-adjusted; the user still must confirm",
-      f"(Closing price on 18 Dec 2026)" in field(res, "Sale price per share") and "closing price on 18 Dec 2026" in res.summary and "Nothing changes until you confirm" in res.summary and "not adjusted for splits" in res.summary
+      f"(Closing price on 18 Dec 2026)" in field(res, "Sale price per share") and "closing price on 18 Dec 2026" in res.summary and "Nothing changes until you confirm" in res.summary and "not changed for splits" in res.summary
       and field(res, "Price source").startswith("The price is the closing price on 18 Dec 2026") and "Closing price on" in field(res, "Sale price per share"))
 check("... no banned wording in the card (the strict any-form check)", not find_banned_any_form(res.summary) and not any(find_banned_any_form(f["value"]) for f in res.fields))
 for phrase in ("at the day close", "at the closing price", "at whatever it closed at", "at the end of day price", "at day end price", "closed at the close", "at eod price"):
@@ -498,7 +498,7 @@ res, draft = planner().start("sell 100 zomato at the closing price on 19 dec 202
 ready = res if isinstance(res, Ready) else None
 res2 = ready or planner().answer(draft, "100", None)[0]
 check("Saturday 19 Dec: the Friday 18 Dec close is used, the card says which day and why", isinstance(res2, Ready) and res2.params["sold_price"] == exp and res2.params["sold_date"] == "2026-12-19"
-      and "Closing price on 18 Dec 2026" in field(res2, "Sale price per share") and "no closing price stored for 19 Dec 2026" in res2.summary and "last trading day before it, 18 Dec 2026" in res2.summary)
+      and "Closing price on 18 Dec 2026" in field(res2, "Sale price per share") and "no closing price saved for 19 Dec 2026" in res2.summary and "last trading day before it, 18 Dec 2026" in res2.summary)
 nothing = lambda s, d: None
 res, draft = planner(close=nothing).start("I sold 100 zomato at the day close on 18 dec 2026")
 check("no close found: said plainly, no price filled, a number is asked for", isinstance(res, Ask) and res.slot == "sold_price" and "could not find a closing price for Eternal Limited on or before 18 Dec 2026" in res.prompt and "sold_price" not in draft["p"])

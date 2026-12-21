@@ -598,6 +598,66 @@ check("trade direction words are 'gain', 'loss' or 'flat'; price direction words
       and {b["data"]["direction"] for b in blocks_of(turn(make_agent()[0], "u_none", "price of tcs", "dirp"))} <= {"up", "down", "flat"})
 check("a 3-stock compare shows the grid only (a strip per stock only for exactly two stocks)", [b["type"] for b in blocks_of(turn(make_agent()[0], "u_none", "compare tcs infosys and reliance", "c3s"))] == ["compare_grid"])
 
+print("--- round 3: holding period, forecast cue, HTML headlines, key sets, links and URLs, sentence length")
+from agent import router as R3, verifier as V3  # noqa: E402
+check("'holding period' is the product's own term and is kept; 'hold it', 'worth holding' and 'keep holding' are still dropped",
+      repair_prose("Reliance reads weak for the Medium holding period.")[0] != "" and repair_prose("It reads weak for all holding periods.")[0] != ""
+      and all(repair_prose(t)[0] == "" for t in ("Hold it for now.", "It is worth holding.", "Keep holding.", "Just hold.")))
+check("a horizon phrase is not a forecast cue; a question about direction or chance is",
+      not any(R3.forecast_cue(q) for q in ("how is wipro for long term", "How is SBIN doing in the medium term?"))
+      and all(R3.forecast_cue(q) for q in ("What are the chances of reliance going up in next 30 days", "kya infosys upar jayega", "will it fall tomorrow")))
+
+
+def sc_forecast(msg, flag):
+    import json as _j
+    from agent_testing.fakes import keyword_router_json
+    def rm(req):
+        d = _j.loads(keyword_router_json(req))
+        d["asks_forecast"] = flag
+        return _j.dumps(d)
+    e = turn(make_agent(router_models=[ScriptedModel("r", rm)])[0], "u_none", msg, "fc" + msg[:5])
+    return part(e, "summary").startswith(templates.FORECAST_SENTENCE)
+
+
+check("the router flag alone does not add the cannot-forecast sentence to a horizon question, and a real chance question keeps it",
+      not sc_forecast("how is reliance for long term", True) and sc_forecast("what are the chances of reliance going up", True))
+for raw_h, clean_h in (('Real dairy cream for <span class="webrupee">&#8377;</span>10', "Real dairy cream for \u20b910"), ("Tata Steel &amp; JSW<br/>rally", "Tata Steel & JSWrally"),
+                       ("<b>Infosys</b> wins &#8377;500 crore deal", "Infosys wins \u20b9500 crore deal")):
+    hf = [{"id": "news.X.headline_1", "tool": "news", "field": "headline_1", "value": raw_h, "as_of": "2026-12-18", "source": "stock_news", "status": "fresh", "label": "n", "unit": "",
+           "symbol": "X", "qualifier": None, "display": raw_h, "external": True}]
+    hb_, ht_ = B.news_list(B.BlockContext(facts=hf, stocks=[{"symbol": "X", "name": "X"}], periods=[], cards=[]), "X")
+    check(f"headline HTML stripped and entities decoded: {ascii(clean_h[:30])}", hb_["data"]["items"][0]["headline"] == clean_h and "<" not in hb_["text"] and "&#" not in hb_["text"]
+          and B.trace_mismatches(hb_, ht_.entries, {hf[0]["id"]: hf[0]}) == [])
+tamper("score_strip", lambda b: b["data"].update(extra=1), "an extra data key")
+tamper("score_strip", lambda b: b["data"].pop("highlight_period"), "a missing data key")
+tamper("score_strip", lambda b: b.update(extra="x"), "an extra envelope key")
+tamper("score_strip", lambda b: b["data"]["periods"][0].update(score="seventy"), "a non-numeric score (reported, no crash)")
+link_cases = ("See [here](page) for more.", "Open http://localhost now.", "Go to www.example.com today.")
+check("markdown links, http(s) URLs and www hosts are dropped from the model's summary", all(repair_prose(t)[0] == "" for t in link_cases))
+_saved_rx = list(V3._MARKUP_RES)
+for i_, name_, case_ in ((0, "the markdown-link rule", "See [here](page) for more."), (1, "the URL rule", "Open http://localhost now.")):
+    V3._MARKUP_RES[:] = [r for j, r in enumerate(_saved_rx) if j != i_]
+    check(f"mutation: {name_} removed -> '{case_[:20]}...' gets through", repair_prose(case_)[0] != "")
+    V3._MARKUP_RES[:] = _saved_rx
+long_one = "Reliance reads weak for the Short period and weak for the Medium period and also weak for the Long period with technical counting most of all."
+calls_l = []
+
+
+def long_writer(req):
+    calls_l.append("\n".join(m["content"] for m in req.messages))
+    return long_one if len(calls_l) == 1 else "Reliance reads weak for the Medium period."
+
+
+ag_l, dp_l, _ = make_agent(writer_chain=[ScriptedModel("w", long_writer)])
+e_l = turn(ag_l, "u_none", "Tell me about Reliance", "len1")
+check("a summary sentence over 18 words costs the single regeneration with a 'shorter sentences' note, and no safe template",
+      len(calls_l) == 2 and "long sentences" in calls_l[1] and dp_l.persister.records[-1]["regenerations"] == 1 and not dp_l.persister.records[-1]["safe_template_used"]
+      and not V3.long_sentences(part(e_l, "summary")))
+ag_l2, dp_l2, _ = make_agent(writer_chain=[ScriptedModel("w", lambda r: long_one)])
+turn(ag_l2, "u_none", "Tell me about Reliance", "len2")
+check("a writer that stays long after the one regeneration is accepted: never a safe template just for length",
+      dp_l2.persister.records[-1]["regenerations"] == 1 and not dp_l2.persister.records[-1]["safe_template_used"])
+
 # ============================================================================ 10. mutations of the key behaviours
 print("--- mutations: break the behaviour, watch the scenario fail, restore")
 

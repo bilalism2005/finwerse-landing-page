@@ -547,7 +547,7 @@ class ActionPlanner:
             if value is None or not float(value).is_integer() or value <= 0:
                 return "Please give the number of shares as a whole number above zero."
             if held and int(value) > held["quantity"]:
-                return f"You have {fmt_shares(held['quantity'])} of {self.name(held['symbol'])} recorded, so a sale of {fmt_shares(int(value))} cannot be recorded."
+                return f"You have {fmt_shares(held['quantity'])} of {self.name(held['symbol'])} saved. A sale of {fmt_shares(int(value))} is too big."
             if draft.get("type") == CLOSED_TRADE and p.get("quantity") and int(value) > p["quantity"]:
                 return (f"The sale cannot be larger than the purchase of {fmt_shares(p['quantity'])}. "
                         f"Please give a number of shares up to {p['quantity']:,}.")
@@ -744,7 +744,7 @@ class ActionPlanner:
         opts = [{"id": k, "label": ACTION_TITLES[k]} for k in ACTION_TYPES]
         draft["asked"], draft["offered_opts"] = "type", opts
         draft["offered"] = [o["id"] for o in opts]
-        return Ask("type", "What would you like to change? I can save, edit or remove a holding, record a sale, or create, edit or delete an alert.", "option", opts, False)
+        return Ask("type", "What would you like to change? I can add, edit or remove a holding. I can record a sale. I can add, edit or remove an alert.", "option", opts, False)
 
     def _ask(self, draft: Dict[str, Any], slot: str, prompt: str, kind: str = "option", options: Optional[List[Dict[str, str]]] = None, free: bool = True) -> Ask:
         note = draft.get("note") or ""
@@ -772,7 +772,7 @@ class ActionPlanner:
             return self._ask_symbol(draft)
         if t in ("edit_holding", "remove_holding", "record_sale"):
             if not self.held:
-                return Reply("You have no holdings saved in Finwerse yet, so there is nothing to change.", "declined", "no_holdings")
+                return Reply("You have no holdings saved yet, so there is nothing to change.", "declined", "no_holdings")
             if not p.get("holding_id"):
                 self._pick_holding_if_clear(draft)
             if not p.get("holding_id"):
@@ -794,7 +794,7 @@ class ActionPlanner:
             for slot, prompt in order:
                 if slot not in p:
                     if slot == "intended_holding_period":
-                        return self._ask(draft, slot, "Which holding period did you intend: Short (7-30 days), Medium (1-4 months) or Long (4-12 months)?", "option", self._options_for(slot), True)
+                        return self._ask(draft, slot, "How long do you plan to hold it? Short is 7-30 days. Medium is 1-4 months. Long is 4-12 months.", "option", self._options_for(slot), True)
                     return self._ask(draft, slot, prompt, "option", [], True)
             return self._ready(draft)
         if t == "record_sale":
@@ -841,9 +841,9 @@ class ActionPlanner:
             if "score_type" not in p:
                 return self._ask(draft, "score_type", "Which score should the alert watch?", "option", self._options_for("score_type"), True)
             if "timeframe" not in p:
-                return self._ask(draft, "timeframe", "For which holding period: Short (7-30 days), Medium (1-4 months) or Long (4-12 months)?", "option", self._options_for("timeframe"), True)
+                return self._ask(draft, "timeframe", "For which time period? Short is 7-30 days. Medium is 1-4 months. Long is 4-12 months.", "option", self._options_for("timeframe"), True)
             if "direction" not in p:
-                return self._ask(draft, "direction", "Should it trigger when the score goes above or below the threshold?", "option", self._options_for("direction"), True)
+                return self._ask(draft, "direction", "Should it go off when the score goes above or below your number?", "option", self._options_for("direction"), True)
             if "threshold_value" not in p:
                 return self._ask(draft, "threshold_value", "At what score? Scores run from -100 to 100.", "option", [], True)
             return self._ready(draft)
@@ -856,14 +856,14 @@ class ActionPlanner:
             if t == "edit_alert":
                 a = self._alert(p["alert_id"])
                 if a is not None and a.get("status", "active") != "active":
-                    return Reply("That alert has already fired, and a fired alert is not changed. You can create a new alert instead.", "declined", "alert_triggered")
+                    return Reply("That alert has already gone off, so it cannot be changed. You can make a new alert instead.", "declined", "alert_triggered")
                 if not p.get("changes"):
                     if not draft.get("edit_field"):
                         opts = [{"id": "threshold_value", "label": "Threshold"}, {"id": "direction", "label": "Direction"}, {"id": "timeframe", "label": "Holding period"}, {"id": "score_type", "label": "Score"}]
                         return self._ask(draft, "edit_field", "What would you like to change?", "option", opts, True)
                     return self._ask_edit_value(draft)
             return self._ready(draft)
-        return Reply("I could not work out what to change, so I have not changed anything.", "declined", "unknown")
+        return Reply("I did not understand what to change, so I have not changed anything.", "declined", "unknown")
 
     def _fill_close_price(self, draft: Dict[str, Any]) -> Optional[Ask]:
         """Rule 21d (D5): fill `sold_price` from the raw daily close on the sale date, or the last trading day on or before it.
@@ -1040,9 +1040,9 @@ class ActionPlanner:
         ]
         if rest > 0:
             fields.append({"label": "Shares staying in your holdings", "value": f"{fmt_shares(rest)}, saved as a held position"})
-        body = (f"{fmt_shares(q)} of {nm}, purchased on {fmt_date(bought)} at {fmt_money(p['avg_price'])} each, and a sale of {fmt_shares(sq)} of them on {fmt_date(sold)} "
-                f"at {fmt_money(p['sold_price'])} each, {gain_text}, {_period_word(period)} holding period"
-                + (f"; the other {fmt_shares(rest)} stay in your holdings as a held position" if rest > 0 else ""))
+        body = (f"{fmt_shares(q)} of {nm}. Purchased on {fmt_date(bought)} at {fmt_money(p['avg_price'])} each. Sale of {fmt_shares(sq)} of them on {fmt_date(sold)} "
+                f"at {fmt_money(p['sold_price'])} each. Result: {gain_text}. {_period_word(period)} holding period"
+                + (f". The other {fmt_shares(rest)} stay in your holdings" if rest > 0 else ""))
         for label, src, what in (("Purchase price source", buy_src, "purchase price"), ("Sale price source", sale_src, "sale price")):
             if src:
                 note = self._close_note(src, what)
@@ -1050,14 +1050,14 @@ class ActionPlanner:
                 fields.append({"label": label, "value": note})
         note_txt = ""
         if self._under_review(sym):
-            note_txt = " This stock is currently under review, so Finwerse is holding back its scores and price history; this change only updates your own records."
+            note_txt = " This stock is under review, so its scores are held back. This change only updates your own records."
         basis = "These are the details you gave."
-        summary = f"{ACTION_TITLES[CLOSED_TRADE]}: {body}. {basis} Saving it adds the purchase and the sale together, or nothing at all. Nothing changes until you confirm." + note_txt
+        summary = f"{ACTION_TITLES[CLOSED_TRADE]}: {body}. {basis} It saves the purchase and the sale together, or nothing at all. Nothing changes until you confirm." + note_txt
         fields.append({"label": "Note", "value": f"{basis} Nothing changes until you confirm."})
         protected = self.protected() + [nm]
         text = clean_text(summary, protected)
         if text is None or any(clean_text(f["value"], protected) is None for f in fields):
-            return Reply("I could not prepare that change safely, so I have not changed anything.", "declined", "wording")
+            return Reply("I could not get that change ready, so I have not changed anything.", "declined", "wording")
         return Ready("record_sale", params, text, fields, then_analyse=bool(draft.get("analyse_after")))
 
     def _ask_edit_value(self, draft: Dict[str, Any]) -> Ask:
@@ -1088,7 +1088,7 @@ class ActionPlanner:
         if t == "add_holding":
             params = {"stock_symbol": sym, "display_name": nm, "quantity": p["quantity"], "avg_price": p["avg_price"], "purchase_date": p["purchase_date"],
                       "intended_holding_period": p["intended_holding_period"]}
-            body = (f"{fmt_shares(p['quantity'])} of {nm} at {fmt_money(p['avg_price'])} each, purchased on {fmt_date(date.fromisoformat(p['purchase_date']))}, "
+            body = (f"{fmt_shares(p['quantity'])} of {nm} at {fmt_money(p['avg_price'])} each. Purchased on {fmt_date(date.fromisoformat(p['purchase_date']))}. "
                     f"{_period_word(p['intended_holding_period'])} holding period")
             fields += [{"label": "Stock", "value": f"{nm} ({sym})"}, {"label": "Quantity", "value": fmt_shares(p["quantity"])},
                        {"label": "Purchase price per share", "value": fmt_money(p["avg_price"])},
@@ -1164,31 +1164,31 @@ class ActionPlanner:
             body = "your alert (" + (describe_alert(a, self.name) if a else "") + ")"
             fields += [{"label": "Alert", "value": describe_alert(a, self.name) if a else "your alert"}]
         else:
-            return Reply("I could not work out what to change, so I have not changed anything.", "declined", "unknown")
+            return Reply("I did not understand what to change, so I have not changed anything.", "declined", "unknown")
         # A card that shows what is saved in Finwerse (a stored holding) says "Your record"; one made only of the user's own
         # words says "the details you gave".
         stored = t in ("remove_holding", "record_sale")
-        basis = ("Your record: the holding shown is as saved in Finwerse" + ("; the sale details are as you gave them" if t == "record_sale" else "") + "."
+        basis = ("Your record: the holding shown is as saved in Finwerse" + (". The sale details are as you gave them" if t == "record_sale" else "") + "."
                  if stored else "These are the details you gave.")
         note = ""
         if sym and self._under_review(sym):
-            note = (" This stock is currently under review, so Finwerse is holding back its scores and price history; this change only updates your own records.")
+            note = (" This stock is under review, so its scores are held back. This change only updates your own records.")
         summary = (f"{ACTION_TITLES[t]}: {body}. {basis} Nothing changes until you confirm." + note)
         fields.append({"label": "Note", "value": f"{basis} Nothing changes until you confirm."})
         text = clean_text(summary, self.protected() + ([nm] if nm else []))
         if text is None:
-            return Reply("I could not prepare that change safely, so I have not changed anything.", "declined", "wording")
+            return Reply("I could not get that change ready, so I have not changed anything.", "declined", "wording")
         for f in fields:
             if clean_text(f["value"], self.protected() + ([nm] if nm else [])) is None:
-                return Reply("I could not prepare that change safely, so I have not changed anything.", "declined", "wording")
+                return Reply("I could not get that change ready, so I have not changed anything.", "declined", "wording")
         return Ready(t, params, text, fields, then_analyse=bool(draft.get("analyse_after")) and t == "record_sale")
 
     def _close_note(self, src: Dict[str, Any], what: str = "price") -> str:
         used, asked = date.fromisoformat(src["date"]), date.fromisoformat(src["asked_date"])
-        note = f"The {what} is the closing price on {fmt_date(used)}, as the market traded, not adjusted for splits."
+        note = f"The {what} is the closing price on {fmt_date(used)}. It is the price as traded, not changed for splits."
         if used != asked:
-            note += (f" There is no closing price stored for {fmt_date(asked)} (a weekend, a market holiday or a missing day), "
-                     f"so this is the last trading day before it, {fmt_date(used)}.")
+            note += (f" There is no closing price saved for {fmt_date(asked)}. It may be a weekend or a holiday. "
+                     f"So this uses the last trading day before it, {fmt_date(used)}.")
         return note
 
     def _under_review(self, symbol: str) -> bool:
@@ -1210,8 +1210,8 @@ def clean_text(text: str, protected: Sequence[str] = ()) -> Optional[str]:
 def result_sentence(action_type: str, params: Dict[str, Any], result: Dict[str, Any]) -> str:
     nm = params.get("display_name") or params.get("stock_symbol") or "your stock"
     if action_type == "record_sale" and params.get("closed_trade"):
-        s = (f"Done. I saved your closed trade in {nm}: {fmt_shares(params['sold_quantity'])} from the purchase on {fmt_date(date.fromisoformat(params['purchase_date']))} "
-             f"at {fmt_money(params['avg_price'])}, closed with a sale on {fmt_date(date.fromisoformat(params['sold_date']))} at {fmt_money(params['sold_price'])}.")
+        s = (f"Done. I saved your closed trade in {nm}. {fmt_shares(params['sold_quantity'])} purchased on {fmt_date(date.fromisoformat(params['purchase_date']))} "
+             f"at {fmt_money(params['avg_price'])}. Closed with a sale on {fmt_date(date.fromisoformat(params['sold_date']))} at {fmt_money(params['sold_price'])}.")
         if result.get("remaining_quantity"):
             s += f" The other {fmt_shares(result['remaining_quantity'])} stay in your holdings."
         return s
