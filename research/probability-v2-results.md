@@ -1,0 +1,94 @@
+# Probability scores, version 2 results (2026-12-22)
+
+Method: `research/probability-methodology-review.md`. In short, the model learns "will this stock do better than the day's
+middle stock" from inputs ranked among all stocks of the same day. It is tested on 7 years (2015-2021), each learning
+only from earlier finished cases; 2022 onwards stays sealed. 1,175 stocks, survivors only. Every attempt is in
+`research/training-ledger.jsonl`; frozen models are in `research/training-registry.jsonl`.
+
+Measures, in plain words:
+- **Rank IC:** how well the score's order matches what stocks did next among the stocks of that day (0 = no link,
+  1 = perfect; signals professionals use are usually about 0.02-0.06).
+- **Top minus bottom:** the average return after costs of the top fifth by score minus the bottom fifth, per trade.
+- **Accuracy:** right or wrong on "does better than most stocks" against plain guessing (50%).
+- **Off by:** when the shown chance says X in 100, how far the real share was, on average (calibration).
+
+## 1. Each strategy family alone (beats most stocks)
+
+| Family | IC 15 days (years above zero) | IC 60 days | Top minus bottom, 60 days |
+|---|---|---|---|
+| Trend strength | 0.056 (7/7) | 0.055 (7/7) | +2.7% |
+| Crossovers (MACD, RSI, CCI; day, week, month) | 0.054 (7/7) | 0.044 (5/7) | +1.5% |
+| Volatility | 0.054 (7/7) | 0.067 (5/7) | +0.3% |
+| 52-week high | 0.052 (7/7) | 0.071 (5/7) | +0.8% |
+| Golden cross | 0.047 (7/7) | 0.056 (6/7) | +2.7% |
+| Momentum | 0.045 (7/7) | 0.059 (6/7) | +3.0% |
+| Breakouts and volume | 0.044 (7/7) | 0.027 (6/7) | +0.1% |
+| Donchian breakouts | 0.035 (7/7) | 0.038 (6/7) | +2.2% |
+| Bounce back | 0.032 (7/7) | 0.036 (7/7) | +2.0% |
+| Chart patterns | 0.029 (7/7) | 0.033 (6/7) | +0.8% |
+| Bollinger squeeze | 0.011 | 0.017 | +0.9% |
+| Candle patterns | 0.003 | 0.002 | 0.0% |
+| Seasonality, market trend | cannot rank stocks on their own | | |
+
+## 2. All inputs in one model
+
+| | 15 days | 60 days |
+|---|---|---|
+| Rank IC (years above zero) | **0.091** (7/7), t = 5.9 | **0.095** (7/7), t = 3.7 |
+| Top minus bottom, per trade after costs | +1.6% | +3.4% |
+| Beats most stocks: accuracy vs guessing, off by | **53.3% vs 50%, 1.3** | 52.9% vs 50%, 2.4 |
+| Same with scrambled answers (luck) | IC 0.009 | IC -0.012 |
+
+The old way of asking (will it rise at all) gives the same ranking skill (IC 0.076 at 15 days) but its chance cannot be
+made reliable, because the whole market's direction decides most of it.
+
+## 3. The deep search (inputs, groups of inputs, settings)
+
+For each test year, the weight of every input was measured on the year before it, groups of inputs that say the same
+thing were tried for removal, and 8 model settings were tried, all inside the training window.
+
+| | Search | All inputs, standard settings | The whole search on scrambled answers |
+|---|---|---|---|
+| Beats most stocks, 15 days, IC | 0.096 (6/6 years) | 0.091 | 0.011 |
+| Beats most stocks, 60 days, IC | 0.087 (6/6) | 0.091-0.095 | -0.000 |
+| Beat Nifty, 15 days, IC | 0.083 (6/6) | 0.074 | |
+| Beat Nifty, 60 days, IC | 0.084 (6/6) | 0.090 | |
+
+The search kept 85-101 of 107 inputs each year and gained little or nothing over simply using all inputs, so the
+simpler model is kept. The heaviest inputs (average weight on the practice years):
+
+- 15 days: volatility (63 and 21 days), the size of the last year's fall, the market's 6-month median move, monthly RSI,
+  daily ADX, the 5-day drop, then chart patterns (cup, triangle), 60-day highs and the distance from the 20-day average.
+- 60 days: volatility (63 days), monthly RSI, distance from the 52-week high, the Nifty's 1-year and 6-month moves,
+  weekly and daily ADX, monthly CCI(60).
+- By family, 15 days: volatility, 52-week high, crossovers, market, bounce, trend, patterns. 60 days: volatility, market,
+  crossovers, 52-week high, trend. Candles, Donchian, seasonality, golden cross and Bollinger carry almost nothing once
+  the others are in.
+
+## 4. One model for all, per stock trend, or per size group (owner asked to test again at the end)
+
+| | IC 15 | Accuracy, off by (15) | IC 60 | Accuracy, off by (60) |
+|---|---|---|---|---|
+| One model for all | 0.091 (t 5.8) | 53.3%, 1.3 | 0.091 (t 3.1) | 52.7%, 2.7 |
+| One per stock trend (bull / bear / sideways) | 0.091 (t 6.3) | 53.1%, **1.0** | 0.086 (t 4.5) | 52.9%, **1.5** |
+| One per size group | 0.086 (t 6.1) | 53.0%, 0.9 | 0.083 (t 3.4) | 52.5%, 1.4 |
+
+Practically a tie on ranking. The per-trend models give a slightly steadier result and a better-calibrated chance at
+60 days; one model for all ranks a little better on average. Both are frozen and go to the final exam side by side.
+
+## 5. The shown "went up X in 100" line (owner's definition: all earlier years, similar score, no trend)
+
+| | 15 days | 60 days |
+|---|---|---|
+| Off by | 4.0 points | 10.5 points |
+| How much one year differs from another (the floor) | 7.0 | 15.6 |
+
+## Frozen candidates (registry, 2026-12-22)
+
+Beats most stocks at 15 and 60 days and beat the Nifty at 15 and 60 days: all inputs, one model for all stocks; plus the
+per-stock-trend versions at 15 and 60 days as alternates. The final exam on the sealed years waits for the owner.
+
+## Limits
+
+Survivors only; no company results, market cap, shareholding or sector history; one model type (gradient-boosted trees);
+the search tried 8 settings, not a full grid.
