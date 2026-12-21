@@ -6,7 +6,7 @@ rule 6). Writes nothing.
 The reference is NSE's own daily index file (ind_close_all_DDMMYYYY.csv): at least 95% of the sampled closes must be
 within 0.01% of it and every one within 0.2%.
 1. Always: the last 120 days fetched from Angel One (15 sampled dates).
-2. Only when nifty_index_candles exists and has rows (after the backfill): 60 sampled stored dates from August 2013
+2. Only when nifty_index_candles exists and has rows (after the backfill): 60 sampled stored dates from 2016
    onward, plus row count, gaps after 2002 and the latest date.
 NIFTYBEES is only a date-alignment sanity check (the ETF does not track the index closely enough to judge the data):
 same-day return correlation above 0.9 and far above the one-day-shifted one, and on the stored rows 20-day returns
@@ -30,7 +30,7 @@ from services import nifty_index as ni
 load_dotenv()
 LIVE_DAYS = 120
 NSE_URL = "https://nsearchives.nseindia.com/content/indices/ind_close_all_{d:%d%m%Y}.csv"
-NSE_FROM = date(2013, 8, 6)     # first date after the older provider hole; the NSE files are read from here
+NSE_FROM = date(2016, 1, 1)     # NSE has no daily file for many dates before this
 CLOSE_TOLERANCE = 0.0001        # 0.01%
 CLOSE_LIMIT = 0.002             # 0.2%
 MIN_SHARE_EXACT = 0.95
@@ -160,7 +160,7 @@ def main() -> int:
         else:
             stored = {d: v[3] for d, v in store.existing(ni.FIRST_DATE - timedelta(days=30), today).items()}
             print(f"nifty_index_candles rows={count} first={min(stored)} last={max(stored)}")
-            check_official(stored, 60, "stored from August 2013")
+            check_official(stored, 60, "stored from 2016")
             xs, ys = returns({d: c for d, c in stored.items() if d >= LONG_FROM}, bees, LONG_DAYS)
             long_corr = _corr(xs, ys) if len(xs) >= 30 else 0.0
             print(f"stored since {LONG_FROM.year}: {LONG_DAYS}-day return correlation={long_corr:.4f}")
