@@ -310,6 +310,83 @@ class UserDevice(Base):
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
 
+# ---------------------------------------------------------------------------------------------
+# Data foundations for the probability models (spec/data.md -> "Data Foundations (2026-12-20)",
+# spec/capabilities/data-foundations-for-models.md). The DDL is MANUAL (apps/api/migrations_manual/
+# 2026-12-21_data_foundations.sql, with row-level security and the revokes create_all() never produces);
+# these classes must declare exactly the same columns.
+# ---------------------------------------------------------------------------------------------
+class NiftyIndexCandle(Base):
+    """Nifty 50 index daily history (price index), Angel One token 99926000. One row per IST trading date."""
+    __tablename__ = "nifty_index_candles"
+    date = Column(Date, primary_key=True)
+    open = Column(Float, nullable=False)
+    high = Column(Float, nullable=False)
+    low = Column(Float, nullable=False)
+    close = Column(Float, nullable=False)
+    volume = Column(Float, nullable=True)       # NULL when the provider gives 0 or nothing (an index has no volume)
+    source = Column(Text, nullable=False, server_default="angel_one")
+    fetched_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint('open > 0 AND low > 0 AND close > 0 AND high >= low', name='nifty_index_candles_chk'),
+    )
+
+
+class StockScoreDaily(Base):
+    """Never-overwritten daily snapshot of all four scores for all three timeframes per stock (what was
+    published after each batch run). Separate from stock_historical_scores (candle-keyed, technical only)."""
+    __tablename__ = "stock_score_daily"
+    stock_symbol = Column(Text, primary_key=True)
+    score_date = Column(Date, primary_key=True)
+    overall_score_short = Column(Float, nullable=True)
+    overall_score_medium = Column(Float, nullable=True)
+    overall_score_long = Column(Float, nullable=True)
+    technical_score_short = Column(Float, nullable=True)
+    technical_score_medium = Column(Float, nullable=True)
+    technical_score_long = Column(Float, nullable=True)
+    safety_score_short = Column(Float, nullable=True)
+    safety_score_medium = Column(Float, nullable=True)
+    safety_score_long = Column(Float, nullable=True)
+    sentiment_score_short = Column(Float, nullable=True)    # NULL = "Not Available" (stock_scores holds text)
+    sentiment_score_medium = Column(Float, nullable=True)
+    sentiment_score_long = Column(Float, nullable=True)
+    data_status = Column(Text, nullable=True)
+    technical_status = Column(Text, nullable=True)
+    scores_computed_at = Column(DateTime(timezone=True), nullable=True)
+    technical_computed_at = Column(DateTime(timezone=True), nullable=True)
+    safety_as_of = Column(Date, nullable=True)
+    scoring_version = Column(Text, nullable=False)
+    batch_run_id = Column(Text, nullable=False)
+    code_commit = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint(
+            " AND ".join(f"COALESCE({s}_score_{tf}, 0) BETWEEN -100 AND 100"
+                         for s in ("overall", "technical", "safety", "sentiment") for tf in ("short", "medium", "long")),
+            name='stock_score_daily_range_chk'),
+        Index('stock_score_daily_date_idx', 'score_date'),
+    )
+
+
+class SymbolListingEvent(Base):
+    """Append-only record of symbols that disappear from NSE's listing (scripts/sync_listing_status.py)."""
+    __tablename__ = "symbol_listing_events"
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    stock_symbol = Column(Text, nullable=False)
+    event_date = Column(Date, nullable=False)
+    event_type = Column(Text, nullable=False)   # not_in_listing | delisted | suspended | symbol_changed
+    source = Column(Text, nullable=False)
+    detail = Column(Text, nullable=True)
+    detected_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint("event_type IN ('not_in_listing','delisted','suspended','symbol_changed')",
+                        name='symbol_listing_events_type_chk'),
+        UniqueConstraint('stock_symbol', 'event_type', 'event_date', name='symbol_listing_events_uq'),
+    )
+
 
 # ---------------------------------------------------------------------------------------------
 # Ask AI rebuild tables (spec/data.md -> "Ask AI rebuild"). The tables already exist in the database,

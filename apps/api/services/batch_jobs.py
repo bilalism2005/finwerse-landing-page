@@ -9,6 +9,7 @@
 The entry scripts (scripts/run_batch_prices_technical.py, run_batch_news_safety.py)
 are thin wrappers; everything testable lives here with injectable dependencies.
 """
+import json
 import logging
 from datetime import datetime, timezone
 
@@ -26,6 +27,34 @@ def _finish_counts(result: dict) -> dict:
                 skipped=result["skipped"], summary=result["summary_json"])
 
 
+def _merge_batch_run_id(summary_json, batch_run_id):
+    """Add `batch_run_id` to the stored BATCH_SUMMARY JSON (data-foundations rule 11). Without a run id (stages not
+    wired in) the summary stays byte-identical to before."""
+    if not batch_run_id:
+        return summary_json
+    try:
+        payload = json.loads(summary_json) if summary_json else {}
+        if not isinstance(payload, dict):
+            return summary_json
+        payload["batch_run_id"] = batch_run_id
+        return json.dumps(payload)
+    except Exception as e:  # noqa: BLE001 - a reporting detail must never fail the run
+        logger.error(f"batch_run_id not added to the batch summary: {type(e).__name__}")
+        return summary_json
+
+
+def _run_stage(stage, *args):
+    """Run a Data Foundations stage callable (nifty_sync / score_snapshot) and return (ran, failed). The stages never
+    raise by design; this guard means even a bug in one cannot fail a stock or the run. `ran` is False when the stage was
+    switched off or skipped, so nothing (not even batch_run_id) is added to the run's records then."""
+    try:
+        outcome = stage(*args)
+        return bool(getattr(outcome, "ran", False)), bool(getattr(outcome, "failed", False))
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Data Foundations stage crashed, batch continues: {type(e).__name__}: {str(e)[:200]}")
+        return True, True
+
+
 def _attach_adjustment(processor, adjustment_factory):
     """Price adjustment (spec/capabilities/price-adjustment.md): build the run context (Job A /
     the single job also sync NSE inside the factory) and hand it to the processor. Runs inside
@@ -37,11 +66,15 @@ def _attach_adjustment(processor, adjustment_factory):
     return ctx
 
 
-def run_prices_technical_job(processor, store, now=None, prices_budget=None, adjustment_factory=None):
+def run_prices_technical_job(processor, store, now=None, prices_budget=None, adjustment_factory=None,
+                             nifty_stage=None, batch_run_id=None):
     """Job A. Returns the processor's result dict (with `adjustment_sync_failed` when an
     adjustment factory was given: the entry script exits non-zero on it AFTER the run has scored
     every stock from the stored actions, rule 24). An uncaught crash marks the row `failed` and
-    re-raises (the script exits non-zero)."""
+    re-raises (the script exits non-zero).
+
+    Data Foundations: `nifty_stage()` (the `nifty_sync` stage) runs once before the stock loop;
+    `result["nifty_sync_failed"]` tells the entry script to exit non-zero at the end. None = not wired."""
     from services.batch_processor import prices_job_time_budget
     now = now or (lambda: datetime.now(timezone.utc))
     budget = prices_budget if prices_budget is not None else prices_job_time_budget()
@@ -50,11 +83,15 @@ def run_prices_technical_job(processor, store, now=None, prices_budget=None, adj
     tracker.start()
     try:
         ctx = _attach_adjustment(processor, adjustment_factory)
+        nifty_ran, nifty_failed = _run_stage(nifty_stage) if nifty_stage is not None else (False, False)
         result = processor.run(job=JOB_PRICES, time_budget=budget, heartbeat=tracker.heartbeat)
     except Exception as e:
         logger.error(f"Job A (prices_technical) crashed: {e}")
         tracker.finish(STATUS_FAILED)
         raise
+    if nifty_ran:
+        result["nifty_sync_failed"] = nifty_failed
+        result["summary_json"] = _merge_batch_run_id(result.get("summary_json"), batch_run_id)
     if ctx is not None:
         from services.adjustment_stage import merge_into_batch_summary
         ctx.finish()
@@ -80,11 +117,16 @@ def drain_ask_ai_queue(processor):
 
 
 def run_news_safety_job(processor, store, post_steps, gc_step=None, now=None, sleep=None,
-                        news_budget=None, max_wait=None, poll_seconds=None, adjustment_factory=None):
+                        news_budget=None, max_wait=None, poll_seconds=None, adjustment_factory=None,
+                        snapshot_stage=None, batch_run_id=None):
     """Job B. `post_steps()` runs alerts then the NSE filings sync; `gc_step()` the
     old-triggered-alerts garbage collection (always attempted, as in run_daily_batch).
     Returns the processor's result dict. The row becomes terminal only after the post
-    steps finish; any crash marks it `failed` and re-raises (the script exits non-zero)."""
+    steps finish; any crash marks it `failed` and re-raises (the script exits non-zero).
+
+    Data Foundations: `snapshot_stage(run_date, batch_run_id)` (the `score_snapshot` stage) runs after the stock loop
+    and before alerts, filed under the date this run STARTED; `result["score_snapshot_failed"]` tells the entry script
+    to exit non-zero at the end. None = not wired."""
     import time
     from services.batch_processor import news_job_max_wait, news_job_time_budget
     now = now or (lambda: datetime.now(timezone.utc))
@@ -110,6 +152,12 @@ def run_news_safety_job(processor, store, post_steps, gc_step=None, now=None, sl
         result = processor.run(job=JOB_NEWS, time_budget=budget, budget_started_at=started,
                                heartbeat=tracker.heartbeat)
         status = STATUS_TIME_BUDGET if result["time_budget_stopped"] else STATUS_COMPLETED
+
+        snap_ran, snap_failed = (_run_stage(snapshot_stage, run_date, batch_run_id)
+                                 if snapshot_stage is not None else (False, False))
+        if snap_ran:
+            result["score_snapshot_failed"] = snap_failed
+            result["summary_json"] = _merge_batch_run_id(result.get("summary_json"), batch_run_id)
 
         post_steps()  # alerts, then NSE filings (rule 31)
     except Exception as e:

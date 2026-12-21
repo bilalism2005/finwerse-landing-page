@@ -492,6 +492,7 @@ ALTER TABLE nifty_index_candles    ENABLE ROW LEVEL SECURITY;
 ALTER TABLE stock_score_daily      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE symbol_listing_events  ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON nifty_index_candles, stock_score_daily, symbol_listing_events FROM anon, authenticated;
+REVOKE ALL ON SEQUENCE symbol_listing_events_id_seq FROM anon, authenticated;
 ```
 
 **Verification after applying:** query `information_schema.role_table_grants` to confirm no grant to `anon`/`authenticated` on the three tables. **Deployment order:** apply on staging, deploy the code to staging, run `scripts/backfill_nifty_index.py` and the verification; production follows the staging-to-main pull request (DDL first). Until the code is deployed the tables are inert. The DDL above for the probability programme tables is deliberately not written yet (see the summary table above).

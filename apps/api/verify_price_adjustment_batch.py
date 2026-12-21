@@ -26,6 +26,10 @@ from types import SimpleNamespace
 os.environ.setdefault("DATABASE_URL", "postgresql://probe:probe@localhost:5432/probe")
 os.environ["BATCH_TAIL_MODE"] = "on"
 os.environ["BATCH_WORKERS"] = "2"
+# The Data Foundations stages are not under test here and these fakes have no table for them: switched off, so the
+# entry scripts behave as they did (verify_data_foundations.py covers the stages and their exit codes).
+os.environ["NIFTY_SYNC_ENABLED"] = "false"
+os.environ["SCORE_SNAPSHOT_ENABLED"] = "false"
 
 import numpy as np
 import pandas as pd

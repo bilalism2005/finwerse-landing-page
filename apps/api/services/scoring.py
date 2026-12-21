@@ -36,6 +36,12 @@ def macd(close, fast=12, slow=26, signal=9):
     return macd_line, signal_line, histogram
 
 
+# ---- Scoring version (spec/capabilities/data-foundations-for-models.md section 2 rule 11) ----
+# Written into every stock_score_daily row by the score_snapshot stage. Bump it BY HAND whenever a formula, weight,
+# threshold, band or input definition of any score changes (including the first deployment of price adjustment to a
+# database, since the technical series changes meaning for affected stocks). A new constant: no score value changes.
+SCORING_VERSION = "scoring-v1"
+
 # ---- Score weights (named constants; spec/agent.md 15.4) ----
 # These are the weights the scoring code uses. Nothing else in the code base may re-type them: the Ask AI agent
 # (agent/importance.py) imports them to order score rows by their weight in the score. Lifting them out of the functions

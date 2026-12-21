@@ -40,6 +40,7 @@ def run():
     # 2. Run the batch processor
     db = SessionLocal()
     adjustment = None
+    stages_failed = []
     try:
         processor = BatchProcessor(db)
         # Price adjustment: NSE sync, then the run context (spec/capabilities/price-adjustment.md rule 23).
@@ -49,8 +50,17 @@ def run():
         # Ask AI write-back queue (C17): apply the chat's queued news before any stock is scored.
         from services.batch_jobs import drain_ask_ai_queue
         drain_ask_ai_queue(processor)
+        # Data Foundations stages (spec/capabilities/data-foundations-for-models.md). Neither ever raises.
+        from services.nifty_index import ist_today, run_nifty_sync_stage
+        from services.score_snapshot import new_batch_run_id, run_score_snapshot_stage
+        run_date = ist_today()   # the date this run started
+        nifty = run_nifty_sync_stage(processor)
         processor.run()
         adjustment.finish()
+        # LAST in the loop and before alerts.
+        snapshot = run_score_snapshot_stage(db, run_date, new_batch_run_id(), processor=processor)
+        stages_failed = [name for name, outcome in (("NIFTY_SYNC_FAILED", nifty), ("SCORE_SNAPSHOT_FAILED", snapshot))
+                         if outcome.failed]
         
         # 3. Run Alerts Processor immediately after scores are updated
         from services.alerts_processor import AlertsProcessor
@@ -82,6 +92,9 @@ def run():
     if adjustment is not None and adjustment.sync_failed:
         # Everything above scored from the stored actions; fail the cron visibly (rule 24).
         logger.error("Batch finished but CORPORATE_ACTIONS_SYNC_FAILED; exiting non-zero.")
+        sys.exit(1)
+    if stages_failed:
+        logger.error(f"Batch finished but {', '.join(stages_failed)}; exiting non-zero.")
         sys.exit(1)
     logger.info("Batch job complete.")
 

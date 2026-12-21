@@ -66,13 +66,19 @@ def run():
     try:
         processor = BatchProcessor(db)
         from services.adjustment_stage import AdjustmentContext
-        run_news_safety_job(processor, BatchRunStore(SessionLocal), post_steps, gc_step,
-                            adjustment_factory=lambda: AdjustmentContext.load(db))
+        from services.score_snapshot import new_batch_run_id, run_score_snapshot_stage
+        result = run_news_safety_job(
+            processor, BatchRunStore(SessionLocal), post_steps, gc_step,
+            adjustment_factory=lambda: AdjustmentContext.load(db), batch_run_id=new_batch_run_id(),
+            snapshot_stage=lambda run_date, run_id: run_score_snapshot_stage(db, run_date, run_id, processor=processor))
     except Exception as e:
         logger.error(f"Job B (news_safety) failed: {e}")
         sys.exit(1)
     finally:
         db.close()
+    if result.get("score_snapshot_failed"):
+        logger.error("Job B (news_safety) finished but SCORE_SNAPSHOT_FAILED; exiting non-zero.")
+        sys.exit(1)
     logger.info("Job B (news_safety) complete.")
 
 
