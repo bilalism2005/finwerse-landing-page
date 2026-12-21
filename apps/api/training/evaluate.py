@@ -48,11 +48,13 @@ def walk_forward(cases: pd.DataFrame, features: List[str], label: str, horizon: 
         if len(train) > config.MAX_TRAIN_ROWS:
             train = train.sample(config.MAX_TRAIN_ROWS, random_state=seed)
         y = scramble(train, train[y_col], seed) if scrambled else train[y_col]
-        keep = ["sym_id", "date", y_col, f"ret{horizon}"] + [c for c in (f"rise{horizon}", f"fall{horizon}", f"beat{horizon}") if c != y_col]
-        names = {f"rise{horizon}": "out_rise", f"fall{horizon}": "out_fall", f"beat{horizon}": "out_beat"}
+        # inputs that do not exist yet in this window (e.g. a 60-month reading before 2014) are left out of this fold
+        usable = [f for f in features if train[f].notna().mean() > 0.01]
+        keep = ["sym_id", "date", y_col, f"ret{horizon}"] + [c for c in (f"rise{horizon}", f"fall{horizon}", f"beat{horizon}", f"xs{horizon}") if c != y_col]
+        names = {f"rise{horizon}": "out_rise", f"fall{horizon}": "out_fall", f"beat{horizon}": "out_beat", f"xs{horizon}": "out_xs"}
         names.update({y_col: "y", f"ret{horizon}": "ret"})          # the training label is always "y"
         t = test[keep].rename(columns=names).copy()
-        if y_col in (f"rise{horizon}", f"fall{horizon}", f"beat{horizon}"):
+        if y_col in (f"rise{horizon}", f"fall{horizon}", f"beat{horizon}", f"xs{horizon}"):
             t["out_" + label] = t["y"]
         settings = {}
         if tune and model == "trees" and not condition:
@@ -62,7 +64,7 @@ def walk_forward(cases: pd.DataFrame, features: List[str], label: str, horizon: 
                 yv = val_part[y_col].to_numpy()
                 best = None
                 for g in config.TUNE_GRID:
-                    pv = np.clip(make_model(model, seed, **g).fit(fit_part[features], y.loc[fit_part.index]).predict_proba(val_part[features])[:, 1], 1e-6, 1 - 1e-6)
+                    pv = np.clip(make_model(model, seed, **g).fit(fit_part[usable], y.loc[fit_part.index]).predict_proba(val_part[usable])[:, 1], 1e-6, 1 - 1e-6)
                     loss = -(yv * np.log(pv) + (1 - yv) * np.log(1 - pv)).mean()
                     if best is None or loss < best[0]:
                         best = (loss, g)
@@ -78,8 +80,8 @@ def walk_forward(cases: pd.DataFrame, features: List[str], label: str, horizon: 
                     m = make_model(model, seed).fit(train.loc[a, features], y[a])
                     t.loc[b, "p"] = m.predict_proba(test.loc[b, features])[:, 1]
         else:
-            m = make_model(model, seed, **settings).fit(train[features], y)
-            t["p"] = m.predict_proba(test[features])[:, 1]
+            m = make_model(model, seed, **settings).fit(train[usable], y)
+            t["p"] = m.predict_proba(test[usable])[:, 1]
         out.append(t)
     return pd.concat(out) if out else pd.DataFrame(columns=["sym_id", "date", "y", "ret", "p", "base_rate", "year"])
 

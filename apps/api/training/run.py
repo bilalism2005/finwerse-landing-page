@@ -50,7 +50,7 @@ def run_one(cases, ledger, spec, features):
                      scrambled=spec.get("check") == "scrambled", tune=spec.get("tune", False))
     result = measure(t)
     result.update(rank_ic(t, spec["horizon"]))
-    for outcome in ("rise", "fall", "beat"):          # the chance a user would be shown, built from the track record
+    for outcome in ("rise", "fall", "beat", "xs"):          # the chance a user would be shown, built from the track record
         if f"out_{outcome}" in t:
             result[f"shown_{outcome}"] = judge_probability(t, f"out_{outcome}", spec["horizon"])
     if SAVE_DIR:
