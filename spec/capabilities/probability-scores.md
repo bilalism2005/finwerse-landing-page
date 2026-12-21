@@ -195,6 +195,8 @@ The colour band of the score follows the score (rule 21), not the confidence. Ex
 
 58. **The shown up/down line (owner, 2026-12-22).** "In past cases like this, it went up (or down) X times in 100" is the share of ALL earlier, finished cases of stocks whose score fell in the same tenth of the day's ranking, over every year since 2011 (no market-trend condition), for 15 and 60 days alike. On later years it was about 4 points off at 15 days and about 12 at 60 days, against a year-to-year swing of about 7 and 16 (`training/condition_stats.py`, definition B). Market-trend conditioning and separate models per trend are dropped: today's Nifty trend barely predicts the next weeks (rose next 63 in 100 after a bullish trend and 60 after a bearish one, 15 days, 2011-2021). The beat-Nifty and beats-most-stocks lines are the more accurate ones (about 2-3 points off at 15 days).
 
+59. **Harness v2 and its candidates (2026-12-22):** after a method review (`research/probability-methodology-review.md`) the models learn "does better than the day's middle stock" from per-date ranked inputs, tested on 7 years (2015-2021). All inputs in one model: rank IC 0.091 at 15 days and 0.095 at 60 days, above zero in all 7 years; scrambled runs about 0. A nested search over inputs, groups and settings gained little and is not used; per-stock-trend and per-size-group models tie with one model for all and are kept as alternates for the exam (`research/probability-v2-results.md`). Frozen candidates replace those of rule 57. The final exam waits for the owner.
+
 ## Open decisions (for the owner; each has a recommendation)
 | # | Decision | Recommendation |
 |---|---|---|
