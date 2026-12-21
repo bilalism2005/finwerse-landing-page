@@ -12,8 +12,7 @@ directions. training_eligible is false exactly for `etf`. Idempotent: only rows 
 differ are written.
 
 Automatic trust gate: nothing is written, and the exit code is non-zero, if the number of
-proposed ETFs falls outside ETF_COUNT_BAND (a plausibility band around the rough count of
-84-94 of 2,440), if the overrides file is malformed, or if the symbol table cannot be read.
+proposed ETFs falls outside ETF_COUNT_BAND (a plausibility band around the known count), if the overrides file is malformed, or if the symbol table cannot be read.
 --dry-run prints the proposals and writes nothing (it applies the same gate and exit code).
 """
 import argparse
@@ -31,7 +30,7 @@ logger = logging.getLogger(__name__)
 OVERRIDES_PATH = os.path.abspath(
     os.path.join(os.path.dirname(__file__), '..', 'config', 'instrument_overrides.json')
 )
-ETF_COUNT_BAND = (100, 300)     # plausibility band (spec rule 37); 198 measured 2026-12-19 (105 by name pattern + overrides for symbols with no company_name)
+ETF_COUNT_BAND = (100, 450)     # plausibility band (spec rule 37); 339 on 2026-12-21 after adding 141 from NSE's ETF list
 VALID_TYPES = ("equity", "etf", "other")
 
 _ETF_SYMBOL_RE = re.compile(r"(ETF|BEES|IETF)$|.BETA$|LOWVOL|MOMENT")

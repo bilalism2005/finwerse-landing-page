@@ -744,8 +744,8 @@ syms = [(s, None) for s in ordinary] + [(f"E{i}ETF", None) for i in range(150)]
 prop = classify_instruments.propose(syms, {})
 check("override to equity wins over the heuristic", classify_instruments.propose([("NIFTYBETA", None)], {"NIFTYBETA": "equity"})["NIFTYBETA"] == "equity")
 check("override to etf wins over the heuristic", classify_instruments.propose([("HDFCBANK", None)], {"HDFCBANK": "etf"})["HDFCBANK"] == "etf")
-check("proposed ETF count inside 100-300 passes the gate", classify_instruments.check_band(prop) == 150)
-for n in (99, 301):
+check("proposed ETF count inside 100-450 passes the gate", classify_instruments.check_band(prop) == 150)
+for n in (99, 451):
     try:
         classify_instruments.check_band({f"S{i}": "etf" for i in range(n)})
         check(f"{n} proposed ETFs is outside the band and aborts", False)
