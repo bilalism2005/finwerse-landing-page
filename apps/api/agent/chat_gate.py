@@ -12,6 +12,7 @@ graph does not count limits a second time.
 from __future__ import annotations
 
 import hashlib
+import asyncio
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -23,6 +24,9 @@ from .ids import is_uuid, normalise_uuid      # noqa: F401  (is_uuid is re-expor
 from .limiter import Limiter
 
 LOCK_TTL_SECONDS = int(config.TURN_HARD_CAP_SECONDS) + 30
+# The app gives up on a silent response after 45 s, so a retry waits less than that for the first attempt's answer.
+IN_FLIGHT_WAIT_SECONDS = 30.0
+IN_FLIGHT_POLL_SECONDS = 1.0
 
 
 class ChatData(Protocol):
@@ -62,6 +66,7 @@ class ChatGate:
     def __init__(self, data: ChatData, limiter: Limiter, peek: Optional[Callable[[str], Awaitable[Dict[str, Any]]]] = None,
                  clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)):
         self.data, self.limiter, self._peek, self._clock = data, limiter, peek, clock
+        self.in_flight_wait_seconds = IN_FLIGHT_WAIT_SECONDS
 
     # ------------------------------------------------------------------ limits
     def _limit(self, base: int) -> int:
@@ -162,6 +167,8 @@ class ChatGate:
 
         # Replay of an already-answered client message id: free, runs nothing.
         replay = await self.data.find_replay(user_id, client_message_id)
+        if replay is None:
+            replay = await self._await_in_flight(user_id, client_message_id)
         if replay is not None:
             return Admission(True, 200, replay=replay, thread_id=replay.get("thread_id", thread_id or ""))
 
@@ -216,6 +223,26 @@ class ChatGate:
                     await self.limiter.unlock(k, t)
                 return _fail(409, "thread_busy", "This conversation already has an answer in progress. Please wait a moment.")
         return Admission(True, 200, clean_message=clean, thread_id=tid, lock_keys=keys, ip_hash=ip_hash, chip=chip_found)
+
+    async def _await_in_flight(self, user_id: str, client_message_id: str) -> Optional[Dict[str, Any]]:
+        """A retry that arrives while its first attempt is still being answered (the connection dropped mid-answer): wait
+        for that answer and replay it. None when nothing is in flight, or it did not finish in time."""
+        key = f"chat:lock:cmid:{hash_key(user_id + client_message_id)}"
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.in_flight_wait_seconds
+        waited = False
+        while True:
+            token = uuid.uuid4().hex
+            if await self.limiter.lock(key, token, LOCK_TTL_SECONDS):        # free: nothing (or no longer anything) in flight
+                await self.limiter.unlock(key, token)
+                return await self.data.find_replay(user_id, client_message_id) if waited else None
+            if loop.time() >= deadline:
+                return None
+            waited = True
+            await asyncio.sleep(IN_FLIGHT_POLL_SECONDS)
+            replay = await self.data.find_replay(user_id, client_message_id)
+            if replay is not None:
+                return replay
 
     async def release(self, adm: Admission) -> None:
         for key, token in adm.lock_keys.items():

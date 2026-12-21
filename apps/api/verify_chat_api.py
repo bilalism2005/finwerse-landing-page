@@ -317,6 +317,9 @@ check("a client that cannot be built degrades to in-process at half caps, never 
 print("--- gate: identity, input, notice, replay, limits, budget, ownership, busy")
 
 
+from agent import chat_gate  # noqa: E402
+
+
 class MemoryBackend:
     """In-memory stand-in for Postgres with the same contract as PostgresPersister / ChatService reads."""
 
@@ -421,8 +424,31 @@ check("after release the thread is free again", r3.ok)
 run(rig.gate.release(r3))
 cm = uid()
 a1 = admit(rig, cmid=cm)
+rig.gate.in_flight_wait_seconds = 0
 a2 = admit(rig, cmid=cm)
-check("a retry of the same client_message_id while it is in flight is 409", a1.ok and a2.status == 409)
+check("a retry of the same client_message_id while it is in flight is 409 once the wait is over", a1.ok and a2.status == 409)
+
+
+async def retry_during_answer(finish_with_answer):
+    r, c = Rig(), uid()
+    first = await r.gate.admit(U1, "1.2.3.4", "what is the price of TCS", None, c, None)
+
+    async def finish():
+        await asyncio.sleep(0.3)
+        if finish_with_answer:
+            await r.backend.persist({"user_id": U1, "thread_id": first.thread_id, "run_id": uid(), "client_message_id": c,
+                                     "user_message": "what is the price of TCS", "answer": "the answer"})
+        await r.gate.release(first)
+
+    _, second = await asyncio.gather(finish(), r.gate.admit(U1, "1.2.3.4", "what is the price of TCS", None, c, None))
+    return second
+
+
+chat_gate.IN_FLIGHT_POLL_SECONDS = 0.05
+s2 = run(retry_during_answer(True))
+check("a retry during the answer waits for it and replays it", s2.status == 200 and s2.replay is not None and s2.replay["content"] == "the answer")
+s3 = run(retry_during_answer(False))
+check("a retry whose first attempt stored nothing is then admitted to run again", s3.ok and s3.replay is None)
 run(rig.gate.release(a1))
 check("lock expiry is bounded by the hard cap (no lock outlives a crashed run for long)", LOCK_TTL_SECONDS <= 120)
 
@@ -1350,6 +1376,7 @@ rig = Rig()
 rig.backend = cb = CountingBackend()
 cb.accepted[U1] = chat_config.notice_version()
 rig.gate = ChatGate(cb, rig.limiter, peek=rig.agent.peek, clock=rig.clock)
+rig.gate.in_flight_wait_seconds = 0     # the attempts below overlap on purpose; this check is about the cap
 same = uid()
 res = [admit(rig, cmid=same) for _ in range(31)]
 for a_ in res:
