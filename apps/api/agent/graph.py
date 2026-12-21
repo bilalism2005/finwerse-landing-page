@@ -338,6 +338,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             else:
                 unresolved.append(phrase)
         seen = {m.chosen.symbol for m in mentions if m.chosen}
+        # The model says this is about a stock but named none (seen with short tickers after a mistyped turn: "tell me about hal"
+        # after "tell me about half"): an exact hit of the free scan, which never takes an ordinary word, is the stock meant.
+        named_none = bool(not rr.stock_mentions and set(rr.intents) & STOCK_INTENTS and not (rr.uses_my_stock or rr.uses_that_stock)
+                          and not rr.wants_stock_ideas and rr.criteria_request == "none")
         for m in scan:
             if m.chosen and m.chosen.symbol in seen:
                 continue
@@ -348,7 +352,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 # model did not name ("small cap", "beta", "bond") is never a stock. The model-down fallback keeps the stricter scan tiers.
                 typed_ticker = (" " not in m.phrase and len(m.phrase) >= 2 and m.phrase.isupper() and m.kind == "clear"
                                 and bool(m.chosen) and m.chosen.exact)
-                if not typed_ticker:
+                exact_hit = named_none and m.kind == "clear" and bool(m.chosen) and m.chosen.exact
+                if not (typed_ticker or exact_hit):
                     continue
             elif not any(c.exact for c in ([m.chosen] if m.chosen else m.candidates)):
                 continue

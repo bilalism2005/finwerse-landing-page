@@ -754,7 +754,7 @@ check("F8: router._clean_intents keeps only the closed set, once each, in order"
 check("F8: the criteria_text cap is 80 characters", len(_nr({"criteria_text": "z" * 81})["criteria_text"]) == 80 and len(_nr({"criteria_text": "z" * 5000})["criteria_text"]) == 80)
 agent, deps, clock = make_agent(router_models=[scripted_router({"what do you think about tcs": R(["stock_overview"]), "what do you think about TCS": R(["stock_overview"])})])
 evs = turn(agent, "u_none", "what do you think about tcs", "t-f8a")
-check("F8: with the router model up, a stock the model did not name and the user typed in lower case ('tcs') is NOT added by the scan alone (no stock; asks which)", _no_stock(deps, evs, "Tata Consultancy") and len(cards(evs)) == 1)
+check("F8 (changed 2026-12-21): the model says stock question but names none; the exact lower-case ticker ('tcs') is used", last(deps)["stock_symbols"] == ["TCS"])
 evs = turn(agent, "u_none", "what do you think about TCS", "t-f8b")
 check("F8: ... but typed as a ticker in capitals ('TCS') it is", last(deps)["stock_symbols"] == ["TCS"])
 

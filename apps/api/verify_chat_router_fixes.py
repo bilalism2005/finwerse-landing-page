@@ -234,6 +234,14 @@ evs = turn(agent, "u_mix", "Sell my zomato trades at day close of 18 dec 2026", 
 check("a model that labels the instruction 'none' goes straight to the action flow, never the two-button trade card",
       not any(e.event == "choices" and [o["label"] for o in e.data["options"]][:2] == ["Record it in my portfolio", "Analyse this trade"] for e in evs))
 
+# a stock question for which the model named no company: the scan's exact hit is used
+for intents, message, want in ((["stock_overview"], "tell me about tcs", True), (["stock_overview"], "tell me about small cap beta", False),
+                               (["education"], "what is tcs", False), ([], "tcs", False)):
+    agent, deps, clock = make_agent(router_models=[fixed_router(J(intents))], extra_rows=EXTRA)
+    evs = turn(agent, "u_mix", message, f"t-none-{message}")
+    got = "TATA CONSULTANCY" in text_of(evs).upper() or any("TCS" in str(e.data) for e in evs if e.event in ("blocks", "tool_status"))
+    check(f"model named no company, intents {intents}: {message!r} {'uses' if want else 'does not use'} the scan hit", got == want)
+
 print()
 if failures:
     print(f"{len(failures)} FAILED:")
