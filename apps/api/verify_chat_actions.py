@@ -516,10 +516,20 @@ try:
     check("a bad token is refused", False)
 except ActionRequestError as e:
     check("a bad token is 410 pending_expired and nothing runs", e.status == 410 and e.code == "pending_expired" and row.status == "proposed" and len(w.holdings()) == 3)
+# a replayed card (the first stream was lost) gets a fresh token; only its owner, only while the action is open
+fresh = w.service.reissue_token(U1, aid)
+check("a replayed confirm card gets a new token and another user gets none", bool(fresh) and fresh != tok and w.service.reissue_token(U2, aid) is None)
+try:
+    w.service.decide(U1, w.thread, pid, aid, tok, "confirm", "tapped")
+    check("the earlier token stops working", False)
+except ActionRequestError as e:
+    check("the earlier token stops working", e.status == 410 and row.status == "proposed")
+tok = fresh
 d1 = w.service.decide(U1, w.thread, pid, aid, tok, "confirm", "tapped")
 check("a correct tap executes through the shared service: one new TCS holding, status executed, confirmed_via tapped, executed_at set",
       d1.status == "executed" and len(w.holdings()) == 4 and row.status == "executed" and row.confirmed_via == "tapped" and row.executed_at is not None and row.result["holding_id"]
       and "saved your holding of 3 shares of Tata Consultancy Services Limited" in d1.text)
+check("an executed action gets no new token", w.service.reissue_token(U1, aid) is None)
 d2 = w.service.decide(U1, w.thread, pid, aid, tok, "confirm", "tapped")
 check("a second tap returns the STORED result and executes nothing (idempotent)", d2.replay and d2.text == d1.text and len(w.holdings()) == 4)
 try:

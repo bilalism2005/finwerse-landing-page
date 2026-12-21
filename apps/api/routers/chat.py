@@ -220,7 +220,10 @@ async def stream(request: Request, user_id: str = Depends(auth.get_current_user)
         return _json(adm.status, adm.body, adm.headers)
 
     try:
-        handle: TurnHandle = rt.replay(adm.replay, blocks_v) if adm.replay is not None else \
+        replay = adm.replay
+        if replay is not None and replay.get("kind") == "confirm" and (replay.get("payload") or {}).get("action_id") and getattr(rt, "actions", None) is not None:
+            replay = {**replay, "token": await asyncio.to_thread(rt.actions.reissue_token, user_id, replay["payload"]["action_id"])}
+        handle: TurnHandle = rt.replay(replay, blocks_v) if replay is not None else \
             await rt.start(adm, user_id, adm.clean_message if resume is None else None, client_message_id, resume, thread_id is not None, blocks_v)
     except Exception as e:   # noqa: BLE001
         logger.error("could not start the turn: %s", type(e).__name__)

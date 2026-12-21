@@ -1028,15 +1028,15 @@ class ActionPlanner:
                   "sold_quantity": sq, "sold_price": p["sold_price"], "sold_date": p["sold_date"], "intended_holding_period": period}
         buy_src, sale_src = p.get("buy_price_source"), p.get("price_source")
         fields: List[Dict[str, str]] = [
-            {"label": "Change", "value": ACTION_TITLES[CLOSED_TRADE]}, {"label": "Stock", "value": f"{nm} ({sym})"},
-            {"label": "Shares in the purchase", "value": fmt_shares(q)},
-            {"label": "Purchase price per share", "value": fmt_money(p["avg_price"]) + (f" (Closing price on {fmt_date(date.fromisoformat(buy_src['date']))})" if buy_src else "")},
-            {"label": "Purchase date", "value": fmt_date(bought)},
+            {"label": "What happens", "value": ACTION_TITLES[CLOSED_TRADE]}, {"label": "Stock", "value": f"{nm} ({sym})"},
+            {"label": "Shares you got", "value": fmt_shares(q)},
+            {"label": "Price you paid per share", "value": fmt_money(p["avg_price"]) + (f" (Closing price on {fmt_date(date.fromisoformat(buy_src['date']))})" if buy_src else "")},
+            {"label": "Date you got them", "value": fmt_date(bought)},
             {"label": "Shares in the sale", "value": fmt_shares(sq)},
-            {"label": "Sale price per share", "value": fmt_money(p["sold_price"]) + (f" (Closing price on {fmt_date(date.fromisoformat(sale_src['date']))})" if sale_src else "")},
-            {"label": "Sale date", "value": fmt_date(sold)},
-            {"label": "Result of the sale", "value": gain_text},
-            {"label": "Holding period", "value": f"{_period_word(period)}, {days:,} day{'' if days == 1 else 's'} held"},
+            {"label": "Price you got per share", "value": fmt_money(p["sold_price"]) + (f" (Closing price on {fmt_date(date.fromisoformat(sale_src['date']))})" if sale_src else "")},
+            {"label": "Date of the sale", "value": fmt_date(sold)},
+            {"label": "Your gain or loss", "value": gain_text},
+            {"label": "How long you kept it", "value": f"{_period_word(period)}, {days:,} day{'' if days == 1 else 's'} held"},
         ]
         if rest > 0:
             fields.append({"label": "Shares staying in your holdings", "value": f"{fmt_shares(rest)}, saved as a held position"})
@@ -1082,7 +1082,7 @@ class ActionPlanner:
         if t == CLOSED_TRADE:
             return self._ready_closed(draft)
         params: Dict[str, Any] = {}
-        fields: List[Dict[str, str]] = [{"label": "Change", "value": ACTION_TITLES[t]}]
+        fields: List[Dict[str, str]] = [{"label": "What happens", "value": ACTION_TITLES[t]}]
         sym = p.get("symbol")
         nm = self.name(sym) if sym else ""
         if t == "add_holding":
@@ -1091,15 +1091,15 @@ class ActionPlanner:
             body = (f"{fmt_shares(p['quantity'])} of {nm} at {fmt_money(p['avg_price'])} each. Purchased on {fmt_date(date.fromisoformat(p['purchase_date']))}. "
                     f"{_period_word(p['intended_holding_period'])} holding period")
             fields += [{"label": "Stock", "value": f"{nm} ({sym})"}, {"label": "Quantity", "value": fmt_shares(p["quantity"])},
-                       {"label": "Purchase price per share", "value": fmt_money(p["avg_price"])},
-                       {"label": "Purchase date", "value": fmt_date(date.fromisoformat(p["purchase_date"]))},
-                       {"label": "Holding period", "value": _period_word(p["intended_holding_period"])}]
+                       {"label": "Price you paid per share", "value": fmt_money(p["avg_price"])},
+                       {"label": "Date you got them", "value": fmt_date(date.fromisoformat(p["purchase_date"]))},
+                       {"label": "How long you plan to keep it", "value": _period_word(p["intended_holding_period"])}]
         elif t == "remove_holding":
             h = self._holding(p["holding_id"])
             params = {"holding_id": p["holding_id"], "stock_symbol": h["symbol"], "display_name": nm}
             body = f"your holding of {fmt_shares(h['quantity'])} of {nm}, purchased on {fmt_date(date.fromisoformat(h['purchase_date']))}"
             fields += [{"label": "Stock", "value": f"{nm} ({h['symbol']})"}, {"label": "Quantity", "value": fmt_shares(h["quantity"])},
-                       {"label": "Purchase date", "value": fmt_date(date.fromisoformat(h["purchase_date"]))}]
+                       {"label": "Date you got them", "value": fmt_date(date.fromisoformat(h["purchase_date"]))}]
         elif t == "record_sale":
             h = self._holding(p["holding_id"])
             src = p.get("price_source")
@@ -1109,8 +1109,8 @@ class ActionPlanner:
             body = (f"a sale of {fmt_shares(p['sold_quantity'])} of {nm} at {fmt_money(p['sold_price'])} each on {fmt_date(date.fromisoformat(p['sold_date']))}"
                     + (f"; the other {fmt_shares(rest)} stay in your holdings" if rest > 0 else "; this closes the holding"))
             fields += [{"label": "Stock", "value": f"{nm} ({h['symbol']})"}, {"label": "Shares in the sale", "value": fmt_shares(p["sold_quantity"])},
-                       {"label": "Sale price per share", "value": fmt_money(p["sold_price"]) + (f" (Closing price on {fmt_date(date.fromisoformat(src['date']))})" if src else "")},
-                       {"label": "Sale date", "value": fmt_date(date.fromisoformat(p["sold_date"]))},
+                       {"label": "Price you got per share", "value": fmt_money(p["sold_price"]) + (f" (Closing price on {fmt_date(date.fromisoformat(src['date']))})" if src else "")},
+                       {"label": "Date of the sale", "value": fmt_date(date.fromisoformat(p["sold_date"]))},
                        {"label": "Shares left in the holding", "value": fmt_shares(rest) if rest > 0 else "None"}]
             if src:
                 body += ". " + self._close_note(src).rstrip(".")
@@ -1138,8 +1138,8 @@ class ActionPlanner:
                       "timeframe": p["timeframe"], "threshold_value": p["threshold_value"], "direction": p["direction"]}
             who = nm if p["alert_type"] == "specific_stock" else ("any stock" if p["alert_type"] == "universe_wide" else "any stock in your portfolio")
             body = f"an alert for {who} when the {p['score_type']} score for the {p['timeframe'].capitalize()} period goes {p['direction']} {fmt_num(p['threshold_value'])}"
-            fields += [{"label": "Watches", "value": who}, {"label": "Score", "value": p["score_type"].capitalize()}, {"label": "Holding period", "value": _period_word(p["timeframe"])},
-                       {"label": "Triggers when", "value": f"the score goes {p['direction']} {fmt_num(p['threshold_value'])}"}]
+            fields += [{"label": "Stock to watch", "value": who}, {"label": "Score", "value": p["score_type"].capitalize()}, {"label": "How long you plan to keep it", "value": _period_word(p["timeframe"])},
+                       {"label": "Tells you when", "value": f"the score goes {p['direction']} {fmt_num(p['threshold_value'])}"}]
         elif t == "edit_alert":
             a = self._alert(p["alert_id"])
             ch = dict(p["changes"])

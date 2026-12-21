@@ -120,6 +120,26 @@ class ActionService:
         finally:
             db.close()
 
+    def reissue_token(self, user_id: str, action_id: str) -> Optional[str]:
+        """A new one-time token for a card that is being replayed to its owner (the stream that carried the first one was
+        lost; only the hash is stored). None unless the action is still open; the earlier token stops working."""
+        import models
+        CA = models.ChatAction
+        db = self._session()
+        try:
+            row = db.query(CA).filter(CA.id == action_id, CA.user_id == user_id).with_for_update().first()
+            if row is None or row.status != "proposed" or self._clock() > _aware(row.expires_at):
+                return None
+            token = actions_mod.new_token()
+            row.confirmation_token_hash = actions_mod.hash_token(token)
+            db.commit()
+            return token
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
     # ============================================================================== the decision
     def decide(self, user_id: str, thread_id: str, pending_id: Optional[str], action_id: str, token: Optional[str], decision: str, via: str) -> Decision:
         import models

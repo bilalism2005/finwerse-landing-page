@@ -472,9 +472,9 @@ close = fake_close(WORLD2["AYMSYNTEX"], D(2026, 12, 18))
 check("a closing-price phrase for the sale price fills it from the raw daily close, tagged on the card", cf is not None and f"Closing price on 18 Dec 2026" in json.dumps(cf.data["fields"]))
 fields = {f["label"]: f["value"] for f in cf.data["fields"]}
 check("ONE card lists every detail: stock, purchase and sale shares, prices, dates, result, holding period (Medium here)",
-      "AYMSYNTEX" in fields["Stock"] and fields["Shares in the purchase"] == "3 shares" and fields["Purchase date"] == "1 Oct 2026" and fields["Purchase price per share"] == "Rs 100"
-      and fields["Sale date"] == "18 Dec 2026" and fields["Shares in the sale"] == "3 shares" and "gain" in fields["Result of the sale"] and fields["Holding period"].startswith("Medium")
-      and f"Rs {close:g}" in fields["Sale price per share"] and "Shares staying in your holdings" not in fields)
+      "AYMSYNTEX" in fields["Stock"] and fields["Shares you got"] == "3 shares" and fields["Date you got them"] == "1 Oct 2026" and fields["Price you paid per share"] == "Rs 100"
+      and fields["Date of the sale"] == "18 Dec 2026" and fields["Shares in the sale"] == "3 shares" and "gain" in fields["Your gain or loss"] and fields["How long you kept it"].startswith("Medium")
+      and f"Rs {close:g}" in fields["Price you got per share"] and "Shares staying in your holdings" not in fields)
 check("nothing is written before the confirmation", not w.holdings("sold") and len(w.actions()) == 1 and w.actions()[0].status == "proposed")
 
 # ====================================================================================== 4. analyse
@@ -575,11 +575,11 @@ cf = confirm_ev(evs)
 fields = {f["label"]: f["value"] for f in cf.data["fields"]}
 buy_close = fake_close(WORLD2["AYMSYNTEX"], D(2026, 10, 1))
 check("a partial sale: the card lists every detail and says 6 shares stay in the portfolio as a held position",
-      fields["Shares in the purchase"] == "10 shares" and fields["Shares in the sale"] == "4 shares" and fields["Shares staying in your holdings"].startswith("6 shares")
-      and f"Rs {buy_close:g}" in fields["Purchase price per share"] and "Closing price on 1 Oct 2026" in fields["Purchase price per share"]
-      and fields["Sale price per share"] == "Rs 125.5" and "Purchase price source" in fields and not w.holdings("sold"))
+      fields["Shares you got"] == "10 shares" and fields["Shares in the sale"] == "4 shares" and fields["Shares staying in your holdings"].startswith("6 shares")
+      and f"Rs {buy_close:g}" in fields["Price you paid per share"] and "Closing price on 1 Oct 2026" in fields["Price you paid per share"]
+      and fields["Price you got per share"] == "Rs 125.5" and "Purchase price source" in fields and not w.holdings("sold"))
 gain = round((125.5 - buy_close) * 4, 2)
-check("gain or loss in rupees and percent is computed from those numbers", f"Rs {abs(gain):g}" in fields["Result of the sale"] and "%" in fields["Result of the sale"])
+check("gain or loss in rupees and percent is computed from those numbers", f"Rs {abs(gain):g}" in fields["Your gain or loss"] and "%" in fields["Your gain or loss"])
 check("one proposal row, stored under the existing action type with the closed-trade flag, so no table change is needed",
       len(w.actions()) == 1 and w.actions()[0].action_type == "record_sale" and w.actions()[0].params["closed_trade"] is True and w.actions()[0].status == "proposed")
 check("the card's wording has no buy or sell words", not any(find_banned_any_form(f["value"]) or find_banned_any_form(f["label"]) for f in cf.data["fields"]) and not find_banned_any_form(cf.data["summary"]))
@@ -716,7 +716,7 @@ e5 = w.pick(e5, text="-1")
 check("a negative sale price is refused", "above zero" in choices(e5).data["prompt"])
 e5 = w.pick(e5, text="110")
 cf = confirm_ev(e5)
-check("a same-day trade is stored as Short (under 7 days) and the card says so", cf is not None and "Short" in {f['label']: f['value'] for f in cf.data["fields"]}["Holding period"])
+check("a same-day trade is stored as Short (under 7 days) and the card says so", cf is not None and "Short" in {f['label']: f['value'] for f in cf.data["fields"]}["How long you kept it"])
 d = tap(w, cf)
 check("and it saves as Short", d.status == "executed" and [r.intended_holding_period for r in w.db.of(models.PortfolioHolding, user_id=U1, stock_symbol="AYMSYNTEX")] == ["short"])
 w = World({"I sold 5 aym syntex on 18 dec 2026": reading("past_sale", ["action"], ["aym syntex"])})

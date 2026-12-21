@@ -453,8 +453,8 @@ exp = fake_close(WORLD["ETERNAL"], date(2026, 12, 18))
 check("... after the quantity the price comes from the raw close of 18 Dec 2026 (looked up for ETERNAL on that date), and the card is ready",
       isinstance(res, Ready) and CALLS[-1] == ("ETERNAL", date(2026, 12, 18)) and res.params["sold_price"] == exp and res.params["sold_date"] == "2026-12-18")
 check("... the card tags the price 'Closing price on 18 Dec 2026' and says the price is the market close, not split-adjusted; the user still must confirm",
-      f"(Closing price on 18 Dec 2026)" in field(res, "Sale price per share") and "closing price on 18 Dec 2026" in res.summary and "Nothing changes until you confirm" in res.summary and "not changed for splits" in res.summary
-      and field(res, "Price source").startswith("The price is the closing price on 18 Dec 2026") and "Closing price on" in field(res, "Sale price per share"))
+      f"(Closing price on 18 Dec 2026)" in field(res, "Price you got per share") and "closing price on 18 Dec 2026" in res.summary and "Nothing changes until you confirm" in res.summary and "not changed for splits" in res.summary
+      and field(res, "Price source").startswith("The price is the closing price on 18 Dec 2026") and "Closing price on" in field(res, "Price you got per share"))
 check("... no banned wording in the card (the strict any-form check)", not find_banned_any_form(res.summary) and not any(find_banned_any_form(f["value"]) for f in res.fields))
 for phrase in ("at the day close", "at the closing price", "at whatever it closed at", "at the end of day price", "at day end price", "closed at the close", "at eod price"):
     CALLS.clear()
@@ -498,7 +498,7 @@ res, draft = planner().start("sell 100 zomato at the closing price on 19 dec 202
 ready = res if isinstance(res, Ready) else None
 res2 = ready or planner().answer(draft, "100", None)[0]
 check("Saturday 19 Dec: the Friday 18 Dec close is used, the card says which day and why", isinstance(res2, Ready) and res2.params["sold_price"] == exp and res2.params["sold_date"] == "2026-12-19"
-      and "Closing price on 18 Dec 2026" in field(res2, "Sale price per share") and "no closing price saved for 19 Dec 2026" in res2.summary and "last trading day before it, 18 Dec 2026" in res2.summary)
+      and "Closing price on 18 Dec 2026" in field(res2, "Price you got per share") and "no closing price saved for 19 Dec 2026" in res2.summary and "last trading day before it, 18 Dec 2026" in res2.summary)
 nothing = lambda s, d: None
 res, draft = planner(close=nothing).start("I sold 100 zomato at the day close on 18 dec 2026")
 check("no close found: said plainly, no price filled, a number is asked for", isinstance(res, Ask) and res.slot == "sold_price" and "could not find a closing price for Eternal Limited on or before 18 Dec 2026" in res.prompt and "sold_price" not in draft["p"])
@@ -547,7 +547,7 @@ check("the sale draft asks only for the quantity first (kind option, free text a
 evs = turn(agent, "u_sale", None, "t-sale", resume={"pending_id": ch[0].data["pending_id"], "option_id": "100"})
 conf = [e for e in evs if e.event == "confirm"]
 check("then a confirm card: the closing price tagged with its date, the user still to confirm; the proposal holds the raw close; nothing else was written",
-      len(conf) == 1 and any(f["label"] == "Sale price per share" and f["value"] == f"Rs {exp:,.2f}".rstrip("0").rstrip(".") + " (Closing price on 18 Dec 2026)" for f in conf[0].data["fields"])
+      len(conf) == 1 and any(f["label"] == "Price you got per share" and f["value"] == f"Rs {exp:,.2f}".rstrip("0").rstrip(".") + " (Closing price on 18 Dec 2026)" for f in conf[0].data["fields"])
       and len(fa.proposals) == 1 and fa.proposals[0]["params"]["sold_price"] == exp and fa.proposals[0]["type"] == "record_sale" and "Nothing changes until you confirm" in conf[0].data["summary"])
 
 # ======================================================================================== SqlRepository: the new reads (read only)

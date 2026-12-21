@@ -64,6 +64,13 @@ class ChatRuntime:
         seq = iter(range(1, 10_000))
         thread_id, run_id = stored["thread_id"], stored["run_id"]
         if stored.get("kind") == "confirm":
+            card = stored.get("payload") or {}
+            if stored.get("token") and card.get("action_id"):       # a fresh token was issued: the card again, with working buttons
+                q.put_nowait(events.stamp(events.confirm(card["pending_id"], card["action_id"], stored["token"], card.get("summary") or stored.get("content") or "",
+                                                         card.get("fields") or [], card.get("expires_at")), next(seq)))
+                q.put_nowait(events.stamp(events.done(run_id, thread_id, stored["message_id"], "asked", None), next(seq)))
+                q.put_nowait(None)
+                return TurnHandle(thread_id, run_id, q)
             for piece in events.chunk_text(stored.get("content") or ""):      # the one-time token is not stored, so only the text is replayed
                 q.put_nowait(events.stamp(events.token(piece), next(seq)))
             q.put_nowait(events.stamp(events.done(run_id, thread_id, stored["message_id"], "asked", None), next(seq)))
