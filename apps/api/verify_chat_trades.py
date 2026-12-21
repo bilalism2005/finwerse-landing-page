@@ -277,6 +277,9 @@ def choices(evs):
     return next((e for e in evs if e.event == "choices"), None)
 
 
+from agent.store import assistant_message_id  # noqa: E402
+
+
 def confirm_ev(evs):
     return next((e for e in evs if e.event == "confirm"), None)
 
@@ -519,6 +522,9 @@ check("then the sale card", cf is not None and cf.data["summary"].startswith("Re
 out = w.turn("yes")
 check("typed yes saves the sale and the review of the saved trade follows in the same answer, without another question",
       "Done. I recorded a sale" in text_of(out) and "Closed trade review for" in text_of(out) and "Infosys" in text_of(out) and choices(out) is None and len(w.holdings("sold")) == 1)
+
+check("... and that answer is not reported as a question, and is under the answer's own message id (feedback and buttons point at a stored row)",
+      out[-1].data["outcome"] != "asked" and out[-1].data["message_id"] == assistant_message_id(out[-1].data["run_id"]))
 
 print("--- direct questions: 'Analyze my past trades' with no closed trades, a stock never traded, details that do not match")
 dq = {"Analyze my past trades": reading("none", ["trade_review"]), "analyze my zomato trade": reading("none", ["trade_review"], ["zomato"]),

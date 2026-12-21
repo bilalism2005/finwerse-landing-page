@@ -994,7 +994,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         resolver = await deps.resolver.get()
         stocks = [_stock_entry(resolver, t["symbol"], "trade", confidence="user") for t in chosen[:1]]
         return {"pending": None, "pause_resolution": "answered", "trace": trace, "lead_text": dec.text, "intents": ["trade_review"], "route_kind": "stock",
-                "entities": {"stocks": stocks, "holdings": [], "trades": chosen}, "fixed": None}
+                "entities": {"stocks": stocks, "holdings": [], "trades": chosen}, "fixed": None,
+                "outcome": ""}       # the card's "asked" must not stick to the review that follows: done.message_id is built from it
 
     async def _resolve_confirm(state: AgentState, p: Dict[str, Any], value: Dict[str, Any], typed: bool, expired: bool, trace: List[Dict[str, Any]]) -> Dict[str, Any]:
         """A message typed while a confirmation card is open. Only exactly "yes" / "confirm" inside the window confirms (rule 21a); a tap is
