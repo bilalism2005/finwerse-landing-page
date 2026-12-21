@@ -78,8 +78,9 @@ def walk_forward(cases: pd.DataFrame, features: List[str], label: str, horizon: 
             for value in train[condition].dropna().unique():
                 a, b = (train[condition] == value).to_numpy(), (test[condition] == value).to_numpy()
                 if b.sum() and a.sum() >= 5000:
-                    m = make_model(model, seed).fit(train.loc[a, features], y[a])
-                    t.loc[b, "p"] = m.predict_proba(test.loc[b, features])[:, 1]
+                    part = [f for f in usable if train.loc[a, f].notna().mean() > 0.01]
+                    m = make_model(model, seed).fit(train.loc[a, part], y[a])
+                    t.loc[b, "p"] = m.predict_proba(test.loc[b, part])[:, 1]
         else:
             m = make_model(model, seed, **settings).fit(train[usable], y)
             t["p"] = m.predict_proba(test[usable])[:, 1]
