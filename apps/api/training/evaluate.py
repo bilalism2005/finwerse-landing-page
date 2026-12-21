@@ -62,9 +62,10 @@ def walk_forward(cases: pd.DataFrame, features: List[str], label: str, horizon: 
             fit_part, val_part = train[train[ex] < inner], d[(d["date"] >= inner) & (d["date"] < start) & (d[ex] < start)]
             if len(fit_part) > 20000 and len(val_part) > 2000:
                 yv = val_part[y_col].to_numpy()
+                inner_usable = [f for f in usable if fit_part[f].notna().mean() > 0.01]
                 best = None
                 for g in config.TUNE_GRID:
-                    pv = np.clip(make_model(model, seed, **g).fit(fit_part[usable], y.loc[fit_part.index]).predict_proba(val_part[usable])[:, 1], 1e-6, 1 - 1e-6)
+                    pv = np.clip(make_model(model, seed, **g).fit(fit_part[inner_usable], y.loc[fit_part.index]).predict_proba(val_part[inner_usable])[:, 1], 1e-6, 1 - 1e-6)
                     loss = -(yv * np.log(pv) + (1 - yv) * np.log(1 - pv)).mean()
                     if best is None or loss < best[0]:
                         best = (loss, g)
