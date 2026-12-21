@@ -35,12 +35,23 @@ def load_cases(cache_path: str) -> pd.DataFrame:
     return cases
 
 
+SAVE_DIR = None
+
+
+def spec_name(spec) -> str:
+    fam = spec["families"] if isinstance(spec["families"], str) else "+".join(spec["families"])
+    return f"{fam}__{spec['label']}{spec['horizon']}__{spec['model']}__{spec.get('split') or 'mixed'}" + (f"__{spec['check']}" if spec.get("check") else "")
+
+
 def run_one(cases, ledger, spec, features):
     trial = ledger.start(spec)
-    t = walk_forward(cases, features, spec["label"], spec["horizon"], spec["model"],
-                     condition=f"cond{spec['horizon']}" if spec.get("by_condition") else None,
+    cond = {"stock": f"cond{spec['horizon']}", "nifty": f"condn{spec['horizon']}", "tier": "tier"}.get(spec.get("split") or "")
+    t = walk_forward(cases, features, spec["label"], spec["horizon"], spec["model"], condition=cond,
                      scrambled=spec.get("check") == "scrambled")
     result = measure(t)
+    if SAVE_DIR:
+        os.makedirs(SAVE_DIR, exist_ok=True)
+        t.to_pickle(os.path.join(SAVE_DIR, f"{spec_name(spec)}.pkl"))
     ledger.result(trial, result)
     return {**spec, "trial_id": trial, **result}
 
@@ -52,11 +63,15 @@ def main(argv=None) -> int:
     ap.add_argument("--labels", default="rise,fall,beat")
     ap.add_argument("--horizons", default=",".join(str(h) for h in config.HORIZONS))
     ap.add_argument("--model", default="trees", choices=("trees", "logistic"))
-    ap.add_argument("--by-condition", action="store_true")
-    ap.add_argument("--checks", action="store_true")
+    ap.add_argument("--split", default="", choices=("", "stock", "nifty", "tier"),
+                    help="one model per stock condition, per Nifty condition, or per size group")
+    ap.add_argument("--save-preds", default=None, help="folder for each run's test-year predictions")
+    ap.add_argument("--checks", nargs="?", const="all", default=None, choices=("all", "scrambled"))
     ap.add_argument("--ledger", default=None)
     ap.add_argument("--out", default=None)
     a = ap.parse_args(argv)
+    global SAVE_DIR
+    SAVE_DIR = a.save_preds
     cases = load_cases(a.cache)
     fams = [f for f in a.families.split(",") if f]
     feats = feature_columns(cases, fams)
@@ -65,11 +80,14 @@ def main(argv=None) -> int:
     for hz in [int(h) for h in a.horizons.split(",")]:
         for label in a.labels.split(","):
             base = {"families": sorted(fams) or "all", "features": feats, "label": label, "horizon": hz, "model": a.model,
-                    "by_condition": a.by_condition, "test_years": list(config.TEST_YEARS), "lock_date": config.LOCK_DATE.isoformat()}
+                    "split": a.split, "test_years": list(config.TEST_YEARS), "lock_date": config.LOCK_DATE.isoformat()}
             results.append(run_one(cases, ledger, base, feats))
             print(json.dumps({k: v for k, v in results[-1].items() if k != "features"}), flush=True)
             if a.checks:
                 results.append(run_one(cases, ledger, {**base, "check": "scrambled"}, feats))
+                if a.checks == "scrambled":
+                    print(json.dumps({k: v for k, v in results[-1].items() if k != "features"}), flush=True)
+                    continue
                 leak = cases.copy()
                 leak["canary_future"] = leak[f"{label}{hz}"]                 # a planted leak: the answer itself
                 results.append(run_one(leak, ledger, {**base, "check": "canary"}, feats + ["canary_future"]))

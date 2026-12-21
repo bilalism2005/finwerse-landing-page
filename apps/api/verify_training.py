@@ -143,6 +143,17 @@ check(f"random-walk prices give no real edge (same-day {mr['same_day_pts']} poin
       mr["same_day_ci"][0] <= 0 <= mr["same_day_ci"][1] or abs(mr["same_day_pts"]) < 3)
 check("and they are not flagged as too good", not mr["too_good"])
 
+# ---- 7. the recent-winner choice uses only outcomes already known on that date
+from datetime import timedelta  # noqa: E402
+from training.combine import trailing_best  # noqa: E402
+dts = pd.bdate_range("2019-01-01", "2019-12-31")[::5]
+skill = {"A": pd.Series(0.01, index=dts), "B": pd.Series(np.where(dts >= pd.Timestamp("2019-07-01"), 0.5, -0.01), index=dts)}
+ch = trailing_best(skill, list(dts), 15)
+lag = timedelta(days=int(15 * 1.6) + 5)
+first_b = min(d for d, f in ch.items() if f == "B")
+check(f"a family that only starts winning on 1 Jul is chosen only after its outcomes are known (first chosen {first_b.date()})",
+      first_b >= pd.Timestamp("2019-07-01") + lag)
+
 print()
 if failures:
     print(f"{len(failures)} CHECK(S) FAILED: {failures}")

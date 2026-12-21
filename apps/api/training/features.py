@@ -108,6 +108,24 @@ def stock_features(df: pd.DataFrame, nifty: pd.Series) -> pd.DataFrame:
     cols["brk_volratio"] = v.rolling(21).mean() / v.rolling(252).mean()
     cols["brk_volshock"] = v / v.rolling(63).mean()
     cols["liq_turnover"] = np.log((c * v).rolling(63).median().replace(0, np.nan))
+    o_, l_ = df.o, df.l                                                             # S7 candle patterns (fixed definitions)
+    body, rng_ = (c - o_).abs(), (h - l_).replace(0, np.nan)
+    upper, lower = h - np.maximum(c, o_), np.minimum(c, o_) - l_
+    pc, po = c.shift(), o_.shift()
+    flags = {
+        "cdl_marubozu_up": (body / rng_ > 0.9) & (c > o_), "cdl_marubozu_down": (body / rng_ > 0.9) & (c < o_),
+        "cdl_engulf_up": (c > o_) & (pc < po) & (c >= po) & (o_ <= pc), "cdl_engulf_down": (c < o_) & (pc > po) & (c <= po) & (o_ >= pc),
+        "cdl_hammer": (lower >= 2 * body) & (upper <= 0.3 * body.clip(lower=1e-12) + 0.1 * rng_), "cdl_star": (upper >= 2 * body) & (lower <= 0.1 * rng_),
+        "cdl_doji": body / rng_ < 0.1,
+    }
+    for k, f in flags.items():
+        cols[k] = f.astype(float).rolling(3).max()                                    # seen in the last 3 sessions
+    sma20, sma50 = c.rolling(20).mean(), c.rolling(50).mean()                         # S2 bounce back (oversold)
+    cols["bnc_dist20"] = c / sma20 - 1
+    cols["bnc_dist50"] = c / sma50 - 1
+    cols["bnc_drop5"] = c / c.shift(5) - 1
+    cols["bnc_rsi_low"] = (cols["d_rsi"] < 30).astype(float)
+    cols["bnc_down_streak"] = (ret < 0).astype(float).groupby((ret >= 0).cumsum()).cumsum()
     out = pd.DataFrame(cols, index=df.index)
     return out
 
@@ -125,4 +143,5 @@ def family_of(col: str) -> str:
         if name.startswith(("dmi", "adx", "above_")):
             return "trend"
         return "crossover"
-    return {"mom": "momentum", "hi": "high52w", "vol": "volatility", "brk": "breakout", "liq": "liquidity"}[col.split("_")[0]]
+    return {"mom": "momentum", "hi": "high52w", "vol": "volatility", "brk": "breakout", "liq": "liquidity",
+            "cdl": "candles", "bnc": "bounce"}[col.split("_")[0]]

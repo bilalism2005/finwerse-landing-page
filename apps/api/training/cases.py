@@ -77,15 +77,21 @@ def build_cases(stocks: Dict[str, Tuple], nifty: pd.Series, calendar: pd.Datetim
         parts.append(X)
     cases = pd.concat(parts, ignore_index=True).replace([np.inf, -np.inf], np.nan)
     cases["date"] = pd.to_datetime(cases["date"])
+    # size group by traded value among the stocks of the same date (no market-cap history is stored)
+    r = cases.groupby("date")["turnover"].rank(pct=True)
+    cases["tier"] = np.where(r >= 0.8, "large", np.where(r >= 0.4, "mid", "small"))
+    for hz in config.HORIZONS:                                    # the Nifty 50's own condition over the same look-back
+        cn = pd.Series(stock_condition(nifty, hz), index=nifty.index)
+        cases[f"condn{hz}"] = cn.reindex(cases["date"]).to_numpy()
     for hz in config.HORIZONS:
         cases[f"exit{hz}"] = pd.to_datetime(cases[f"exit{hz}"])
     return cases
 
 
 def meta_columns() -> set:
-    m = {"symbol", "sym_id", "date", "turnover"}
+    m = {"symbol", "sym_id", "date", "turnover", "tier"}
     for hz in config.HORIZONS:
-        m |= {f"{x}{hz}" for x in LABELS + ("usual", "ret", "exit", "cond")}
+        m |= {f"{x}{hz}" for x in LABELS + ("usual", "ret", "exit", "cond", "condn")}
     return m
 
 
