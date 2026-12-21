@@ -67,6 +67,35 @@ The pooled numbers above mix stock picking with market timing. Comparing each mo
 
 All 8 are positive and 6 ranges are above zero. With scrambled answers the same measure ranged from -2.2 to +2.3 (reviewer's run, one seed). So there **may be a small real ability to rank stocks**, which the first verdict understated. It still does not justify showing scores: 16 tries, survivors only, and the plan's log-loss pass mark is not met.
 
+## Second trial: ranking stocks against each other (`rank.py`)
+
+Stocks are compared on the same dates. The model learns whether a stock will beat that day's middle stock. Each reading is turned into the stock's place among all stocks that day. A second model also gets volume, volatility and liquidity readings (company results are not stored over time, so they cannot be tested). The comparison is a one-line rule: rank by the last 6 months' return. 2019-2021, 1,170 stocks, 536 dates from 2011.
+
+"Wins more often" is how many points more often the top fifth beat the middle stock than an average stock did. "Extra return" is the top fifth's average return after costs, minus the day's average.
+
+| Days | Method | Wins more often, points (95% range) | Extra return per trade (95% range) | Points by year, 2019 / 2020 / 2021 |
+|---|---|---|---|---|
+| 15 | one-line rule: 6-month momentum | +1.4 (-0.3 to +3.3) | +0.48% (-0.04 to +0.96) | +1.6 / +1.4 / +1.0 |
+| 15 | model: price signals | +4.5 (+0.6 to +8.4) | +0.50% (-0.37 to +1.25) | +7.8 / +3.3 / +2.3 |
+| 15 | model: price, volume and risk | +5.1 (+1.0 to +9.1) | +0.29% (-0.57 to +1.09) | +8.7 / +4.2 / +2.1 |
+| 60 | one-line rule: 6-month momentum | +3.7 (+1.2 to +6.1) | +2.36% (+1.68 to +3.08) | +7.1 / +1.7 / +1.8 |
+| 60 | model: price signals | +4.9 (+0.1 to +9.8) | +1.26% (-0.34 to +2.89) | +12.6 / -1.1 / +2.7 |
+| 60 | model: price, volume and risk | +5.3 (-0.7 to +11.2) | +1.26% (-0.66 to +3.22) | +14.4 / -2.7 / +4.0 |
+
+With scrambled answers the models' win measure ran from -1.1 to +0.5 points (3 seeds per horizon), against +4.5 to +5.3 for the real ones.
+
+### What it means
+
+- **There is a real, small ability to rank stocks.** It is well above the scrambled runs.
+- **It does not beat the one-line rule on money.** At 60 days simple momentum earned +2.36% extra per trade with a range above zero; the models earned about +1.26% with ranges that include zero. At 15 days neither clearly earns anything.
+- **It fades.** Most of the models' edge is 2019; at 60 days 2020 was below zero.
+- **Winning more often is not earning more.** The models raise the win rate without clearly raising the average return.
+- Still survivors only, which flatters momentum in particular, and these 4 models add to the 16 tries already spent on the same three years.
+
+### Suggested decision
+
+Do not build the 20-30 strategy library yet. Treat the 6-month momentum rank as the bar any model has to beat, and decide whether the scores should aim at "wins more often" or at "earns more", because the two gave different answers here.
+
 ## Not done in this trial
 
 Weekly and monthly indicator versions (longer daily settings stand in), per-stock and group models, choosing by market condition, the penalty for the number of tries, the point-in-time recompute check, and results split by today's colour bands. Delisted companies are missing (survivors only).
