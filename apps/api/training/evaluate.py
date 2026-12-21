@@ -92,6 +92,20 @@ def measure(t: pd.DataFrame) -> Dict[str, Any]:
         "logloss_gain_pct": round(100 * (ll(p0) - ll(p)) / ll(p0), 2), "accuracy_pct": round(100 * accuracy, 1),
         "by_year_pts": {int(k): round(100 * float(v), 1) for k, v in per["h"].groupby(per.index.year).mean().items()},
         "too_good": accuracy >= config.TOO_GOOD_ACCURACY,
+        "guess_accuracy_pct": round(100 * float(np.maximum(y.mean(), 1 - y.mean())), 1),
+        **calibration(p, y),
     }
+
+
+def calibration(p: np.ndarray, y: np.ndarray, bins: int = 10) -> Dict[str, Any]:
+    """When the model says about X in 100, how many really happened? Cases are grouped into 10 equal-sized groups by the
+    model's number; the gap is the average distance (in points out of 100) between what it said and what happened,
+    weighted by group size. 0 = perfectly calibrated."""
+    order = np.argsort(p)
+    groups = np.array_split(order, bins)
+    rows = [(float(p[g].mean()), float(y[g].mean()), len(g)) for g in groups if len(g)]
+    gap = sum(abs(a - b) * n for a, b, n in rows) / sum(n for _, _, n in rows)
+    return {"calibration_gap_pts": round(100 * gap, 1),
+            "calibration_table": [[round(100 * a, 1), round(100 * b, 1)] for a, b, _ in rows]}
 
 

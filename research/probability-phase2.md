@@ -59,7 +59,7 @@ Momentum is the strongest family, above all for beating the Nifty over 60 days.
   possible only at 15 days (no stock has 100 independent 60-day cases). 85-145 stocks qualified each year, and the result
   got worse: rise +2.7 to +2.4, fall +3.3 to +2.9, beat +2.8 to +2.5. Group models stay.
 
-## 3. Frozen candidates (one per score and period)
+## 3. Frozen candidates (one per score and period; first choice, by ranking only; see section 4)
 
 Chosen for the highest and steadiest development result; each beats its luck bar and today's score.
 
@@ -75,6 +75,33 @@ Chosen for the highest and steadiest development result; each beats its luck bar
 The models are saved with their exact settings (registry: `research/training-registry.jsonl`; files kept locally,
 not in the repository). At 60 days the one-line 52-week rule is close (rise +3.4, but -0.4 in 2020); the frozen models
 are steadier, but not clearly stronger.
+
+## 4. All three tests (added 2026-12-22, replaces the choice in section 3)
+
+Ranking alone does not show whether a score's number can be trusted. Every saved run was re-marked (no retraining):
+
+- **Accuracy:** right or wrong at "more likely than not", against plain guessing (always the more common answer of that year).
+- **Calibration:** when the model says about X in 100, did about X happen? The gap is the average distance in points.
+- **Ranking:** the model's top fifth against all stocks on the same days.
+
+| Score | Candidate | Accuracy vs guessing | Calibration gap | Ranking (top fifth vs all, out of 100) |
+|---|---|---|---|---|
+| Rise, 15 days | Momentum | 53.8% vs 52.7% | 1.9 | 55.5 vs 52.7 |
+| Fall, 15 days | Momentum | 53.9% vs 52.9% | 1.9 | 49.3 vs 47.1 |
+| Beat Nifty, 15 days | Momentum | 56.1% vs 56.1% | 1.2 | 47.1 vs 43.9 |
+| Rise, 60 days | All families | 53.6% vs 60.6% | 10.0 | 63.9 vs 60.6 |
+| Fall, 60 days | All families | 53.6% vs 60.6% | 10.1 | 43.1 vs 39.4 |
+| Beat Nifty, 60 days | Momentum | **54.1% vs 52.8%** | **2.4** | **52.2 vs 47.2** |
+
+- **Only the momentum models beat plain guessing on accuracy**, and only by about 1 point; every other family is at or
+  below guessing. The 15-day blend of section 3 has no probability of its own (it averages ranks), so the 15-day
+  candidates are now the momentum models.
+- **Beat Nifty over 60 days with momentum passes all three tests.** It is the strongest result of the programme.
+- **The 60-day rise and fall models fail accuracy and calibration.** Their order is right, but their level is off: in
+  2019-2021 more stocks rose than in the training years, so every number is about 8-10 points too low (it says 36-64 in
+  100; 58-69 happened). A shown 60-day rise or fall figure therefore has to come from the track record of similar past
+  cases, not from the model's number.
+- Calibration of the 15-day momentum models is good (gap under 2 points).
 
 ## What this means in plain words
 
