@@ -189,4 +189,6 @@ class Agent:
     def _done(st: Dict[str, Any], thread_id: str, run_id: str, outcome: Optional[str] = None) -> Dict[str, Any]:
         dates = sorted(str(f["as_of"])[:10] for f in st.get("facts", []) if f.get("as_of"))
         outcome = outcome or st.get("outcome") or "answered"
-        return events.done(run_id, thread_id, assistant_message_id(run_id, "choices" if outcome == "asked" else "answer"), outcome, dates[0] if dates else None)
+        pending_id = (st.get("pending") or {}).get("pending_id") if outcome == "asked" else None
+        return events.done(run_id, thread_id, assistant_message_id(run_id, "choices" if outcome == "asked" else "answer", pending_id), outcome,
+                           dates[0] if dates else None)

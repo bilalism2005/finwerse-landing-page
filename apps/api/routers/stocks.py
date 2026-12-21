@@ -4,7 +4,7 @@ import logging
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from sqlalchemy import cast, Integer, or_, case
+from sqlalchemy import cast, Float, or_, case
 from sqlalchemy.orm import Session
 from database import get_db
 import models
@@ -43,13 +43,15 @@ def get_top_stocks(
     wanted = limit
     if liquid:
         # a shown list (home screen): leave out thinly traded stocks; search's full score map does not ask for this
-        limit = max(limit * 20, 200)
+        wanted = min(limit, 50)          # the route needs no login: a shown list is never long
+        limit = max(wanted * 20, 200)
+        query = query.filter(models.StockScore.data_status != "FAILED")     # no current score, as in the chat's list
 
     if score_type == "sentiment":
         # sentiment_score_* is a String column (to also hold "Not Available"),
         # so a plain ORDER BY sorts the remaining numeric strings lexically
         # (e.g. "95" > "100"). Cast to Integer for correct numeric ordering.
-        stocks = query.order_by(cast(order_col, Integer).desc().nullslast()).limit(limit).all()
+        stocks = query.order_by(cast(order_col, Float).desc().nullslast()).limit(limit).all()
     else:
         stocks = query.order_by(order_col.desc().nullslast()).limit(limit).all()
 

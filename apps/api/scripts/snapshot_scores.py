@@ -48,6 +48,11 @@ def main(argv=None, session_factory=None, now_utc=None) -> int:
         from database import SessionLocal as session_factory
     db = session_factory()
     try:
+        if not args.dry_run:
+            check = ss.run_snapshot(db, today, ss.new_batch_run_id(), ss.current_code_commit(), dry_run=True)
+            if check.stale > 0.05 * max(check.rows, 1):     # the batch is still running or failed: yesterday's scores
+                logger.error(f"{check.stale} of {check.rows} scores are not from today's batch: refusing to file them under today.")
+                return 1
         res = ss.run_snapshot(db, today, ss.new_batch_run_id(), ss.current_code_commit(), dry_run=args.dry_run)
         print(ss.format_snapshot_line(res))
         if args.dry_run:

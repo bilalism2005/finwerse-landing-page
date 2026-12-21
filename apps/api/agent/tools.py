@@ -333,8 +333,8 @@ async def tool_market(env: ToolEnv, fast: bool = False, **_: Any) -> ToolResult:
 
 # ------------------------------------------------------------------------------------ highest scores
 async def tool_ranked(env: ToolEnv, horizons: Optional[List[str]] = None, **_: Any) -> ToolResult:
-    """Today's highest stored overall scores per holding period, for liquid, training-eligible stocks only (ETFs,
-    stocks under a corporate-action review and stocks below the liquidity floor are left out). Reads the stored
+    """Today's highest stored overall scores per holding period. Only thinly traded stocks are left out (and stocks
+    with no current score); funds and under-review stocks are listed (owner, 2026-12-21). Reads the stored
     `stock_scores` of the daily job; nothing is computed here and no probability score is used (they do not exist yet,
     C3). The result is labelled `highest Finwerse scores, not recommendations` by the answer template."""
     t0 = time.perf_counter()

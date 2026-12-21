@@ -253,7 +253,8 @@ class PostgresPersister(_Base):
                 answer = rec.get("answer")
                 asst_id = None
                 if answer is not None and answer != "":
-                    asst_id = assistant_message_id(run_id, "choices" if kind in ("choices", "confirm") else "answer")
+                    asst_id = assistant_message_id(run_id, "choices" if kind in ("choices", "confirm") else "answer",
+                                                   (rec.get("payload") or {}).get("pending_id"))
                     if db.execute(pg_insert(models.ChatMessage).values(
                             id=asst_id, thread_id=tid, user_id=uid, role="assistant", kind=kind if kind in ("choices", "confirm") else "text",
                             content=answer, payload=rec.get("payload"), run_id=run_id, created_at=now + timedelta(milliseconds=1))

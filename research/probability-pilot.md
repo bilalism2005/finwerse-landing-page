@@ -50,6 +50,23 @@ One faint, consistent sign: the fifth of cases a model rated highest ended well 
 - Taking the scrambled gain away, no model is left clearly above +0.5%. The 60-day Beat Nifty check also fails the plan's own scrambled-answer rule (its range is above zero).
 - The best-looking result (momentum, beat Nifty, 60 days, trees: gain +1.07%, top fifth +5.6 points) has a range that includes zero, and +0.66% of it appears with scrambled answers.
 
+## Second look: stocks compared within the same day (added after review)
+
+The pooled numbers above mix stock picking with market timing. Comparing each model's top fifth with all stocks **on the same day** removes the timing part (tree models, `within_day.py`):
+
+| Strategy | Target | Days | Top fifth minus all, same day (95% range) |
+|---|---|---|---|
+| Momentum (S3) | Profit | 15 | +2.3 (0.4 to 4.5) |
+| Trend (S1) | Profit | 15 | +1.7 (-0.4 to 3.9) |
+| Momentum (S3) | Beat Nifty | 15 | +3.8 (1.7 to 5.9) |
+| Trend (S1) | Beat Nifty | 15 | +3.0 (0.3 to 6.2) |
+| Momentum (S3) | Profit | 60 | +4.4 (-0.9 to 10.4) |
+| Trend (S1) | Profit | 60 | +5.2 (1.3 to 10.0) |
+| Momentum (S3) | Beat Nifty | 60 | +7.5 (0.5 to 15.0) |
+| Trend (S1) | Beat Nifty | 60 | +5.7 (-0.1 to 11.8) |
+
+All 8 are positive and 6 ranges are above zero. With scrambled answers the same measure ranged from -2.2 to +2.3 (reviewer's run, one seed). So there **may be a small real ability to rank stocks**, which the first verdict understated. It still does not justify showing scores: 16 tries, survivors only, and the plan's log-loss pass mark is not met.
+
 ## Not done in this trial
 
 Weekly and monthly indicator versions (longer daily settings stand in), per-stock and group models, choosing by market condition, the penalty for the number of tries, the point-in-time recompute check, and results split by today's colour bands. Delisted companies are missing (survivors only).

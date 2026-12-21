@@ -343,7 +343,7 @@ class MemoryBackend:
         reply = rec.get("reply") or {}
         if reply.get("client_message_id") and not any(m["cmid"] == reply["client_message_id"] for m in th["messages"]):
             th["messages"].append({"id": uid(), "role": "user", "kind": "text", "content": reply["text"], "cmid": reply["client_message_id"], "run_id": rec["run_id"], "payload": None})
-        asst = assistant_message_id(rec["run_id"], "choices" if kind == "choices" else "answer")
+        asst = assistant_message_id(rec["run_id"], "choices" if kind in ("choices", "confirm") else "answer", (rec.get("payload") or {}).get("pending_id"))
         if rec.get("answer") and not any(m["id"] == asst for m in th["messages"]):
             th["messages"].append({"id": asst, "role": "assistant", "kind": "choices" if kind == "choices" else "text", "content": rec["answer"],
                                    "cmid": None, "run_id": rec["run_id"], "payload": rec.get("payload")})
@@ -582,6 +582,8 @@ check("resume answers the same run (same run id in done and in the header handle
 check("resume appends the reply and the answer (the question is not duplicated)",
       [(m["role"], m["kind"]) for m in th["messages"]] == [("user", "text"), ("assistant", "choices"), ("user", "text"), ("assistant", "text")]
       and th["messages"][2]["cmid"] == cmB and th["messages"][2]["content"] not in ("", "tell me about tata motors"))
+check("two questions asked in one run are two different messages",
+      assistant_message_id("r", "choices", "p1") != assistant_message_id("r", "choices", "p2") != assistant_message_id("r", "answer"))
 retry = admit(rig, thread=h.thread_id, resume=resume, cmid=cmB)
 check("a retry of the SAME reply (dropped connection) replays the stored answer instead of 'expired'",
       retry.status == 200 and retry.replay is not None and retry.replay["message_id"] == th["messages"][-1]["id"])
@@ -1383,7 +1385,7 @@ for a_ in res:
     if a_.ok:
         run(rig.gate.release(a_))
 check("M6 stream attempts: 30 per minute reach the notice and replay lookups, the 31st is 429 and costs no database read",
-      res[30].status == 429 and res[30].body["scope"] == "user_minute" and cb.notice_calls == 30 and cb.replay_calls == 30)
+      res[30].status == 429 and res[30].body["scope"] == "user_minute" and cb.notice_calls == 30 and cb.replay_calls == 31)   # +1: the free lock is re-checked for a just-saved answer
 rig = Rig()
 cm_r = uid()
 adm_r, h_r = start_turn(rig, cmid=cm_r)

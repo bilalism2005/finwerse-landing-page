@@ -33,31 +33,17 @@ export async function getTopStocks(
   const cacheKey = `${CACHE_KEY_TOP_STOCKS}${scoreType}_${timeframe}`;
 
   // The server leaves out thinly traded stocks (the same rule as the chat's list), so this is not read straight
-  // from Supabase: that cannot filter by traded value.
-  try {
-    const res = await apiClient.get(`/stocks/top?score_type=${scoreType}&timeframe=${timeframe}&limit=${limit}&liquid=true`);
-    if (res.data && Array.isArray(res.data) && res.data.length > 0) {
-      const formatted: StockItem[] = res.data.map((item: any) => ({
-        symbol: item.symbol,
-        score: Number(item.score) || 0,
-        sector: item.sector,
-      }));
-      AsyncStorage.setItem(cacheKey, JSON.stringify(formatted)).catch(() => {});
-      return { stocks: formatted };
-    }
-  } catch (apiErr) {
-    console.warn('API stock fetch failed, falling back to local cache:', apiErr);
-  }
-
-  // Offline or the server is unreachable: the last list it gave
-  try {
-    const cached = await AsyncStorage.getItem(cacheKey);
-    if (cached) {
-      return { stocks: JSON.parse(cached), fromCache: true };
-    }
-  } catch {}
-
-  return { stocks: [] };
+  // from Supabase: that cannot filter by traded value. A failure is thrown: the screen keeps the cached rows it
+  // already shows and says they are not fresh, or shows its error state.
+  const res = await apiClient.get(`/stocks/top?score_type=${scoreType}&timeframe=${timeframe}&limit=${limit}&liquid=true`);
+  if (!Array.isArray(res.data)) throw new Error('unexpected top stocks response');
+  const stocks: StockItem[] = res.data.map((item: any) => ({
+    symbol: item.symbol,
+    score: Number(item.score) || 0,
+    sector: item.sector,
+  }));
+  if (stocks.length > 0) AsyncStorage.setItem(cacheKey, JSON.stringify(stocks)).catch(() => {});
+  return { stocks };
 }
 
 /**

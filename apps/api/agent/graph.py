@@ -352,7 +352,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 # model did not name ("small cap", "beta", "bond") is never a stock. The model-down fallback keeps the stricter scan tiers.
                 typed_ticker = (" " not in m.phrase and len(m.phrase) >= 2 and m.phrase.isupper() and m.kind == "clear"
                                 and bool(m.chosen) and m.chosen.exact)
-                exact_hit = named_none and m.kind == "clear" and bool(m.chosen) and m.chosen.exact
+                # only a company: funds carry no company name or say ETF/BeES in it ("any news on the infra push" is not INFRA)
+                company = (m.chosen.name or "") if m.chosen else ""
+                exact_hit = (named_none and m.kind == "clear" and bool(company) and m.chosen.exact
+                             and not re.search(r"\b(ETF|BeES|Fund)\b", company, re.I))
                 if not (typed_ticker or exact_hit):
                     continue
             elif not any(c.exact for c in ([m.chosen] if m.chosen else m.candidates)):

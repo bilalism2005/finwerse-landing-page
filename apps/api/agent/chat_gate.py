@@ -16,7 +16,7 @@ import asyncio
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Dict, Optional, Protocol
+from typing import Any, Awaitable, Callable, Dict, Optional, Protocol, Tuple
 
 from . import chat_config, config
 from .gate import _CONTROL_RE
@@ -168,7 +168,9 @@ class ChatGate:
         # Replay of an already-answered client message id: free, runs nothing.
         replay = await self.data.find_replay(user_id, client_message_id)
         if replay is None:
-            replay = await self._await_in_flight(user_id, client_message_id)
+            replay, still_running = await self._await_in_flight(user_id, client_message_id)
+            if still_running:
+                return _fail(409, "thread_busy", "This conversation already has an answer in progress. Please wait a moment.")
         if replay is not None:
             return Admission(True, 200, replay=replay, thread_id=replay.get("thread_id", thread_id or ""))
 
@@ -224,25 +226,24 @@ class ChatGate:
                 return _fail(409, "thread_busy", "This conversation already has an answer in progress. Please wait a moment.")
         return Admission(True, 200, clean_message=clean, thread_id=tid, lock_keys=keys, ip_hash=ip_hash, chip=chip_found)
 
-    async def _await_in_flight(self, user_id: str, client_message_id: str) -> Optional[Dict[str, Any]]:
+    async def _await_in_flight(self, user_id: str, client_message_id: str) -> Tuple[Optional[Dict[str, Any]], bool]:
         """A retry that arrives while its first attempt is still being answered (the connection dropped mid-answer): wait
-        for that answer and replay it. None when nothing is in flight, or it did not finish in time."""
+        for that answer and replay it. Returns (replay or None, still running after the wait)."""
         key = f"chat:lock:cmid:{hash_key(user_id + client_message_id)}"
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.in_flight_wait_seconds
-        waited = False
         while True:
             token = uuid.uuid4().hex
             if await self.limiter.lock(key, token, LOCK_TTL_SECONDS):        # free: nothing (or no longer anything) in flight
                 await self.limiter.unlock(key, token)
-                return await self.data.find_replay(user_id, client_message_id) if waited else None
+                # read once more: the first attempt may have saved and unlocked just after the caller's lookup
+                return await self.data.find_replay(user_id, client_message_id), False
             if loop.time() >= deadline:
-                return None
-            waited = True
+                return None, True
             await asyncio.sleep(IN_FLIGHT_POLL_SECONDS)
             replay = await self.data.find_replay(user_id, client_message_id)
             if replay is not None:
-                return replay
+                return replay, False
 
     async def release(self, adm: Admission) -> None:
         for key, token in adm.lock_keys.items():
