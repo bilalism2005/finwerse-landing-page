@@ -199,7 +199,8 @@ class ChatRuntime:
     @staticmethod
     def _base_record(req: TurnRequest, st: Dict[str, Any], run_id: str) -> Dict[str, Any]:
         ents = st.get("entities") or {}
-        return {"user_id": req.user_id, "thread_id": req.thread_id, "run_id": run_id, "client_message_id": req.client_message_id,
+        return {"user_id": req.user_id, "thread_id": req.thread_id, "run_id": run_id,
+                "client_message_id": st.get("client_message_id") or req.client_message_id, "reply": st.get("reply"),
                 "user_message": st.get("message") or req.message or "", "intents": st.get("intents") or [],
                 "stock_symbols": [s["symbol"] for s in ents.get("stocks", [])], "slots_missing": (st.get("slots") or {}).get("missing", []),
                 "budget": st.get("budget") or {}, "latency_by_node": {t["node"]: t["ms"] for t in st.get("trace", [])},

@@ -50,6 +50,8 @@ class AgentState(TypedDict, total=False):
     run_id: str
     client_message_id: str
     message: str
+    # a reply to an open question: {"client_message_id", "text"}; saved as its own user message so a retry finds the answer
+    reply: Optional[Dict[str, str]]
     started_at: str
     # context
     context: Dict[str, Any]
@@ -1641,6 +1643,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             record = {
                 "user_id": state.get("user_id"), "thread_id": state.get("thread_id"), "run_id": state.get("run_id"), "turn_id": state.get("turn_id"),
                 "client_message_id": state.get("client_message_id"), "user_message": state.get("message"), "answer": state.get("final_text", ""),
+                "reply": state.get("reply"),
                 "intents": state.get("intents", []), "stock_symbols": [s["symbol"] for s in ents.get("stocks", [])],
                 "tools_used": [{"tool": r["tool"], "symbol": r["symbol"], "status": r["status"], "source": r["source"], "ms": r["cost"].get("ms")} for r in state.get("tool_results", [])],
                 "facts": [{k: f[k] for k in ("id", "tool", "field", "value", "as_of", "source", "status", "symbol", "unit", "label", "display")} for f in state.get("facts", [])],

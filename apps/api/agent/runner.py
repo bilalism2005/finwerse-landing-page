@@ -115,10 +115,10 @@ class Agent:
                 if expired or req.resume.get("pending_id") != pending["pending_id"]:
                     put(events.error("pending_expired", "That question has expired. Please ask again.", False))
                     return
-                graph_input = Command(resume={**req.resume, "typed": False})
+                graph_input = Command(resume={**req.resume, "typed": False}, update={"reply": self._reply(req, pending)})
                 run_id = snap.values.get("run_id") or run_id
             elif req.message is not None and not expired:
-                graph_input = Command(resume={"text": req.message, "typed": True})
+                graph_input = Command(resume={"text": req.message, "typed": True}, update={"reply": self._reply(req, pending)})
                 run_id = snap.values.get("run_id") or run_id
             else:
                 if expired and pending.get("kind") == "confirm" and getattr(self.deps, "actions", None) is not None and pending.get("action_id"):
@@ -172,9 +172,17 @@ class Agent:
                 put(self._done(st, thread_id, run_id))
 
     @staticmethod
+    def _reply(req: TurnRequest, pending: Dict[str, Any]) -> Dict[str, str]:
+        """What the user just answered an open question with: their words, or the label of the button they tapped."""
+        value = req.resume or {}
+        label = next((o.get("label") for o in pending.get("options", []) if o.get("id") == value.get("option_id")), None)
+        return {"client_message_id": req.client_message_id or "",
+                "text": req.message or value.get("text") or label or value.get("option_id") or ""}
+
+    @staticmethod
     def _new_input(req: TurnRequest, thread_id: str, run_id: str) -> Dict[str, Any]:
         return {"user_id": req.user_id or "", "thread_id": thread_id, "run_id": run_id,
-                "client_message_id": req.client_message_id or "", "message": req.message or "",
+                "client_message_id": req.client_message_id or "", "message": req.message or "", "reply": None,
                 "blocks_v": int(req.blocks_v or 0), "chip_intent": req.chip_intent}
 
     @staticmethod

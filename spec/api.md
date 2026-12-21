@@ -177,7 +177,7 @@ Design: `spec/agent.md`; behaviour: `spec/capabilities/ask-ai-chatbot.md`; log/p
 |---|---|---|
 | `message` | string | 1-2,000 characters after trimming (`ask-ai-chatbot.md` C2); control characters stripped; required unless `resume` or `chip` is given; must not be given together with `resume` or `chip` |
 | `thread_id` | UUID | optional; omitted starts a new thread; must belong to the caller |
-| `client_message_id` | UUID | required; one per user message; a repeat of an already-answered id replays the stored answer and runs nothing twice |
+| `client_message_id` | UUID | required; one per user message; a repeat of an already-answered id replays the stored answer and runs nothing twice. This covers replies to an open question too (`resume`, or a message typed while a card is open): the reply is stored as its own user message under its id (2026-12-21) |
 | `resume` | object `{pending_id: UUID, option_id?: string, text?: string (max 2,000)}` | answers an open `choices` question (exactly one of `option_id`/`text`); a `confirm` card is answered at `/chat/confirm`, not here |
 | `blocks_v` | integer, optional | **v3 (below).** `1` declares that the client renders `blocks` and `chips`; absent means an older client (plain-text answer) |
 | `chip` | object `{message_id: UUID, chip_id: string}`, optional | **v3 (below).** A tap on an answer chip; exactly one of `message`, `resume`, `chip` per request |

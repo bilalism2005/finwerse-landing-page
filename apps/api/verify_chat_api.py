@@ -337,6 +337,9 @@ class MemoryBackend:
             return
         if not existing:
             th["messages"].append({"id": uid(), "role": "user", "kind": "text", "content": rec["user_message"], "cmid": rec["client_message_id"], "run_id": rec["run_id"], "payload": None})
+        reply = rec.get("reply") or {}
+        if reply.get("client_message_id") and not any(m["cmid"] == reply["client_message_id"] for m in th["messages"]):
+            th["messages"].append({"id": uid(), "role": "user", "kind": "text", "content": reply["text"], "cmid": reply["client_message_id"], "run_id": rec["run_id"], "payload": None})
         asst = assistant_message_id(rec["run_id"], "choices" if kind == "choices" else "answer")
         if rec.get("answer") and not any(m["id"] == asst for m in th["messages"]):
             th["messages"].append({"id": asst, "role": "assistant", "kind": "choices" if kind == "choices" else "text", "content": rec["answer"],
@@ -362,7 +365,7 @@ class MemoryBackend:
                 continue
             um = next((m for m in th["messages"] if m["role"] == "user" and m["cmid"] == cmid), None)
             if um:
-                am = next((m for m in th["messages"] if m["role"] == "assistant" and m["run_id"] == um["run_id"]), None)
+                am = next((m for m in reversed(th["messages"]) if m["role"] == "assistant" and m["run_id"] == um["run_id"]), None)
                 if am:
                     return {"thread_id": tid, "run_id": um["run_id"], "message_id": am["id"], "kind": am["kind"], "content": am["content"],
                             "payload": am["payload"], "outcome": "asked" if am["kind"] == "choices" else "answered"}
@@ -550,7 +553,12 @@ adm, h2 = start_turn(rig, thread=h.thread_id, cmid=cmB, resume=resume)
 evs2 = parse_frames(drain(h2))
 run(rig.runtime.wait_idle())
 check("resume answers the same run (same run id in done and in the header handle)", evs2[-1].event == "done" and evs2[-1].data["run_id"] == h.run_id == h2.run_id and "TMCV" in "".join(e.data.get("text", "") for e in evs2))
-check("resume appended only the answer (user message not duplicated)", [(m["role"], m["kind"]) for m in th["messages"]] == [("user", "text"), ("assistant", "choices"), ("assistant", "text")])
+check("resume appends the reply and the answer (the question is not duplicated)",
+      [(m["role"], m["kind"]) for m in th["messages"]] == [("user", "text"), ("assistant", "choices"), ("user", "text"), ("assistant", "text")]
+      and th["messages"][2]["cmid"] == cmB and th["messages"][2]["content"] not in ("", "tell me about tata motors"))
+retry = admit(rig, thread=h.thread_id, resume=resume, cmid=cmB)
+check("a retry of the SAME reply (dropped connection) replays the stored answer instead of 'expired'",
+      retry.status == 200 and retry.replay is not None and retry.replay["message_id"] == th["messages"][-1]["id"])
 r = admit(rig, thread=h.thread_id, resume=resume, cmid=uid())
 check("an already-used pending id is 410 pending_expired before any stream", r.status == 410 and r.body["code"] == "pending_expired")
 rig2 = Rig()

@@ -238,6 +238,18 @@ class PostgresPersister(_Base):
                     user_msg_id = str(existing[0])          # the completion of a paused turn: same run, same user message
                 else:
                     added += 1
+                # The reply to an open question is its own message under its own id: a retry of that request then finds
+                # this run's answer (find_replay) instead of being told the question expired.
+                reply = rec.get("reply") or {}
+                reply_cmid = _uuid_or_none(reply.get("client_message_id"))
+                if reply_cmid and reply_cmid != cmid:
+                    if db.execute(pg_insert(models.ChatMessage).values(
+                            id=str(uuid.uuid4()), thread_id=tid, user_id=uid, role="user", kind="text", content=reply.get("text") or "",
+                            run_id=run_id, client_message_id=reply_cmid, created_at=now)
+                            .on_conflict_do_nothing(index_elements=[models.ChatMessage.user_id, models.ChatMessage.client_message_id],
+                                                    index_where=models.ChatMessage.client_message_id.isnot(None))
+                            .returning(models.ChatMessage.id)).scalar_one_or_none():
+                        added += 1
                 answer = rec.get("answer")
                 asst_id = None
                 if answer is not None and answer != "":
