@@ -154,6 +154,27 @@ first_b = min(d for d, f in ch.items() if f == "B")
 check(f"a family that only starts winning on 1 Jul is chosen only after its outcomes are known (first chosen {first_b.date()})",
       first_b >= pd.Timestamp("2019-07-01") + lag)
 
+# ---- 8. v2: per-date ranking uses only that date; the track-record chance only uses outcomes known earlier
+from training.cases import rank_features  # noqa: E402
+from training.evaluate import track_record  # noqa: E402
+r1 = rank_features(cases)
+later = cases.copy()
+last_day = later["date"].max()
+later.loc[later["date"] == last_day, "mom_ret63"] = 99.0
+r2 = rank_features(later)
+early = r1["date"] < last_day
+check("changing a later date's values leaves every earlier date's ranks unchanged", np.allclose(r1.loc[early, "mom_ret63"].fillna(9), r2.loc[early, "mom_ret63"].fillna(9)))
+check("market-wide features stay raw (not ranked)", (r1["mkt_nifty_ret63"].dropna() == cases["mkt_nifty_ret63"].dropna()).all())
+tt = walk_forward(cases, feats, "rise", 15, years=(2017, 2018, 2019))
+tt["out_rise"] = tt["y"]
+spy = tt.copy()
+spy.loc[spy["year"] == 2019, "out_rise"] = 1.0                     # pretend every 2019 case rose
+tr_a = track_record(tt, "out_rise", 15, min_cases=500)
+tr_b = track_record(spy, "out_rise", 15, min_cases=500)
+check("the track record produced chances for 2019", (tr_a["year"] == 2019).any())
+check("the 2019 track-record chance does not change when 2019's own outcomes change",
+      np.allclose(tr_a.loc[tr_a["year"] == 2019, "p_tr"], tr_b.loc[tr_b["year"] == 2019, "p_tr"]))
+
 print()
 if failures:
     print(f"{len(failures)} CHECK(S) FAILED: {failures}")

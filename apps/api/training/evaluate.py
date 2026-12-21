@@ -8,10 +8,10 @@ import pandas as pd
 from . import config
 
 
-def make_model(kind: str, seed: int = 0):
+def make_model(kind: str, seed: int = 0, max_depth: int = 3, learning_rate: float = 0.05):
     if kind == "trees":
         from sklearn.ensemble import HistGradientBoostingClassifier
-        return HistGradientBoostingClassifier(max_depth=3, learning_rate=0.05, max_iter=150, min_samples_leaf=500,
+        return HistGradientBoostingClassifier(max_depth=max_depth, learning_rate=learning_rate, max_iter=150, min_samples_leaf=500,
                                               early_stopping=False, random_state=seed)
     if kind == "logistic":
         from sklearn.linear_model import LogisticRegression
@@ -30,7 +30,10 @@ def scramble(train: pd.DataFrame, y: pd.Series, seed: int) -> pd.Series:
 
 def walk_forward(cases: pd.DataFrame, features: List[str], label: str, horizon: int, model: str = "trees",
                  condition: Optional[str] = None, scrambled: bool = False, seed: int = 0,
-                 years=config.TEST_YEARS) -> pd.DataFrame:
+                 years=config.TEST_YEARS, tune: bool = False) -> pd.DataFrame:
+    """Out-of-sample predictions for every test year. With `tune`, the tree settings are chosen from config.TUNE_GRID on
+    the last year inside each training window (an inner validation year), then refit on the whole window. The rise,
+    fall and beat outcomes are carried along so a relative model can also be marked on them (track record)."""
     y_col, ex = f"{label}{horizon}", f"exit{horizon}"
     if cases["date"].max() >= pd.Timestamp(config.LOCK_DATE):
         raise RuntimeError("the locked final-exam years must not be used for development")
@@ -45,7 +48,26 @@ def walk_forward(cases: pd.DataFrame, features: List[str], label: str, horizon: 
         if len(train) > config.MAX_TRAIN_ROWS:
             train = train.sample(config.MAX_TRAIN_ROWS, random_state=seed)
         y = scramble(train, train[y_col], seed) if scrambled else train[y_col]
-        t = test[["sym_id", "date", y_col, f"ret{horizon}"]].rename(columns={y_col: "y", f"ret{horizon}": "ret"}).copy()
+        keep = ["sym_id", "date", y_col, f"ret{horizon}"] + [c for c in (f"rise{horizon}", f"fall{horizon}", f"beat{horizon}") if c != y_col]
+        names = {f"rise{horizon}": "out_rise", f"fall{horizon}": "out_fall", f"beat{horizon}": "out_beat"}
+        names.update({y_col: "y", f"ret{horizon}": "ret"})          # the training label is always "y"
+        t = test[keep].rename(columns=names).copy()
+        if y_col in (f"rise{horizon}", f"fall{horizon}", f"beat{horizon}"):
+            t["out_" + label] = t["y"]
+        settings = {}
+        if tune and model == "trees" and not condition:
+            inner = pd.Timestamp(year - 1, 1, 1)
+            fit_part, val_part = train[train[ex] < inner], d[(d["date"] >= inner) & (d["date"] < start) & (d[ex] < start)]
+            if len(fit_part) > 20000 and len(val_part) > 2000:
+                yv = val_part[y_col].to_numpy()
+                best = None
+                for g in config.TUNE_GRID:
+                    pv = np.clip(make_model(model, seed, **g).fit(fit_part[features], y.loc[fit_part.index]).predict_proba(val_part[features])[:, 1], 1e-6, 1 - 1e-6)
+                    loss = -(yv * np.log(pv) + (1 - yv) * np.log(1 - pv)).mean()
+                    if best is None or loss < best[0]:
+                        best = (loss, g)
+                settings = best[1]
+        t["settings"] = str(settings)
         t["base_rate"] = float(y.mean())
         t["year"] = year
         if condition:
@@ -56,7 +78,7 @@ def walk_forward(cases: pd.DataFrame, features: List[str], label: str, horizon: 
                     m = make_model(model, seed).fit(train.loc[a, features], y[a])
                     t.loc[b, "p"] = m.predict_proba(test.loc[b, features])[:, 1]
         else:
-            m = make_model(model, seed).fit(train[features], y)
+            m = make_model(model, seed, **settings).fit(train[features], y)
             t["p"] = m.predict_proba(test[features])[:, 1]
         out.append(t)
     return pd.concat(out) if out else pd.DataFrame(columns=["sym_id", "date", "y", "ret", "p", "base_rate", "year"])
@@ -70,6 +92,58 @@ def _block_ci(per_day: pd.DataFrame, col: str, n: int = 600, seed: int = 1):
     rng = np.random.default_rng(seed)
     s = [pd.concat([blocks[i] for i in rng.integers(0, len(blocks), len(blocks))])[col].mean() for _ in range(n)]
     return [round(100 * float(np.percentile(s, 2.5)), 2), round(100 * float(np.percentile(s, 97.5)), 2)]
+
+
+def rank_ic(t: pd.DataFrame, horizon: int) -> Dict[str, Any]:
+    """Rank IC: the correlation, among stocks of the same date, between the score and the later return after costs;
+    averaged over dates. The t-statistic uses only non-overlapping dates (one every `horizon` trading days)."""
+    ic = t.groupby("date").apply(lambda g: g["p"].rank().corr(g["ret"].rank()) if len(g) > 20 else np.nan).dropna()
+    step = max(1, int(np.ceil(horizon / config.SIGNAL_EVERY)))
+    ind = ic.iloc[::step]
+    tstat = float(ind.mean() / ind.std(ddof=1) * np.sqrt(len(ind))) if len(ind) > 2 and ind.std(ddof=1) > 0 else float("nan")
+    q = t.groupby("date")["p"].rank(pct=True)
+    top, bot = t[q > 0.8].groupby("date")["ret"].mean(), t[q <= 0.2].groupby("date")["ret"].mean()
+    spread = (top - bot).dropna()
+    by_year = ic.groupby(ic.index.year).mean()
+    return {"ic": round(float(ic.mean()), 4), "ic_t": round(tstat, 2), "ic_positive_years": int((by_year > 0).sum()), "years": int(len(by_year)),
+            "top_minus_bottom_pct": round(100 * float(spread.mean()), 2), "ic_by_year": {int(k): round(float(v), 3) for k, v in by_year.items()}}
+
+
+def track_record(t: pd.DataFrame, outcome: str, horizon: int, years: int = config.TRACK_RECORD_YEARS, min_cases: int = 5000) -> pd.DataFrame:
+    """The chance a user would be shown: for each tenth of the score (ranked within its date), the share of earlier,
+    already-finished out-of-sample cases in the same tenth whose outcome came true, over the last `years` years.
+    Uses only cases whose outcome was known before the date it is shown for."""
+    t = t[t[outcome].notna()].copy()
+    t["decile"] = np.minimum((t.groupby("date")["p"].rank(pct=True) * 10).astype(int), 9)
+    lag = pd.Timedelta(days=int(horizon * 1.6) + 5)
+    out = []
+    for year in sorted(t["year"].unique()):
+        start = pd.Timestamp(int(year), 1, 1)
+        past = t[(t["date"] < start - lag) & (t["date"] >= start - pd.DateOffset(years=years) - lag)]
+        if len(past) < min_cases:
+            continue
+        rate = past.groupby("decile")[outcome].mean()
+        now = t[t["year"] == year].copy()
+        now["p_tr"] = now["decile"].map(rate)
+        now["base_tr"] = float(past[outcome].mean())
+        out.append(now)
+    return pd.concat(out) if out else pd.DataFrame()
+
+
+def judge_probability(t: pd.DataFrame, outcome: str, horizon: int) -> Dict[str, Any]:
+    """Accuracy and calibration of the track-record chance, against plain guessing with the same trailing share."""
+    tr = track_record(t, outcome, horizon)
+    if tr.empty:
+        return {}
+    y, p, g = tr[outcome].to_numpy(), tr["p_tr"].to_numpy(), tr["base_tr"].to_numpy()
+    acc = float(((p >= 0.5) == (y == 1)).mean())
+    guess = float(((g >= 0.5) == (y == 1)).mean())
+    cal = calibration(np.clip(p, 1e-6, 1 - 1e-6), y)
+    ll = lambda q: float(-(y * np.log(np.clip(q, 1e-6, 1 - 1e-6)) + (1 - y) * np.log(1 - np.clip(q, 1e-6, 1 - 1e-6))).mean())  # noqa: E731
+    return {"accuracy_pct": round(100 * acc, 1), "guess_pct": round(100 * guess, 1), "calibration_gap_pts": cal["calibration_gap_pts"],
+            "logloss_gain_pct": round(100 * (ll(g) - ll(p)) / ll(g), 2), "cases": int(len(tr)),
+            "lowest_tenth_pct": round(100 * float(tr.loc[tr["decile"] == 0, outcome].mean()), 1),
+            "highest_tenth_pct": round(100 * float(tr.loc[tr["decile"] == 9, outcome].mean()), 1)}
 
 
 def measure(t: pd.DataFrame) -> Dict[str, Any]:

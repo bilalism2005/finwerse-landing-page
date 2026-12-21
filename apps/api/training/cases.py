@@ -16,7 +16,7 @@ import pandas as pd
 from . import config
 from .features import stock_condition, stock_features
 
-LABELS = ("rise", "fall", "beat", "big_rise", "big_fall")
+LABELS = ("rise", "fall", "beat", "big_rise", "big_fall", "xs")
 
 
 def cost_of(turnover: np.ndarray) -> np.ndarray:
@@ -73,6 +73,7 @@ def build_cases(stocks: Dict[str, Tuple], nifty: pd.Series, calendar: pd.Datetim
             X[f"big_fall{hz}"] = f(raw <= -usual)
             X[f"usual{hz}"] = usual
             X[f"ret{hz}"] = np.where(ok, raw - cost, np.nan)
+            X[f"raw{hz}"] = np.where(ok, raw, np.nan)
             X[f"exit{hz}"] = np.where(ok, d[x2], np.datetime64("NaT"))
         parts.append(X)
     cases = pd.concat(parts, ignore_index=True).replace([np.inf, -np.inf], np.nan)
@@ -90,6 +91,9 @@ def build_cases(stocks: Dict[str, Tuple], nifty: pd.Series, calendar: pd.Datetim
     cases["mkt_breadth_63"] = by_day["mom_ret63"].transform(lambda s: (s > 0).mean())
     cases["mkt_breadth_ema"] = by_day["d_above_ema9"].transform("mean")
     cases["mkt_median_ret126"] = by_day["mom_ret126"].transform("median")
+    for hz in config.HORIZONS:          # v2 relative label: beats the middle stock of the same date (the market's move removed)
+        med = cases.groupby("date")[f"raw{hz}"].transform("median")
+        cases[f"xs{hz}"] = np.where(cases[f"raw{hz}"].notna(), (cases[f"raw{hz}"] > med).astype(float), np.nan)
     for hz in config.HORIZONS:                                    # the Nifty 50's own condition over the same look-back
         cn = pd.Series(stock_condition(nifty, hz), index=nifty.index)
         cases[f"condn{hz}"] = cn.reindex(cases["date"]).to_numpy()
@@ -101,8 +105,17 @@ def build_cases(stocks: Dict[str, Tuple], nifty: pd.Series, calendar: pd.Datetim
 def meta_columns() -> set:
     m = {"symbol", "sym_id", "date", "turnover", "tier"}
     for hz in config.HORIZONS:
-        m |= {f"{x}{hz}" for x in LABELS + ("usual", "ret", "exit", "cond", "condn")}
+        m |= {f"{x}{hz}" for x in LABELS + ("usual", "ret", "raw", "exit", "cond", "condn")}
     return m
+
+
+def rank_features(cases: pd.DataFrame) -> pd.DataFrame:
+    """v2: each stock feature becomes its place among all stocks of the same date, scaled -1..1 (same-date data only,
+    so still point in time). Market-wide features keep their raw value."""
+    cols = [c for c in feature_columns(cases) if not c.startswith(config.RAW_FEATURE_PREFIXES)]
+    out = cases.copy()
+    out[cols] = (cases.groupby("date")[cols].rank(pct=True) * 2 - 1).astype("float32")
+    return out
 
 
 def feature_columns(cases: pd.DataFrame, families: Iterable[str] = ()) -> list:
