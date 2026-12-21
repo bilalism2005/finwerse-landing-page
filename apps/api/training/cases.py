@@ -1,0 +1,100 @@
+"""Cases and labels. A case is one stock on one signal date D (the close of D is the last information used).
+
+Labels (owner decisions 2026-12-22), measured from the close of D, h trading days later:
+  rise  = 1 if the close is above D's close (no costs: the direction score)
+  fall  = 1 if the close is below D's close
+  beat  = 1 if the stock's return after costs is above the Nifty 50's return over the same dates
+  big_rise / big_fall = 1 if the move is at least the stock's usual move over h days
+                        (daily volatility of the last 63 sessions x sqrt(h), known at D)
+  ret   = the return after costs (money figures only)
+"""
+from typing import Dict, Iterable, Tuple
+
+import numpy as np
+import pandas as pd
+
+from . import config
+from .features import stock_condition, stock_features
+
+LABELS = ("rise", "fall", "beat", "big_rise", "big_fall")
+
+
+def cost_of(turnover: np.ndarray) -> np.ndarray:
+    out = np.full(len(turnover), config.COST_TIERS[-1][1])
+    for floor, cost in reversed(config.COST_TIERS[:-1]):
+        out = np.where(turnover > floor, cost, out)
+    return out
+
+
+def stock_frame(dates, ohlcv: np.ndarray) -> pd.DataFrame:
+    df = pd.DataFrame(ohlcv, columns=list("ohlcv"), index=pd.DatetimeIndex(dates))
+    df = df[(df.c > 0) & (df.h > 0) & (df.l > 0)]
+    return df[~df.index.duplicated()].sort_index()
+
+
+def build_cases(stocks: Dict[str, Tuple], nifty: pd.Series, calendar: pd.DatetimeIndex) -> pd.DataFrame:
+    """One row per (stock, signal date on `calendar`) with all features and labels. Rows that cannot be labelled
+    (window not finished, below the liquidity floor, an unadjusted split inside) keep NaN labels."""
+    parts = []
+    for k, (sym, (dates, ohlcv)) in enumerate(sorted(stocks.items())):
+        df = stock_frame(dates, ohlcv)
+        if len(df) < config.MIN_SESSIONS + 20:
+            continue
+        idx = df.index.get_indexer(calendar)
+        idx = idx[idx >= config.MIN_SESSIONS]
+        if not len(idx):
+            continue
+        nf = nifty.reindex(df.index, method="ffill")
+        X = stock_features(df, nf).iloc[idx].astype("float32")
+        c, d, n = df.c.to_numpy(), df.index.to_numpy(), len(df)
+        turnover = (df.c * df.v).rolling(60).median().to_numpy()[idx]
+        seam = (df.c.pct_change().abs() > config.SPLIT_SEAM_MOVE).cumsum().to_numpy()
+        vol = df.c.pct_change().rolling(config.USUAL_MOVE_DAYS).std().to_numpy()[idx]
+        X["symbol"] = sym
+        X["sym_id"] = k
+        X["date"] = d[idx]
+        X["turnover"] = turnover
+        for hz in config.HORIZONS:
+            X[f"cond{hz}"] = stock_condition(df.c, hz)[idx]
+        cost = cost_of(np.nan_to_num(turnover))
+        nfa = nf.to_numpy()
+        for hz in config.HORIZONS:
+            ex = idx + hz
+            ok = (turnover >= config.LIQUIDITY_FLOOR_RS) & (ex < n)
+            x2 = np.where(ok, ex, 0)
+            ok &= (seam[x2] == seam[idx]) & ((d[x2] - d[idx]) <= np.timedelta64(int(hz * 1.6 + 15), "D"))
+            raw = c[x2] / c[idx] - 1
+            usual = vol * np.sqrt(hz)
+            f = lambda cond: np.where(ok, cond.astype(float), np.nan)  # noqa: E731
+            X[f"rise{hz}"] = f(raw > 0)
+            X[f"fall{hz}"] = f(raw < 0)
+            X[f"beat{hz}"] = f(raw - cost > nfa[x2] / nfa[idx] - 1)
+            X[f"big_rise{hz}"] = f(raw >= usual)
+            X[f"big_fall{hz}"] = f(raw <= -usual)
+            X[f"usual{hz}"] = usual
+            X[f"ret{hz}"] = np.where(ok, raw - cost, np.nan)
+            X[f"exit{hz}"] = np.where(ok, d[x2], np.datetime64("NaT"))
+        parts.append(X)
+    cases = pd.concat(parts, ignore_index=True).replace([np.inf, -np.inf], np.nan)
+    cases["date"] = pd.to_datetime(cases["date"])
+    for hz in config.HORIZONS:
+        cases[f"exit{hz}"] = pd.to_datetime(cases[f"exit{hz}"])
+    return cases
+
+
+def meta_columns() -> set:
+    m = {"symbol", "sym_id", "date", "turnover"}
+    for hz in config.HORIZONS:
+        m |= {f"{x}{hz}" for x in LABELS + ("usual", "ret", "exit", "cond")}
+    return m
+
+
+def feature_columns(cases: pd.DataFrame, families: Iterable[str] = ()) -> list:
+    from .features import family_of
+    fam = set(families)
+    return [c for c in cases.columns if c not in meta_columns() and (not fam or family_of(c) in fam)]
+
+
+def signal_calendar(nifty: pd.Series) -> pd.DatetimeIndex:
+    idx = nifty.index[nifty.index >= pd.Timestamp(config.SIGNALS_FROM)]
+    return idx[::config.SIGNAL_EVERY]

@@ -1,0 +1,4 @@
+# Offline training only; not installed on the Render services (they use apps/api/requirements.txt).
+numpy
+pandas
+scikit-learn

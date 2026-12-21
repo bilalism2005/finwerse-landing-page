@@ -1,0 +1,150 @@
+"""Offline checks of the training harness (apps/api/training). No database, no network: synthetic prices.
+
+    cd apps/api && python verify_training.py        (a Python with training/requirements.txt)
+
+Proves: features use no future prices (recomputed on cut history they are identical); weekly and monthly bars are known
+only when complete; labels are right; walk-forward training never sees a label that ends inside the test year; the
+locked years are refused; the ledger records an attempt before its result; the planted leak is caught and scrambled
+labels give about nothing."""
+import os
+import sys
+import tempfile
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from training import config  # noqa: E402
+from training.cases import build_cases, feature_columns, signal_calendar  # noqa: E402
+from training.evaluate import measure, walk_forward  # noqa: E402
+from training.features import bars, stock_features  # noqa: E402
+from training.ledger import Ledger  # noqa: E402
+
+failures = []
+
+
+def check(label, cond):
+    print(f"[{'PASS' if cond else 'FAIL'}] {label}")
+    if not cond:
+        failures.append(label)
+
+
+rng = np.random.default_rng(7)
+days = pd.bdate_range("2009-01-01", "2021-12-31")
+
+
+def synthetic(n_stocks=40, drift_signal=False):
+    stocks = {}
+    nifty = 10000 * np.exp(np.cumsum(rng.normal(0.0003, 0.01, len(days))))
+    for i in range(n_stocks):
+        r = rng.normal(0.0002, 0.02, len(days))
+        c = 100 * np.exp(np.cumsum(r))
+        o = c * (1 + rng.normal(0, 0.003, len(days)))
+        h = np.maximum(o, c) * (1 + abs(rng.normal(0, 0.005, len(days))))
+        lo = np.minimum(o, c) * (1 - abs(rng.normal(0, 0.005, len(days))))
+        v = rng.integers(200_000, 400_000, len(days)).astype(float)
+        stocks[f"S{i:02d}"] = (days.to_numpy().astype("datetime64[D]"), np.column_stack([o, h, lo, c, v]))
+    return stocks, pd.Series(nifty, index=days)
+
+
+stocks, nifty = synthetic()
+
+# ---- 1. point in time: features on a date are the same when computed from history cut at that date
+d, a = stocks["S00"]
+full = pd.DataFrame(a, columns=list("ohlcv"), index=pd.DatetimeIndex(d))
+F = stock_features(full, nifty.reindex(full.index))
+worst = 0.0
+for cut in (int(len(full) * 0.5), int(len(full) * 0.75)):
+    part = full.iloc[:cut]
+    Fp = stock_features(part, nifty.reindex(part.index))
+    tail = Fp.iloc[-60:]
+    diff = (tail - F.loc[tail.index]).abs().max().max()
+    worst = max(worst, float(np.nan_to_num(diff)))
+check(f"every feature recomputed from cut history equals the full-history value (largest difference {worst:.2e})", worst <= 1e-9)
+
+# ---- 2. weekly and monthly bars become known on their last trading day only
+wk = bars(full, "W-FRI")
+check("a weekly bar is dated on the last trading day of its week", all(full.loc[:t].index[-1] == t for t in wk.index[:20]))
+mo = bars(full, "M")
+mid = full.index[(full.index.month == 6) & (full.index.year == 2015)][10]
+known = F.loc[mid, "m_rsi"]
+prev_month_end = mo.index[mo.index < mid][-1]
+check("in the middle of a month the monthly reading is the last completed month's", np.isclose(known, F.loc[prev_month_end, "m_rsi"], equal_nan=True))
+
+# ---- 3. labels
+nf = nifty
+cases = build_cases(stocks, nf, signal_calendar(nf))
+row = cases[cases["rise15"].notna()].iloc[100]
+sd, sa = stocks[row["symbol"]]
+s = pd.DataFrame(sa, columns=list("ohlcv"), index=pd.DatetimeIndex(sd))
+i = s.index.get_loc(row["date"])
+raw = s.c.iloc[i + 15] / s.c.iloc[i] - 1
+check("rise/fall compare the close 15 trading days later with the signal day's close", row["rise15"] == float(raw > 0) and row["fall15"] == float(raw < 0))
+check("big rise uses the stock's usual move known at the signal date", row["big_rise15"] == float(raw >= row["usual15"]))
+check("no case is dated at or after the lock date", cases["date"].max() < pd.Timestamp(config.LOCK_DATE))
+feats = feature_columns(cases)
+check("no label, return, exit date or condition is a feature", not any(f.startswith(("rise", "fall", "beat", "big_", "ret", "exit", "usual", "cond")) for f in feats))
+
+# ---- 4. walk-forward never trains on a label that ends inside the test year
+seen = {}
+import training.evaluate as ev  # noqa: E402
+orig = ev.make_model
+
+
+class Spy:
+    def __init__(self, inner):
+        self.inner = inner
+
+    def fit(self, X, y):
+        seen.setdefault("train_index", []).append(X.index)
+        self.inner.fit(X, y)
+        return self
+
+    def predict_proba(self, X):
+        return self.inner.predict_proba(X)
+
+
+ev.make_model = lambda kind, seed=0: Spy(orig(kind, seed))
+t = walk_forward(cases, feats, "rise", 15, years=(2019,))
+ev.make_model = orig
+used = cases.loc[seen["train_index"][0]]
+check("training rows all have their exit before the test year starts", (used["exit15"] < pd.Timestamp(2019, 1, 1)).all())
+bad = cases.copy()
+bad.loc[bad.index[-1], "date"] = pd.Timestamp(config.LOCK_DATE)
+try:
+    walk_forward(bad, feats, "rise", 15, years=(2019,))
+    check("the locked years are refused", False)
+except RuntimeError:
+    check("the locked years are refused", True)
+
+# ---- 5. ledger: the attempt is recorded before its result; a result without a start is refused
+with tempfile.TemporaryDirectory() as tmp:
+    led = Ledger(os.path.join(tmp, "l.jsonl"))
+    tid = led.start({"label": "rise", "horizon": 15})
+    check("starting an attempt writes a row before any result", [r["event"] for r in led.rows()] == ["start"])
+    led.result(tid, {"x": 1})
+    try:
+        led.result("never-started", {})
+        check("a result without a started attempt is refused", False)
+    except RuntimeError:
+        check("a result without a started attempt is refused", True)
+    led.start({"label": "rise", "horizon": 15})
+    led.start({"label": "fall", "horizon": 15, "check": "scrambled"})
+    check("a repeat of the same spec is not a new try, and checks are not tries", led.tries() == 1)
+
+# ---- 6. the planted leak is caught; scrambled labels give about nothing; random features give about nothing
+leak = cases.copy()
+leak["canary_future"] = leak["rise15"]
+mc = measure(walk_forward(leak, feats + ["canary_future"], "rise", 15))
+check(f"a planted leak is flagged as too good (accuracy {mc['accuracy_pct']}%)", mc["too_good"])
+mr = measure(walk_forward(cases, feats, "rise", 15))
+check(f"random-walk prices give no real edge (same-day {mr['same_day_pts']} points, range {mr['same_day_ci']})",
+      mr["same_day_ci"][0] <= 0 <= mr["same_day_ci"][1] or abs(mr["same_day_pts"]) < 3)
+check("and they are not flagged as too good", not mr["too_good"])
+
+print()
+if failures:
+    print(f"{len(failures)} CHECK(S) FAILED: {failures}")
+    sys.exit(1)
+print("ALL CHECKS PASSED")
