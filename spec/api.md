@@ -25,6 +25,8 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 
 ### `GET /stocks/top`
 **Purpose:** Ranked list of stocks by a given score/timeframe — backs the Discover screen.
+
+`liquid=true` (default false; the mobile home screen sends it) leaves out thinly traded stocks, the same rule as the chat's ranked list (`services/liquidity.py`, owner decision 2026-12-21). Search's full score map does not send it.
 **Query params:** `score_type` (`overall`\|`technical`\|`safety`\|`sentiment`, required), `timeframe` (`short`\|`medium`\|`long`, required), `limit` (default 10)
 **Response:** `[{"symbol": str, "score": float, "sector": str}]`
 **Error cases:** `400` invalid score_type/timeframe combination.

@@ -50,7 +50,7 @@ FIXED_NUMBERS = {"-100", "100", "40", "65", "1", "2", "3", "4", "5", "6", "7", "
 RUPEE = "\u20b9"
 
 RANKED_HEADING = "Highest Finwerse scores, not recommendations"
-RANKED_FILTER_NOTE = "Only stocks that trade a lot and have a current score are listed. Stocks under review are left out."
+RANKED_FILTER_NOTE = "Only stocks that trade a lot and have a current score are listed. Some may use older company data."
 
 PILLAR_LABEL = {"overall": "Overall score", "technical": "Technical score", "safety": "Safety score", "sentiment": "Sentiment score"}
 PILLAR_CARD = {"overall": "score.overall", "technical": "score.technical", "safety": "score.safety", "sentiment": "score.sentiment"}

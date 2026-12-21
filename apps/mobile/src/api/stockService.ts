@@ -4,7 +4,7 @@ import { apiClient } from './client';
 import { Timeframe } from '../store';
 import { coerceScore } from '../search/indexUtils';
 
-const CACHE_KEY_TOP_STOCKS = '@finwerse/top_stocks_cache_';
+const CACHE_KEY_TOP_STOCKS = '@finwerse/top_stocks_cache_v2_';
 
 export interface StockItem {
   symbol: string;
@@ -23,7 +23,7 @@ export interface StockScoreDetail {
 }
 
 /**
- * Fetch top stocks with direct Supabase query (sub-50ms) + local caching + API fallback
+ * Fetch the top stocks from the API, with the last answer cached for offline use
  */
 export async function getTopStocks(
   scoreType: string = 'overall',
@@ -32,42 +32,10 @@ export async function getTopStocks(
 ): Promise<{ stocks: StockItem[]; fromCache?: boolean }> {
   const cacheKey = `${CACHE_KEY_TOP_STOCKS}${scoreType}_${timeframe}`;
 
-  // 1. Try Direct Supabase Query (instant sub-50ms, zero cold starts)
+  // The server leaves out thinly traded stocks (the same rule as the chat's list), so this is not read straight
+  // from Supabase: that cannot filter by traded value.
   try {
-    const supabase = getSupabase();
-    const colName = `${scoreType}_score_${timeframe}`;
-    
-    let query = supabase
-      .from('stock_scores')
-      .select(`stock_symbol, ${colName}, sector`)
-      .not(colName, 'is', null)
-      .order(colName, { ascending: false, nullsFirst: false })
-      .limit(limit);
-
-    if (scoreType === 'sentiment') {
-      query = query.neq(colName, 'Not Available');
-    }
-
-    const { data, error } = await query;
-
-    if (!error && data && data.length > 0) {
-      const formatted: StockItem[] = data.map((item: any) => ({
-        symbol: item.stock_symbol,
-        score: Number(item[colName]) || 0,
-        sector: item.sector,
-      }));
-
-      // Cache the result asynchronously for instant offline renders
-      AsyncStorage.setItem(cacheKey, JSON.stringify(formatted)).catch(() => {});
-      return { stocks: formatted };
-    }
-  } catch (err) {
-    console.warn('Direct Supabase stock fetch failed, falling back to API:', err);
-  }
-
-  // 2. Fallback to Render FastAPI backend
-  try {
-    const res = await apiClient.get(`/stocks/top?score_type=${scoreType}&timeframe=${timeframe}&limit=${limit}`);
+    const res = await apiClient.get(`/stocks/top?score_type=${scoreType}&timeframe=${timeframe}&limit=${limit}&liquid=true`);
     if (res.data && Array.isArray(res.data) && res.data.length > 0) {
       const formatted: StockItem[] = res.data.map((item: any) => ({
         symbol: item.symbol,
@@ -81,7 +49,7 @@ export async function getTopStocks(
     console.warn('API stock fetch failed, falling back to local cache:', apiErr);
   }
 
-  // 3. Fallback to cached data if both network requests fail
+  // Offline or the server is unreachable: the last list it gave
   try {
     const cached = await AsyncStorage.getItem(cacheKey);
     if (cached) {

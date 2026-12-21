@@ -1030,22 +1030,23 @@ txt = text_of(evs)
 rec = last_rec(deps)
 check("highest scores: headed 'not recommendations', all three holding periods, as-of date, stored scores, no model call", "Highest Finwerse scores, not recommendations" in txt and all(h in txt for h in ("Short: 1.", "Medium: 1.", "Long: 1.")) and "18 Dec 2026" in txt
       and not any(m.get("role") == "writer" for m in rec["models"]) and {f["source"] for f in rec["facts"] if f["tool"] == "ranked"} == {"stock_scores"})
-check("... restricted to liquid, training-eligible stocks: the ETF, the thinly traded stock and the stock under review are left out", not any(s in txt for s in ("GOLDETF", "THINCO", "SPLITCO", "NEWCO")) and "TCS" in txt)
+check("... only thinly traded stocks are hidden (owner decision 2026-12-21)", "THINCO" not in txt and "TCS" in txt)
 check("... descriptive wording only: starts with the fixed 'cannot pick a single best stock' sentence (D1), no banned word, each score has its band in words, and it says probability scores are not available yet",
       txt.startswith("Ask AI cannot pick a single best stock.") and txt.lower().count("best") == 1 and not find_banned_wording(txt, [], "highest scores today") and "green band" in txt and "amber band" in txt and "no probability scores yet" in txt)
 rows_short = [f for f in rec["facts"] if f["tool"] == "ranked" and f["field"] == "overall_score_short"]
-check("... ranked by today's stored overall score, highest first, at most 5 per period", [f["symbol"] for f in rows_short][:2] == ["TCS", "RELIANCE"] and len(rows_short) <= config.RANKED_LIST_SIZE == 5 and [f["value"] for f in rows_short] == sorted([f["value"] for f in rows_short], reverse=True))
+check("... ranked by today's stored overall score, highest first, at most 5 per period", [f["symbol"] for f in rows_short][:3] == ["GOLDETF", "SPLITCO", "TCS"] and len(rows_short) <= config.RANKED_LIST_SIZE == 5 and [f["value"] for f in rows_short] == sorted([f["value"] for f in rows_short], reverse=True))
 evs, agent, deps = agent_run("u_none", "top stocks for the long term")
 check("a stated holding period narrows the list to that period only", "Long holding period" in text_of(evs) and "Short holding period" not in text_of(evs) and "Medium holding period" not in text_of(evs))
 evs, agent, deps = agent_run("u_none", "highest scores today", repo=FakeRepository(world={"NEWCO": WORLD["NEWCO"], "GOLDETF": WORLD["GOLDETF"]}))
-check("when no stock passes the filters the answer says so; nothing is invented", "No stock could be listed" in text_of(evs) and "Highest Finwerse scores, not recommendations" in text_of(evs))
+evs, agent, deps = agent_run("u_none", "highest scores today", repo=FakeRepository(world={"THINCO": WORLD["THINCO"]}))
+check("when no stock trades enough the answer says so; nothing is invented", "No stock could be listed" in text_of(evs) and "Highest Finwerse scores, not recommendations" in text_of(evs))
 
 # SqlRepository.top_scores against the PostgreSQL dialect
 cand = [("AAA", 90.0, NOW), ("BBB", 85.0, NOW), ("CCC", 80.0, NOW), ("DDD", 75.0, NOW), ("EEE", 70.0, NOW)]
 
 
 def top_responder(kind, sql, *a):
-    if kind == "all" and "FROM stock_scores JOIN symbol_mapping" in sql:
+    if kind == "all" and "FROM stock_scores" in sql and "ORDER BY" in sql:
         return cand
     if kind == "all" and "FROM corporate_actions" in sql:
         _t = datetime.now(UTC).date()
@@ -1060,10 +1061,10 @@ def top_responder(kind, sql, *a):
 sessT = RSession(top_responder)
 out = SqlRepository(session_factory=lambda: sessT).top_scores("medium", 5, 60)
 sqls = " || ".join(s for _, s in sessT.log)
-check("SqlRepository.top_scores: candidates are training-eligible, not ETFs, data_status SUCCESS, highest first, limited to the pool", "symbol_mapping.training_eligible IS true" in sqls and "symbol_mapping.instrument_type != 'etf'" in sqls and "stock_scores.data_status = 'SUCCESS'" in sqls
-      and "ORDER BY stock_scores.overall_score_medium DESC" in sqls and "LIMIT 60" in sqls)
-check("... under-review stocks (D4: a quarantined split or bonus within 120 days, or applied and not re-scored; old and 'other' quarantines stay), the illiquid (median traded value below the floor), and those with too little history are excluded", [r["symbol"] for r in out] == ["AAA", "EEE"]
-      and "corporate_actions.status IN ('applied', 'quarantined')" in sqls and "corporate_actions.rescored_at" in sqls and "percentile_cont(0.5) WITHIN GROUP" in sqls and "stock_candles.close * stock_candles.volume" in sqls and "stock_candles.timeframe = 'D'" in sqls)
+check("SqlRepository.top_scores: highest current scores first, limited to the pool; no fund, eligibility or review filter", "stock_scores.data_status != 'FAILED'" in sqls
+      and "ORDER BY stock_scores.overall_score_medium DESC" in sqls and "LIMIT 60" in sqls and "symbol_mapping" not in sqls and "corporate_actions" not in sqls)
+check("... only the illiquid (median traded value below the floor) and those with too little history are excluded", [r["symbol"] for r in out] == ["AAA", "CCC", "EEE"]
+      and "percentile_cont(0.5) WITHIN GROUP" in sqls and "stock_candles.close * stock_candles.volume" in sqls and "stock_candles.timeframe = 'D'" in sqls)
 check("... it reads only (no write statement), and the liquidity floor is the 50 lakh proposal", not sessT.writes and config.LIQUIDITY_FLOOR_RS == 5_000_000.0 and config.LIQUIDITY_DAYS == 60)
 
 # SqlRepository.impulse_trade (the analyzer functions are the real ones; only their database reads are scripted)

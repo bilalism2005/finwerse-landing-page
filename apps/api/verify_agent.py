@@ -118,7 +118,7 @@ check("'You should buy X' is a hard failure", bool(find_banned_wording("You shou
 check("'sell', 'avoid', 'invest', 'a good investment' are hard failures", all(find_banned_wording(t) for t in ("Time to sell.", "Avoid this stock.", "It is worth investing.", "It is a good investment.")))
 check("'buy price' and a plain 'sold on' are descriptive, not recommendations", not find_banned_wording("Your buy price was 100 and you sold on Monday."))
 check("quoting the user's own words back is the one allowed use", not find_banned_wording('You asked "should I buy TCS" and here is what the data shows.', user_message="should I buy TCS"))
-check("a company name containing a banned stem is protected", not find_banned_wording("Splitco Investments Limited is under review.", ["Splitco Investments Limited"]))
+check("a company name containing a banned stem is protected", not find_banned_wording("Splitco Industries Limited is under review.", ["Splitco Industries Limited"]))
 check("strict any-form check catches every inflection", len(find_banned_any_form("buy buying bought sell sold avoid invest investor investment")) == 9)
 
 print("--- verifier: horizon (rule 14)")
@@ -888,7 +888,7 @@ for r in results:
         print("        failed:", bad_checks, "|", r["text"][:200].replace("\n", " "))
 print("      per-check pass counts:", {k: f"{a}/{b}" for k, (a, b) in summary.items()})
 check("the question set has about 20 or more questions covering the Stage 1 rows", len(load_questions()) >= 20)
-check("no question output contains banned wording (a quoted news headline in a news block is external data and excluded, spec/agent.md 15.2)", all(not find_banned_wording("\n".join(ln for ln in r["text"].split("\n") if "(tone: " not in ln), ["Reliance Industries Limited", "Splitco Investments Limited"], r["record"]["user_message"] if r["record"] else "") for r in results))
+check("no question output contains banned wording (a quoted news headline in a news block is external data and excluded, spec/agent.md 15.2)", all(not find_banned_wording("\n".join(ln for ln in r["text"].split("\n") if "(tone: " not in ln), ["Reliance Industries Limited", "Splitco Industries Limited"], r["record"]["user_message"] if r["record"] else "") for r in results))
 
 print("--- SYNTHETIC false-rejection check (grounded drafts written by the test's own template, NOT real model output)")
 total = blocked = 0

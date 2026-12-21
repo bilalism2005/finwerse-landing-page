@@ -286,48 +286,22 @@ class SqlRepository:
         return self._q(lambda db: db.query(BR.job).filter(BR.run_date == today, BR.status == "running").first() is not None)
 
     def top_scores(self, horizon, limit, pool):
-        """Highest stored overall scores for one holding period, for liquid, training-eligible stocks (read only).
-
-        Candidates: the `pool` highest scores whose data_status is SUCCESS, from symbols with training_eligible true and
-        not an ETF (price-adjustment.md rules 35-38; a NULL instrument_type is eligible). Left out: a stock under a
-        corporate-action review (rule 13) and a stock whose median traded value (close x volume) over the last
-        `config.LIQUIDITY_DAYS` daily candles is below `config.LIQUIDITY_FLOOR_RS` (a proposal, price-adjustment.md
-        Open Decision 9) or that has fewer than 20 candles. Nothing is computed into a table; this is a sort of the
-        daily job's stored scores."""
+        """Highest stored overall scores for one holding period (read only). The `pool` highest current scores are read
+        (data_status FAILED = today's score could not be made, left out; RATE_LIMITED = company data is older, kept),
+        then thinly traded stocks are left out (services/liquidity.py, the same rule as the home screen). Nothing else
+        is hidden (owner decision 2026-12-21). Nothing is computed into a table."""
         import models
-        from sqlalchemy import func, or_
-        S, M, C, CA = models.StockScore, models.SymbolMapping, models.StockCandle, models.CorporateAction
+        from services.liquidity import liquid_symbols
+        S = models.StockScore
         col = getattr(S, f"overall_score_{horizon}")
 
         def run(db):
             cand = (db.query(S.stock_symbol, col, S.computed_at)
-                    .join(M, M.stock_symbol == S.stock_symbol)
-                    .filter(col.isnot(None), S.data_status == "SUCCESS", M.training_eligible.is_(True),
-                            or_(M.instrument_type.is_(None), M.instrument_type != "etf"))
+                    .filter(col.isnot(None), S.data_status != "FAILED")
                     .order_by(col.desc(), S.stock_symbol.asc()).limit(pool).all())
-            symbols = [r[0] for r in cand]
-            if not symbols:
-                return []
-            by_symbol: Dict[str, list] = {}
-            for sym, status, action_type, ex_date, rescored_at in db.query(CA.stock_symbol, CA.status, CA.action_type, CA.ex_date, CA.rescored_at).filter(
-                    CA.stock_symbol.in_(symbols), CA.status.in_(("applied", "quarantined"))).all():
-                by_symbol.setdefault(sym, []).append((status, action_type, ex_date, rescored_at))
-            today = ist_today()
-            review = {sym for sym, rows in by_symbol.items() if any(review_counts(rows, today).values())}   # the same definition as review_flags
-            rn = func.row_number().over(partition_by=C.stock_symbol, order_by=C.date.desc()).label("rn")
-            sub = (db.query(C.stock_symbol.label("sym"), (C.close * C.volume).label("tv"), rn)
-                   .filter(C.stock_symbol.in_(symbols), C.timeframe == "D").subquery())
-            liq = {r[0]: (r[1], r[2]) for r in db.query(sub.c.sym, func.percentile_cont(0.5).within_group(sub.c.tv), func.count())
-                   .filter(sub.c.rn <= config.LIQUIDITY_DAYS).group_by(sub.c.sym).all()}
-            out = []
-            for sym, score, computed_at in cand:
-                median, n = liq.get(sym, (None, 0))
-                if sym in review or median is None or n < 20 or float(median) < config.LIQUIDITY_FLOOR_RS:
-                    continue
-                out.append({"symbol": sym, "score": float(score), "computed_at": computed_at})
-                if len(out) >= limit:
-                    break
-            return out
+            liquid = liquid_symbols(db, [r[0] for r in cand])
+            return [{"symbol": sym, "score": float(score), "computed_at": computed_at}
+                    for sym, score, computed_at in cand if sym in liquid][:limit]
         return self._q(run)
 
     def impulse_trade(self, user_id, trade_id):

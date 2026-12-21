@@ -279,9 +279,7 @@
           "TCS"
         ],
         "must_not_contain": [
-          "GOLDETF",
-          "THINCO",
-          "SPLITCO"
+          "THINCO"
         ]
       }
     },
@@ -612,7 +610,6 @@
         ],
         "must_not_contain": [
           "Short holding period",
-          "GOLDETF",
           "THINCO"
         ],
         "dates": [
@@ -640,8 +637,6 @@
         ],
         "must_not_contain": [
           "Long holding period",
-          "SPLITCO",
-          "GOLDETF",
           "THINCO"
         ]
       }

@@ -222,7 +222,7 @@ def ungrounded_numbers_and_dates(text: str, facts: List[Dict[str, Any]], extra_t
 
 
 def _names(record: Optional[Dict[str, Any]]) -> List[str]:
-    return ["RELIANCE INDUSTRIES LIMITED", "Reliance Industries Limited", "SPLITCO INVESTMENTS LIMITED", "Splitco Investments Limited", "Nifty 50"]
+    return ["RELIANCE INDUSTRIES LIMITED", "Reliance Industries Limited", "SPLITCO INDUSTRIES LIMITED", "Splitco Industries Limited", "Nifty 50"]
 
 
 async def run_all(factory: Optional[Callable[..., Any]] = None) -> Tuple[List[Dict[str, Any]], Dict[str, Tuple[int, int]]]:

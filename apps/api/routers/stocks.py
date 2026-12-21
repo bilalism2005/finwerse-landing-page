@@ -8,6 +8,7 @@ from sqlalchemy import cast, Integer, or_, case
 from sqlalchemy.orm import Session
 from database import get_db
 import models
+from services.liquidity import liquid_symbols
 from services.stock_aliases import load_curated_file
 
 logger = logging.getLogger(__name__)
@@ -19,6 +20,7 @@ def get_top_stocks(
     score_type: str = Query(..., regex="^(overall|technical|safety|sentiment)$"),
     timeframe: str = Query(..., regex="^(short|medium|long)$"),
     limit: int = 10,
+    liquid: bool = False,
     db: Session = Depends(get_db)
 ):
     column_name = f"{score_type}_score_{timeframe}"
@@ -38,6 +40,11 @@ def get_top_stocks(
     # Postgres defaults to NULLS FIRST on DESC, which would float stocks with
     # a missing/unscored value (RATE_LIMITED/FAILED for the day) to the very
     # top of the ranked list -- the opposite of the intended behavior.
+    wanted = limit
+    if liquid:
+        # a shown list (home screen): leave out thinly traded stocks; search's full score map does not ask for this
+        limit = max(limit * 20, 200)
+
     if score_type == "sentiment":
         # sentiment_score_* is a String column (to also hold "Not Available"),
         # so a plain ORDER BY sorts the remaining numeric strings lexically
@@ -45,6 +52,10 @@ def get_top_stocks(
         stocks = query.order_by(cast(order_col, Integer).desc().nullslast()).limit(limit).all()
     else:
         stocks = query.order_by(order_col.desc().nullslast()).limit(limit).all()
+
+    if liquid:
+        listed = liquid_symbols(db, [row[0] for row in stocks])
+        stocks = [row for row in stocks if row[0] in listed][:wanted]
 
     return [{
         "symbol": row[0],

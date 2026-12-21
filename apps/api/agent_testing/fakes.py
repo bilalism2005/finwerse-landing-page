@@ -58,7 +58,7 @@ SYMBOL_ROWS: List[Tuple[str, Optional[str], Optional[str], Optional[int]]] = [
     ("SBIN", "STATE BANK OF INDIA", '["sbi"]', 1),
     ("SBILIFE", "SBI LIFE INSURANCE COMPANY LIMITED", "[]", 1),
     ("MRF", "MRF LIMITED", "[]", 1),
-    ("SPLITCO", "SPLITCO INVESTMENTS LIMITED", "[]", 2),
+    ("SPLITCO", "SPLITCO INDUSTRIES LIMITED", "[]", 2),
     ("NEWCO", "NEWCO LIMITED", "[]", 3),
 ]
 PRIORITIES = {"TMPV": 1}
@@ -314,7 +314,7 @@ class FakeRepository:
             rows = []
             for sym, d in self.world.items():
                 v = getattr(d, "overall")[("short", "medium", "long").index(horizon)]
-                if not d.scored or v is None or not d.training_eligible or d.liquidity < cfg.LIQUIDITY_FLOOR_RS or any(d.review.values()):
+                if not d.scored or v is None or d.liquidity < cfg.LIQUIDITY_FLOOR_RS:
                     continue
                 rows.append({"symbol": sym, "score": float(v), "computed_at": ist_midnight_utc(LAST_TRADING_DAY) + timedelta(hours=10)})
             rows.sort(key=lambda r: (-r["score"], r["symbol"]))

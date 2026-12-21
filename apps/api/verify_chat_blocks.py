@@ -405,7 +405,7 @@ cmp_ = turn(make_agent()[0], "u_none", "Compare with another stock", "c4", chip_
 check("the compare chip keeps the stock and asks for the second as a question card", [e.event for e in cmp_ if e.event in ("choices", "blocks", "chips")] == ["choices"] and "compare" in cmp_[-2].data.get("prompt", "").lower())
 rk = turn(make_agent()[0], "u_none", "best stocks for the long run", "c5")
 rk_chips = ev(rk, "chips")[0].data["chips"]
-check("ranked chips: Deeper analysis, Deeper look at <first>, Show the other periods (a period was stated), Compare the top two", [c["label"] for c in rk_chips] == ["Deeper analysis", "Deeper look at HDFCBANK", "Show the other periods", "Compare the top two"])
+check("ranked chips: Deeper analysis, Deeper look at <first>, Show the other periods (a period was stated), Compare the top two", [c["label"] for c in rk_chips] == ["Deeper analysis", "Deeper look at GOLDETF", "Show the other periods", "Compare the top two"])
 trc = turn(make_agent()[0], "u_loss", "review my trades", "c6")
 check("trade review chips: Analyse another trade; no Deeper analysis", [c["label"] for c in ev(trc, "chips")[0].data["chips"]] == ["Analyse another trade"])
 check("no chips and no blocks on a question card, a fixed message or an out-of-scope message", all(not ev(turn(make_agent()[0], "u_none", q, "z" + str(i)), "chips") for i, q in enumerate(("what is the weather", "tell me about crypto futures", "hello"))))

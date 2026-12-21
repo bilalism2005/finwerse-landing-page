@@ -461,7 +461,7 @@ bad = []
 for msg, c in CARDS:
     texts = [c.summary] + [f["label"] + " " + f["value"] for f in c.fields]
     for t in texts:
-        masked = t.replace("Splitco Investments Limited", "Splitco")
+        masked = t.replace("Splitco Industries Limited", "Splitco")
         if A.BANNED_ANY_RE.search(masked) or find_banned(masked):
             bad.append((msg, t))
 check("the banned-wording checkers (strict any-form check and the stricter service checker) find nothing in any card text; 'Record a sale' phrasing passes", not bad)
