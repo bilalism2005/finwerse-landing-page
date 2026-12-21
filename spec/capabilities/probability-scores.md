@@ -191,6 +191,8 @@ The colour band of the score follows the score (rule 21), not the confidence. Ex
 55. **Missing history** (company results, market cap, shareholding, flows) is to be backfilled where a source allows and stored live from now on; parked by the owner for later.
 56. **Harness v1 built (2026-12-22):** `apps/api/training/` (config, features, cases, evaluate, ledger, export, run), offline only, never imported by a router or the cron, with its own `requirements.txt`. The ledger is `research/training-ledger.jsonl` (append-only; replaced by `model_trials` once its DDL is applied). Weekly and monthly indicators use completed bars only; a bar still in progress is dropped, so a reading is the same live as in training. Tests: `apps/api/verify_training.py`.
 
+57. **Development results and frozen candidates (2026-12-22):** see `research/probability-phase2.md`. Today's technical score showed no edge on the same cases (-1.0 to +0.4 points); the trained methods showed +3 to +5 points in every development year. Candidates frozen in `research/training-registry.jsonl`: 15-day rise, fall and beat = an equal-weight blend of the 8 family models; 60-day rise and fall = one model on all families; 60-day beat = the momentum family. Splits by market condition and single-stock models did not help and are not used. **The final exam on the locked years waits for the owner's approval.**
+
 ## Open decisions (for the owner; each has a recommendation)
 | # | Decision | Recommendation |
 |---|---|---|
