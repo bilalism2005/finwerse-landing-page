@@ -65,8 +65,8 @@ def main(argv=None) -> int:
                 past = {f: t[t["year"] < year] for f, t in preds.items()}
                 now = {f: t[t["year"] == year].set_index(["sym_id", "date"]) for f, t in preds.items()}
                 base = now[fams[0]][["y", "ret", "base_rate", "year", "cond"]].copy()
-                R = pd.DataFrame({f: now[f]["r"] for f in fams}).reindex(base.index)
-                # equal blend of the families (not of "all")
+                R = pd.DataFrame({f: now[f]["p"] for f in fams}).reindex(base.index)      # each model's own number
+                # equal blend of the families' numbers (not of "all")
                 b = base.copy(); b["p"] = R[[f for f in fams if f != "all"]].mean(axis=1); out["blend"].append(b.reset_index())
                 overall = {f: skill_table(past[f], "year").mean() for f in fams}
                 best_all = max(overall, key=overall.get)

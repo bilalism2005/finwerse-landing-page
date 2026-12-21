@@ -80,6 +80,16 @@ def build_cases(stocks: Dict[str, Tuple], nifty: pd.Series, calendar: pd.Datetim
     # size group by traded value among the stocks of the same date (no market-cap history is stored)
     r = cases.groupby("date")["turnover"].rank(pct=True)
     cases["tier"] = np.where(r >= 0.8, "large", np.where(r >= 0.4, "mid", "small"))
+    # market trend as INPUTS (owner 2026-12-22): the Nifty's moves and swings, and how many stocks are rising that day
+    nr = nifty.pct_change()
+    mk = pd.DataFrame({f"mkt_nifty_ret{n}": nifty / nifty.shift(n) - 1 for n in (21, 63, 126, 252)})
+    mk["mkt_nifty_vol21"] = nr.rolling(21).std()
+    mk["mkt_nifty_from_high"] = 1 - nifty / nifty.rolling(252, min_periods=200).max()
+    cases = cases.join(mk.reindex(cases["date"]).reset_index(drop=True))
+    by_day = cases.groupby("date")
+    cases["mkt_breadth_63"] = by_day["mom_ret63"].transform(lambda s: (s > 0).mean())
+    cases["mkt_breadth_ema"] = by_day["d_above_ema9"].transform("mean")
+    cases["mkt_median_ret126"] = by_day["mom_ret126"].transform("median")
     for hz in config.HORIZONS:                                    # the Nifty 50's own condition over the same look-back
         cn = pd.Series(stock_condition(nifty, hz), index=nifty.index)
         cases[f"condn{hz}"] = cn.reindex(cases["date"]).to_numpy()

@@ -126,7 +126,54 @@ def stock_features(df: pd.DataFrame, nifty: pd.Series) -> pd.DataFrame:
     cols["bnc_drop5"] = c / c.shift(5) - 1
     cols["bnc_rsi_low"] = (cols["d_rsi"] < 30).astype(float)
     cols["bnc_down_streak"] = (ret < 0).astype(float).groupby((ret >= 0).cumsum()).cumsum()
+    sma50, sma200 = c.rolling(50).mean(), c.rolling(200).mean()                    # golden cross (50 over 200 days)
+    cols["gx_since"] = since_cross(sma50, sma200)
+    cols["gx_gap"] = sma50 / sma200 - 1
+    cols["gx_above200"] = (c > sma200).astype(float)
+    mid, sd = c.rolling(20).mean(), c.rolling(20).std()                             # Bollinger squeeze
+    width = (4 * sd / mid)
+    cols["bb_width_rank"] = width.rolling(120, min_periods=60).rank(pct=True)
+    cols["bb_pctb"] = (c - (mid - 2 * sd)) / (4 * sd).replace(0, np.nan)
+    cols["bb_squeeze_break"] = ((cols["bb_width_rank"].shift() < 0.2) & (c > mid + 2 * sd)).astype(float).rolling(5).max()
+    for n in (20, 55):                                                              # Donchian / turtle breakouts
+        hi, lo = h.shift().rolling(n).max(), df.l.shift().rolling(n).min()
+        cols[f"dc_pos{n}"] = (c - lo) / (hi - lo).replace(0, np.nan)
+        cols[f"dc_new_high{n}"] = (c > hi).astype(float).rolling(5).max()
+        cols[f"dc_new_low{n}"] = (c < lo).astype(float).rolling(5).max()
+    month = pd.Series(df.index.month, index=df.index).astype(float)                 # seasonality
+    cols["sea_month_sin"] = np.sin(2 * np.pi * month / 12)
+    cols["sea_month_cos"] = np.cos(2 * np.pi * month / 12)
+    cols["sea_sep_oct"] = month.isin([9.0, 10.0]).astype(float)
+    cols.update(_patterns(df))
     out = pd.DataFrame(cols, index=df.index)
+    return out
+
+
+def _patterns(df: pd.DataFrame) -> Dict[str, pd.Series]:
+    """Chart patterns found by fixed, written rules on prices up to the date (no hand-drawing):
+    double bottom / top, cup, narrowing triangle, flag after a strong move."""
+    c, h, l = df.c, df.h, df.l
+    out: Dict[str, pd.Series] = {}
+    lo1, lo2 = l.rolling(30).min().shift(30), l.rolling(30).min()                  # two lows in the last 60 days
+    peak = h.rolling(60).max()
+    out["pat_double_bottom"] = (((lo2 - lo1).abs() / lo1 <= 0.03) & (peak >= 1.05 * np.maximum(lo1, lo2))
+                                & (c >= 0.97 * h.rolling(30).max())).astype(float)
+    hi1, hi2 = h.rolling(30).max().shift(30), h.rolling(30).max()
+    trough = l.rolling(60).min()
+    out["pat_double_top"] = (((hi2 - hi1).abs() / hi1 <= 0.03) & (trough <= 0.95 * np.minimum(hi1, hi2))
+                             & (c <= 1.03 * l.rolling(30).min())).astype(float)
+    old_hi = h.rolling(60).max().shift(60)                                           # cup: a 12-35% dip over ~4 months, back near the old high
+    dip = 1 - l.rolling(120).min() / old_hi
+    out["pat_cup"] = ((dip.between(0.12, 0.35)) & (c >= 0.95 * old_hi)).astype(float)
+    pos = pd.Series(np.arange(len(c), dtype=float), index=c.index)
+    slope = lambda s: s.rolling(40).cov(pos) / pos.rolling(40).var()  # noqa: E731  -- least-squares slope over 40 days
+    hs, ls = slope(np.log(h)), slope(np.log(l))
+    out["pat_triangle"] = ((hs < 0) & (ls > 0)).astype(float)
+    out["pat_range_tight"] = (h.rolling(40).max() / l.rolling(40).min() - 1) / (h.rolling(120).max() / l.rolling(120).min() - 1).replace(0, np.nan)
+    move = c.shift(10) / c.shift(30) - 1
+    flag_range = h.rolling(10).max() / l.rolling(10).min() - 1
+    out["pat_flag_up"] = ((move > 0.15) & (flag_range < 0.5 * move)).astype(float)
+    out["pat_flag_down"] = ((move < -0.15) & (flag_range < 0.5 * move.abs())).astype(float)
     return out
 
 
@@ -144,4 +191,5 @@ def family_of(col: str) -> str:
             return "trend"
         return "crossover"
     return {"mom": "momentum", "hi": "high52w", "vol": "volatility", "brk": "breakout", "liq": "liquidity",
-            "cdl": "candles", "bnc": "bounce"}[col.split("_")[0]]
+            "cdl": "candles", "bnc": "bounce", "gx": "golden", "bb": "bollinger", "dc": "donchian", "sea": "season",
+            "pat": "pattern", "mkt": "market"}[col.split("_")[0]]

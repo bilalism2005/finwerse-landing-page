@@ -21,7 +21,8 @@ import pandas as pd
 from training import config
 from training.evaluate import measure
 
-FAMILIES = ("crossover", "trend", "momentum", "high52w", "volatility", "breakout", "candles", "bounce")
+FAMILIES = ("crossover", "trend", "momentum", "high52w", "volatility", "breakout", "candles", "bounce",
+            "golden", "bollinger", "donchian", "season", "pattern", "market")
 
 
 def load_preds(folder, label, hz):
