@@ -29,6 +29,9 @@ logger = logging.getLogger(__name__)
 ENV_SWITCH = "PROBABILITY_SCORES_ENABLED"
 PINNED_PATH = os.path.join(os.path.dirname(__file__), "..", "config", "probability_models.json")
 MIN_STOCKS = 500                  # fewer stocks with today's candle = a stale day: skip rather than rank a few
+# Owner 2026-12-22: score newer stocks too, flagged limited history. Below ~3 months of prices almost every input
+# (1-month change, 63-day swings, the usual move) is missing, so those are still left out.
+LIMITED_MIN_SESSIONS = 60
 TIMEFRAMES = ("short", "medium", "long")
 
 
@@ -74,6 +77,31 @@ def fifth_of(p: np.ndarray) -> np.ndarray:
     return np.minimum((pct * 5).astype(int), 4) + 1
 
 
+def place_in(values: np.ndarray, reference: np.ndarray) -> np.ndarray:
+    """Where each value would rank among `reference` (pct, as pandas rank(pct=True, method='average') would give if it
+    were added): used to put newer stocks on the established stocks' scale without moving the established ones."""
+    ref = np.sort(reference[~np.isnan(reference)])
+    n = len(ref)
+    if n == 0:
+        return np.full(len(values), np.nan)
+    lo = np.searchsorted(ref, values, side="left")
+    hi = np.searchsorted(ref, values, side="right")
+    pct = np.minimum((lo + 0.5 * (hi - lo) + 1) / (n + 1), 1.0)     # its average rank if it joined them, over n + 1
+    return np.where(np.isnan(values), np.nan, pct)
+
+
+def fifths_with_limited(p: np.ndarray, limited: np.ndarray) -> np.ndarray:
+    """Established stocks: their fifth among themselves (unchanged by newer stocks). Limited-history stocks: the fifth
+    their score would fall in among the established stocks."""
+    out = np.zeros(len(p), dtype=int)
+    est = ~limited
+    if est.any():
+        out[est] = fifth_of(p[est])
+    if limited.any():
+        out[limited] = np.minimum((place_in(p[limited], p[est]) * 5).astype(int), 4) + 1
+    return out
+
+
 def half_up(x: float) -> int:
     """46.5 -> 47 (Python's round() would give 46: halves go to the even number)."""
     return int(np.floor(float(x) + 0.5))
@@ -95,7 +123,8 @@ def build_rows(cases: pd.DataFrame, models: Dict[str, dict], pinned: dict, on: d
         X = cases[feats]
         p = main["model"].predict_proba(X)[:, 1]
         pb = beat["model"].predict_proba(X)[:, 1]
-        f_main, f_beat = fifth_of(p), fifth_of(pb)
+        limited = cases["limited"].to_numpy(dtype=bool) if "limited" in cases else np.zeros(len(cases), dtype=bool)
+        f_main, f_beat = fifths_with_limited(p, limited), fifths_with_limited(pb, limited)
         L, LB = main["line_table"], beat["line_table"]
         show_up, show_nifty_n = bool(tf.get("show_went_up")), bool(tf.get("show_beat_nifty_number"))
         for i, sym in enumerate(cases["symbol"].to_numpy()):
@@ -112,7 +141,7 @@ def build_rows(cases: pd.DataFrame, models: Dict[str, dict], pinned: dict, on: d
                 "fell_big": _pick(L["down_usual_by_fifth"], fm) if show_up else None,
                 "usual_move_pct": round(100 * float(cases[f"usual_now{hz}"].iloc[i]), 1) if show_up and pd.notna(cases[f"usual_now{hz}"].iloc[i]) else None,
                 "usual_loss_pct": round(abs(float(L["usual_loss_by_fifth"][fm - 1])), 1) if show_up else None,
-                "confidence": "low", "shadow": True, "limited_history": False,
+                "confidence": "low", "shadow": True, "limited_history": bool(limited[i]),
                 "model_main": tf["main"]["model_id"], "model_beat": tf["beat"]["model_id"], "model_version": pinned["version"],
             })
     return rows
@@ -167,10 +196,13 @@ class StageOutcome:
 
 def collect_cases(market_reader, today: date):
     """Reads the full adjusted history (from 2009, exactly as in training: shorter windows change slow inputs) in
-    chunks of 100 stocks and keeps only each stock's row for the latest Nifty date. Returns (ranked cases, usual
-    volatility per stock, the date)."""
-    from training.cases import finish_cases, rank_features, stock_rows
-    parts, vols, seen, state = [], {}, [0], {}
+    chunks of 100 stocks and keeps only each stock's row for the latest Nifty date. Established stocks (the training
+    rule: MIN_SESSIONS+ sessions) are ranked among themselves exactly as in training; newer stocks (LIMITED_MIN_SESSIONS
+    or more) get each input placed on the established stocks' scale and are flagged `limited`.
+    Returns (cases, usual volatility per stock, the date)."""
+    from training import config as tcfg
+    from training.cases import feature_columns, finish_cases, rank_features, stock_rows
+    est_parts, new_parts, vols, seen, state = [], [], {}, [0], {}
 
     def take(chunk, nifty_rows):
         if "nifty" not in state:
@@ -178,18 +210,42 @@ def collect_cases(market_reader, today: date):
             state["on"] = state["nifty"].index.max()
         on = state["on"]
         fresh = {s: v for s, v in chunk.items() if pd.Timestamp(v[0][-1]) == on}
-        rows = stock_rows(fresh, state["nifty"], pd.DatetimeIndex([on]), first_id=seen[0])
+        est = {s: v for s, v in fresh.items() if len(v[0]) >= tcfg.MIN_SESSIONS + 20}
+        new = {s: v for s, v in fresh.items() if s not in est}
+        rows = stock_rows(est, state["nifty"], pd.DatetimeIndex([on]), first_id=seen[0])
         if rows:                                   # one table per chunk, not one per stock: far less memory
-            parts.append(pd.concat(rows, ignore_index=True))
+            est_parts.append(pd.concat(rows, ignore_index=True))
+        rows_new = stock_rows(new, state["nifty"], pd.DatetimeIndex([on]), first_id=seen[0] + len(est),
+                              min_sessions=LIMITED_MIN_SESSIONS - 20)
+        if rows_new:
+            new_parts.append(pd.concat(rows_new, ignore_index=True))
         seen[0] += len(chunk)
         for s in fresh:
             vols[s] = usual_vol(*fresh[s])
 
-    market_reader(today + timedelta(days=1), on_chunk=take)
-    n = sum(len(p) for p in parts)
+    market_reader(today + timedelta(days=1), on_chunk=take, min_sessions=LIMITED_MIN_SESSIONS)
+    n = sum(len(p) for p in est_parts)
     if n < MIN_STOCKS:
         raise RuntimeError(f"only {n} stocks have a candle on {state.get('on')}")
-    return rank_features(finish_cases(parts, state["nifty"])), vols, state["on"]
+    raw = finish_cases(est_parts, state["nifty"])
+    cases = rank_features(raw)
+    cases["limited"] = False
+    if new_parts:
+        young = pd.concat(new_parts, ignore_index=True).replace([np.inf, -np.inf], np.nan)
+        for c in raw.columns:                      # market-wide inputs are the same for every stock that day
+            if c.startswith(tcfg.RAW_FEATURE_PREFIXES) and not c.startswith("sea_"):
+                young[c] = raw[c].iloc[0]
+        for f in feature_columns(cases):
+            if f.startswith(tcfg.RAW_FEATURE_PREFIXES):
+                continue
+            if f in young:
+                young[f] = (place_in(young[f].to_numpy(dtype=float), raw[f].to_numpy(dtype=float)) * 2 - 1).astype("float32")
+        for f in feature_columns(cases):
+            if f not in young:
+                young[f] = np.nan
+        young["limited"] = True
+        cases = pd.concat([cases, young[[c for c in cases.columns if c in young.columns]]], ignore_index=True)
+    return cases, vols, state["on"]
 
 
 def run_scoring(session, pinned: dict, market_reader=None, today: Optional[date] = None, models=None) -> StageOutcome:

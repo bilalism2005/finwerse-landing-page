@@ -9,7 +9,7 @@ Labels (owner decisions 2026-12-22), measured from the close of D, h trading day
   ret   = the return after costs (money figures only)
 """
 import re
-from typing import Dict, Iterable, Tuple
+from typing import Dict, Iterable, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -80,16 +80,19 @@ def build_cases(stocks: Dict[str, Tuple], nifty: pd.Series, calendar: pd.Datetim
     return finish_cases(stock_rows(stocks, nifty, calendar), nifty)
 
 
-def stock_rows(stocks: Dict[str, Tuple], nifty: pd.Series, calendar: pd.DatetimeIndex, first_id: int = 0) -> list:
+def stock_rows(stocks: Dict[str, Tuple], nifty: pd.Series, calendar: pd.DatetimeIndex, first_id: int = 0,
+               min_sessions: Optional[int] = None) -> list:
     """The per-stock part of build_cases (each stock's own features and labels). The daily stage calls it on chunks
-    of stocks so it never holds every stock's history at once; finish_cases then adds the cross-stock columns."""
+    of stocks so it never holds every stock's history at once; finish_cases then adds the cross-stock columns.
+    `min_sessions` (default MIN_SESSIONS, as in training) lets the daily stage also score newer stocks (limited history)."""
+    ms = config.MIN_SESSIONS if min_sessions is None else min_sessions
     parts = []
     for k, (sym, (dates, ohlcv)) in enumerate(sorted(stocks.items()), start=first_id):
         df = stock_frame(dates, ohlcv)
-        if len(df) < config.MIN_SESSIONS + 20:
+        if len(df) < ms + 20:
             continue
         idx = df.index.get_indexer(calendar)
-        idx = idx[idx >= config.MIN_SESSIONS]
+        idx = idx[idx >= ms]
         if not len(idx):
             continue
         nf = nifty.reindex(df.index, method="ffill")

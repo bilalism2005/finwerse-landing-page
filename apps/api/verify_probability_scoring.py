@@ -93,6 +93,26 @@ check("Long shows no went-up and no beat-Nifty number, only ranks and beats-most
 check("halves round up (46.5 shows as 47, 50.5 as 51)", ps.half_up(46.5) == 47 and ps.half_up(50.5) == 51 and ps.half_up(43.3) == 43)
 check("every row is Low and marked as the live trial (shadow)", all(r["confidence"] == "low" and r["shadow"] for r in rows))
 
+# ---- A2a. newer stocks (owner 2026-12-22): scored, flagged limited history, without moving the established stocks
+rng = np.random.default_rng(3)
+p_est = rng.random(200)
+p_new = rng.random(30)
+both = np.r_[p_est, p_new]
+lim = np.r_[np.zeros(200, bool), np.ones(30, bool)]
+f_both = ps.fifths_with_limited(both, lim)
+check("established stocks keep exactly the fifths they get without the newer stocks", np.array_equal(f_both[:200], ps.fifth_of(p_est)))
+check("newer stocks get a fifth on the established stocks' scale (1..5)", set(f_both[200:]) <= {1, 2, 3, 4, 5})
+check("a newer stock above every established score is in the top fifth, below every one in the bottom",
+      ps.fifths_with_limited(np.r_[p_est, [2.0, -1.0]], np.r_[np.zeros(200, bool), [True, True]])[-2:].tolist() == [5, 1])
+_ref = np.array([0.1, 0.3, 0.7, 0.9])
+check("place_in equals pandas' rank of the value had it joined the established stocks (also with a tie)",
+      all(abs(ps.place_in(np.array([v]), _ref)[0] - pd.Series(np.r_[_ref, v]).rank(pct=True).iloc[-1]) < 1e-9 for v in (0.5, 0.3, 0.05, 0.95)))
+cases_l = cases.copy()
+cases_l["limited"] = [i % 10 == 0 for i in range(len(cases_l))]
+rows_l = ps.build_rows(cases_l, models, pinned, pd.Timestamp("2026-12-22").date())
+check("rows of newer stocks carry limited_history = true, the rest false",
+      sum(r["limited_history"] for r in rows_l) == 3 * int(cases_l["limited"].sum()) and not rows_l[1]["limited_history"])
+
 # ---- A2b. both batch entry points run the stage (staging runs the single job, scripts.run_daily_batch)
 here = os.path.dirname(os.path.abspath(__file__))
 for script in ("run_daily_batch.py", "run_batch_prices_technical.py"):
@@ -131,7 +151,7 @@ if "--real" in sys.argv:
     day = np.datetime64(on.date())
     chunks_seen = []
 
-    def reader(until, on_chunk):
+    def reader(until, on_chunk, min_sessions=None):
         nifty_rows = [r for r in data["nifty"] if pd.Timestamp(r[0]) <= on]
         syms = sorted(data["stocks"])
         for i in range(0, len(syms), 100):
