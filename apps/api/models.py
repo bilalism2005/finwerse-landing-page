@@ -1,6 +1,7 @@
 from sqlalchemy import Column, Integer, SmallInteger, BigInteger, Boolean, String, Float, DateTime, Date, UniqueConstraint, CheckConstraint, Text
 from sqlalchemy.sql import func, true
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import UUID, JSONB
+from sqlalchemy import LargeBinary
 import uuid
 from database import Base
 from pgvector.sqlalchemy import Vector
@@ -574,4 +575,61 @@ class IngestQueue(ChatBase):
         CheckConstraint("kind IN ('news_article','filing','other')", name="ingest_queue_kind_chk"),
         CheckConstraint("status IN ('pending','processing','done','failed','skipped')", name="ingest_queue_status_chk"),
         UniqueConstraint("kind", "idempotency_key", name="ingest_queue_uq"),
+    )
+
+
+class ModelArtifact(Base):
+    """A frozen probability model and its line table (spec/capabilities/probability-scores.md rule 62). Written by
+    training/publish.py; read by the daily probability_scores stage, which loads a model only when the SHA-256 of
+    `model` equals the value pinned in config/probability_models.json."""
+    __tablename__ = "model_artifacts"
+    model_id = Column(Text, primary_key=True)
+    label = Column(Text, nullable=False)
+    horizon_days = Column(Integer, nullable=False)
+    timeframe = Column(Text, nullable=False)
+    spec = Column(JSONB, nullable=False)
+    model = Column(LargeBinary, nullable=False)
+    sha256 = Column(Text, nullable=False)
+    line_table = Column(JSONB, nullable=False)
+    status = Column(Text, nullable=False, server_default="live")
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint("label IN ('xs','beat')", name="model_artifacts_label_chk"),
+        CheckConstraint("timeframe IN ('short','medium','long')", name="model_artifacts_timeframe_chk"),
+        CheckConstraint("status IN ('live','retired')", name="model_artifacts_status_chk"),
+    )
+
+
+class StockProbabilityDaily(Base):
+    """One row per stock, date and timeframe from the daily probability_scores stage (rule 62). Never written by
+    request code. Numbers are N in 100 from past out-of-sample cases of the same score fifth."""
+    __tablename__ = "stock_probability_daily"
+    stock_symbol = Column(Text, primary_key=True)
+    score_date = Column(Date, primary_key=True)
+    timeframe = Column(Text, primary_key=True)
+    horizon_days = Column(Integer, nullable=False)
+    model_score = Column(Float, nullable=False)
+    score_fifth = Column(SmallInteger, nullable=False)
+    beats_most = Column(SmallInteger, nullable=False)
+    nifty_fifth = Column(SmallInteger, nullable=False)
+    beat_nifty = Column(SmallInteger, nullable=True)
+    beat_nifty_avg = Column(SmallInteger, nullable=True)
+    went_up = Column(SmallInteger, nullable=True)
+    went_up_big = Column(SmallInteger, nullable=True)
+    fell_big = Column(SmallInteger, nullable=True)
+    usual_move_pct = Column(Float, nullable=True)
+    usual_loss_pct = Column(Float, nullable=True)
+    confidence = Column(Text, nullable=False, server_default="low")
+    shadow = Column(Boolean, nullable=False, server_default=true())
+    limited_history = Column(Boolean, nullable=False, server_default="false")
+    model_main = Column(Text, nullable=False)
+    model_beat = Column(Text, nullable=False)
+    model_version = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint("timeframe IN ('short','medium','long')", name="stock_probability_daily_timeframe_chk"),
+        CheckConstraint("score_fifth BETWEEN 1 AND 5 AND nifty_fifth BETWEEN 1 AND 5", name="stock_probability_daily_fifth_chk"),
+        CheckConstraint("confidence IN ('high','medium','low')", name="stock_probability_daily_confidence_chk"),
     )

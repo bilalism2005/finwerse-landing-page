@@ -26,9 +26,11 @@ def main(out_path: str) -> int:
     return 0
 
 
-def read_market(until) -> dict:
+def read_market(until, since=None, on_chunk=None) -> dict:
     """Read candles and the Nifty 50 for dates before `until` (READ ONLY). The development export passes the lock date;
-    only the final-exam export (training/exam.py, owner-approved) passes a later date."""
+    only the final-exam export (training/exam.py, owner-approved) passes a later date. `since` (default HISTORY_FROM)
+    lets a caller read only recent years. `on_chunk(stocks, nifty_rows)` (the daily probability stage) receives each chunk of up to
+    100 adjusted stocks instead of keeping them all, so memory stays small; the result's "stocks" is then empty."""
     load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
     from database import SessionLocal
     from services import price_adjustment as pa
@@ -53,7 +55,7 @@ def read_market(until) -> dict:
             rows = db.execute(text(
                 "select stock_symbol, date, open, high, low, close, volume from stock_candles where timeframe = 'D' "
                 "and stock_symbol = any(:s) and date >= :f and date < (:l)::date - interval '5 hours 30 minutes' order by stock_symbol, date"),
-                {"s": part, "f": config.HISTORY_FROM.isoformat(), "l": lock}).fetchall()
+                {"s": part, "f": (since or config.HISTORY_FROM).isoformat(), "l": lock}).fetchall()
             db.rollback()
             by = {}
             for r in rows:
@@ -64,7 +66,11 @@ def read_market(until) -> dict:
                 rs = pa.adjust_candle_rows(rs, list(groups.get(s, {}).values()))
                 dates = pa.ist_trading_dates([x[0] for x in rs])
                 stocks[s] = (dates, np.array([[x[1], x[2], x[3], x[4], x[5] or 0] for x in rs], dtype="float64"))
-            print(f"{min(i + 100, len(syms))}/{len(syms)} symbols", flush=True)
+            if on_chunk is not None:
+                on_chunk(stocks, nifty)
+                stocks = {}
+            else:
+                print(f"{min(i + 100, len(syms))}/{len(syms)} symbols", flush=True)
     finally:
         db.rollback()
         db.close()

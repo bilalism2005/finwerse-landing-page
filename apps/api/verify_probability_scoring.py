@@ -1,0 +1,156 @@
+"""Checks of the daily `probability_scores` stage (services/probability_scoring.py, spec rule 62).
+
+    cd apps/api && python verify_probability_scoring.py [--real <exam_cache.pkl> <cases.pkl>]
+
+Part A needs nothing (fakes): switch default off, never raises, a changed model file is refused, rows follow rule 62
+(no went-up or beat-Nifty number at Long), fifths 1-5. Part B (--real, local training data) proves the stage rebuilds the
+training inputs exactly from 8 years of candles and scores a real date with the pinned models."""
+import hashlib
+import os
+import pickle
+import sys
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from services import probability_scoring as ps  # noqa: E402
+
+failures = []
+
+
+def check(label, cond):
+    print(f"[{'PASS' if cond else 'FAIL'}] {label}")
+    if not cond:
+        failures.append(label)
+
+
+class FakeSession:
+    def __init__(self):
+        self.rolled = False
+
+    def rollback(self):
+        self.rolled = True
+
+
+# ---- A1. switch and safety
+check("the stage is off unless PROBABILITY_SCORES_ENABLED is on", ps.run_probability_stage(FakeSession(), environ={}).reason == "switched_off")
+check("'false' keeps it off", not ps.switch_enabled({"PROBABILITY_SCORES_ENABLED": "false"}))
+
+
+def boom(session, pinned):
+    raise RuntimeError("database down")
+
+
+s = FakeSession()
+out = ps.run_probability_stage(s, environ={"PROBABILITY_SCORES_ENABLED": "true"}, runner=boom)
+check("a failure never raises: it returns failed and rolls back", out.failed and out.ran and s.rolled)
+blob = pickle.dumps({"models": {"all": "x"}})
+try:
+    ps.safe_unpickle(blob, "0" * 64)
+    check("model bytes that do not match the pinned SHA-256 are refused", False)
+except ValueError:
+    check("model bytes that do not match the pinned SHA-256 are refused", True)
+check("matching bytes load", ps.safe_unpickle(blob, hashlib.sha256(blob).hexdigest())["models"]["all"] == "x")
+
+# ---- A2. rows follow rule 62
+pinned = ps.load_pinned()
+check("the pinned file names Short 10, Medium 30, Long 126 trading days",
+      [pinned["timeframes"][t]["horizon_days"] for t in ps.TIMEFRAMES] == [10, 30, 126])
+
+
+class Const:
+    def __init__(self, k):
+        self.k = k
+
+    def predict_proba(self, X):
+        p = (np.arange(len(X)) + self.k) / (len(X) + 2)
+        return np.c_[1 - p, p]
+
+
+feats = ["f1", "f2"]
+L = {"beats_most_by_fifth": [43.3, 47.8, 50.5, 52.6, 55.7], "went_up_by_fifth": [44.6, 48.2, 49.9, 51.3, 53.8],
+     "up_usual_by_fifth": [13.6, 15.7, 16.6, 17.3, 18.6], "down_usual_by_fifth": [12.1, 12.6, 12.5, 12.2, 11.8],
+     "usual_loss_by_fifth": [-5.2, -4.6, -4.2, -3.9, -3.5]}
+LB = {"beat_nifty_by_fifth": [39.0, 41.5, 43.0, 44.5, 46.5], "beat_nifty_all": 42.9}
+models = {}
+for tf in pinned["timeframes"].values():
+    models[tf["main"]["model_id"]] = {"model": Const(1), "spec": {"features": feats}, "line_table": L}
+    models[tf["beat"]["model_id"]] = {"model": Const(1), "spec": {"features": feats}, "line_table": LB}
+cases = pd.DataFrame({"symbol": [f"S{i}" for i in range(50)], "f1": 0.0, "f2": 0.0})
+for tf in pinned["timeframes"].values():
+    cases[f"usual_now{tf['horizon_days']}"] = 0.08
+rows = ps.build_rows(cases, models, pinned, pd.Timestamp("2026-12-21").date())
+by = {t: [r for r in rows if r["timeframe"] == t] for t in ps.TIMEFRAMES}
+check("three rows per stock", all(len(v) == 50 for v in by.values()))
+check("fifths run 1..5 with equal shares", sorted(set(r["score_fifth"] for r in by["short"])) == [1, 2, 3, 4, 5])
+top = max(by["short"], key=lambda r: r["model_score"])
+check("the top-scored stock shows the top fifth's numbers", top["score_fifth"] == 5 and top["beats_most"] == 56 and top["went_up"] == 54
+      and top["went_up_big"] == 19 and top["usual_loss_pct"] == 3.5 and top["usual_move_pct"] == 8.0)
+check("Long shows no went-up and no beat-Nifty number, only ranks and beats-most",
+      all(r["went_up"] is None and r["beat_nifty"] is None and r["beats_most"] is not None and r["nifty_fifth"] in (1, 2, 3, 4, 5) for r in by["long"]))
+check("every row is Low and marked as the live trial (shadow)", all(r["confidence"] == "low" and r["shadow"] for r in rows))
+
+# ---- B. real data (optional): the stage's own chunked path, from full history, against the training table
+if "--real" in sys.argv:
+    cache, cases_path = sys.argv[sys.argv.index("--real") + 1:sys.argv.index("--real") + 3]
+    from training.cases import feature_columns
+    from training.publish import line_tables
+    with open(cache, "rb") as fh:
+        data = pickle.load(fh)
+    built = pd.read_pickle(cases_path)
+    on = built["date"].max()
+    day = np.datetime64(on.date())
+    chunks_seen = []
+
+    def reader(until, on_chunk):
+        nifty_rows = [r for r in data["nifty"] if pd.Timestamp(r[0]) <= on]
+        syms = sorted(data["stocks"])
+        for i in range(0, len(syms), 100):
+            chunk = {s: (data["stocks"][s][0][data["stocks"][s][0] <= day], data["stocks"][s][1][data["stocks"][s][0] <= day]) for s in syms[i:i + 100]}
+            chunks_seen.append(len(chunk))
+            on_chunk({s: v for s, v in chunk.items() if len(v[0])}, nifty_rows)
+        return {"stocks": {}, "nifty": nifty_rows}
+
+    live, vols, got = ps.collect_cases(reader, on.date())
+    ref = built[built["date"] == on]
+    fc = feature_columns(ref)
+    m = ref.set_index("symbol")[fc].join(live.set_index("symbol")[fc], rsuffix="_live", how="inner")
+    dev = pd.concat([(m[c] - m[c + "_live"]).abs() for c in fc], axis=1).max(axis=1)
+    off = dev[dev > 0.01]          # one stock moving shifts the others' ranks by about 1/1757; that is not a difference
+    # Known: a stock with no candle on the last day(s) of a week had that week's bar dated on its last trading day in
+    # training (built later); live, mid-week, the week is correctly not finished. Allowed for at most 0.5% of stocks.
+    check(f"read in {len(chunks_seen)} chunks: {len(m) - len(off)} of {len(ref)} stocks on {on.date()} get exactly the training inputs; "
+          f"different: {list(off.index)}", got == on and len(m) == len(ref) and len(off) <= 0.005 * len(ref))
+    real = {}
+    art = os.path.join(os.path.dirname(os.path.abspath(__file__)), "training", "artifacts")
+    for tf in pinned["timeframes"].values():
+        lt = line_tables(tf["horizon_days"])
+        for role in ("main", "beat"):
+            with open(os.path.join(art, f"{tf[role]['model_id']}.pkl"), "rb") as fh:
+                obj = ps.safe_unpickle(fh.read(), tf[role]["sha256"])
+            real[tf[role]["model_id"]] = {"model": obj["models"]["all"], "spec": obj["spec"], "line_table": lt[role]}
+
+    class Capture:
+        def __init__(self):
+            self.rows = []
+
+        def execute(self, stmt, rows):
+            self.rows.extend(rows)
+
+        def commit(self):
+            pass
+
+    cap = Capture()
+    res = ps.run_scoring(cap, pinned, market_reader=reader, today=on.date(), models=real)
+    sh = pd.DataFrame([r for r in cap.rows if r["timeframe"] == "short"])
+    print(sh[["model_score", "score_fifth", "beats_most", "nifty_fifth", "beat_nifty", "went_up", "went_up_big", "usual_move_pct"]].describe().round(1).to_string())
+    check(f"real run: {res.stocks} stocks, {res.rows} rows written, fifths balanced, usual moves all at or under 100%",
+          res.rows == 3 * res.stocks and sh["score_fifth"].value_counts().min() >= 0.18 * len(sh) and sh["usual_move_pct"].dropna().max() <= 100)
+
+print()
+if failures:
+    print(f"{len(failures)} CHECK(S) FAILED: {failures}")
+    sys.exit(1)
+print("ALL CHECKS PASSED")

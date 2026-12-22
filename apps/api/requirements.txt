@@ -24,3 +24,4 @@ langgraph-checkpoint-postgres==3.0.5
 psycopg[binary]==3.3.10
 psycopg-pool==3.3.4
 redis==8.2.1
+scikit-learn==1.9.0

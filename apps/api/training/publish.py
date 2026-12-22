@@ -1,0 +1,103 @@
+"""Publish the chosen frozen models for the daily `probability_scores` stage (spec rule 62).
+
+  pin     writes apps/api/config/probability_models.json: which model serves each timeframe, its SHA-256 and the
+          display switches. Committed to the repo; the stage refuses any stored model whose bytes do not match.
+  upload  inserts the model files and their line tables (past outcome rates by score fifth, from the out-of-sample
+          display study) into `model_artifacts`. Needs database access (the API's venv).
+
+    python -m training.publish pin
+    venv/Scripts/python.exe -m training.publish upload"""
+import argparse
+import hashlib
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ARTIFACTS = os.path.join(HERE, "artifacts")
+PINNED = os.path.join(HERE, "..", "config", "probability_models.json")
+DISPLAY = os.path.join(HERE, "..", "..", "..", "research", "probability-p3", "display.json")
+VERSION = "p3-1"
+CHOSEN = {   # owner 2026-12-22, spec rule 62
+    "short": {"horizon_days": 10, "main": "28b02e345bfd9b1d", "beat": "13d7e5edd5d1a69b", "show_went_up": True, "show_beat_nifty_number": True},
+    "medium": {"horizon_days": 30, "main": "519e1c07183adb55", "beat": "bf99aa36b9c00d1a", "show_went_up": True, "show_beat_nifty_number": True},
+    "long": {"horizon_days": 126, "main": "c18ac3e24fad1b26", "beat": "a2f4aeba990b7d18", "show_went_up": False, "show_beat_nifty_number": False},
+}
+
+
+def sha(model_id: str) -> str:
+    with open(os.path.join(ARTIFACTS, f"{model_id}.pkl"), "rb") as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
+
+
+def line_tables(horizon: int) -> dict:
+    with open(DISPLAY, encoding="utf-8") as fh:
+        d = json.load(fh)[str(horizon)]
+    main = {"beats_most_by_fifth": d["beats_most_by_fifth"], "went_up_by_fifth": d["went_up_by_fifth"],
+            "up_usual_by_fifth": d["rose_a_lot"]["usual_move"]["of_all_by_fifth"],
+            "down_usual_by_fifth": d["rose_a_lot"]["usual_move"]["fell_usual_of_all_by_fifth"],
+            "usual_loss_by_fifth": d["median_loss_of_fallers_by_fifth_pct"], "off_by": d["off_by"],
+            "source": "research/probability-p3/display.json (out-of-sample 2016-2026)"}
+    beat = {"beat_nifty_by_fifth": d["beat_nifty_by_beat_fifth"], "beat_nifty_all": d["beat_nifty_all"], "off_by": d["off_by"],
+            "source": main["source"]}
+    return {"main": main, "beat": beat}
+
+
+def pin() -> dict:
+    out = {"version": VERSION, "timeframes": {}}
+    for tf, c in CHOSEN.items():
+        out["timeframes"][tf] = {"horizon_days": c["horizon_days"], "show_went_up": c["show_went_up"],
+                                 "show_beat_nifty_number": c["show_beat_nifty_number"],
+                                 "main": {"model_id": c["main"], "sha256": sha(c["main"])},
+                                 "beat": {"model_id": c["beat"], "sha256": sha(c["beat"])}}
+    os.makedirs(os.path.dirname(PINNED), exist_ok=True)
+    with open(PINNED, "w", encoding="utf-8") as fh:
+        json.dump(out, fh, indent=1)
+        fh.write("\n")
+    return out
+
+
+def upload() -> int:
+    import pickle
+    from dotenv import load_dotenv
+    from sqlalchemy import text
+    load_dotenv(os.path.join(HERE, "..", ".env"))
+    from database import SessionLocal
+    pinned = pin()
+    db = SessionLocal()
+    try:
+        for tf, c in pinned["timeframes"].items():
+            tables = line_tables(c["horizon_days"])
+            for role in ("main", "beat"):
+                mid = c[role]["model_id"]
+                with open(os.path.join(ARTIFACTS, f"{mid}.pkl"), "rb") as fh:
+                    blob = fh.read()
+                spec = pickle.loads(blob)["spec"]  # noqa: S301 - our own frozen file
+                db.execute(text("""insert into model_artifacts (model_id, label, horizon_days, timeframe, spec, model, sha256, line_table, status)
+                                   values (:i, :l, :h, :tf, cast(:s as jsonb), :m, :sha, cast(:lt as jsonb), 'live')
+                                   on conflict (model_id) do nothing"""),
+                           {"i": mid, "l": spec["label"], "h": c["horizon_days"], "tf": tf, "s": json.dumps(spec), "m": blob,
+                            "sha": c[role]["sha256"], "lt": json.dumps(tables[role])})
+        db.commit()
+        n = db.execute(text("select count(*) from model_artifacts where model_id = any(:i)"),
+                       {"i": [c[r]["model_id"] for c in pinned["timeframes"].values() for r in ("main", "beat")]}).scalar()
+        print(f"model_artifacts rows for the pinned models: {n}")
+    finally:
+        db.close()
+    return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=("pin", "upload"))
+    a = ap.parse_args(argv)
+    if a.cmd == "pin":
+        print(json.dumps(pin(), indent=1))
+        return 0
+    return upload()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

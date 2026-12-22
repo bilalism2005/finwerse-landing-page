@@ -54,9 +54,11 @@ def run():
         from services.adjustment_stage import prepare_run
         from services.nifty_index import run_nifty_sync_stage
         from services.score_snapshot import new_batch_run_id
+        from services.probability_scoring import run_probability_stage
         result = run_prices_technical_job(
             processor, BatchRunStore(SessionLocal), adjustment_factory=lambda: prepare_run(db),
-            nifty_stage=lambda: run_nifty_sync_stage(processor), batch_run_id=new_batch_run_id())
+            nifty_stage=lambda: run_nifty_sync_stage(processor), batch_run_id=new_batch_run_id(),
+            probability_stage=lambda: run_probability_stage(db))
     except Exception as e:
         logger.error(f"Job A (prices_technical) failed: {e}")
         sys.exit(1)
@@ -69,6 +71,10 @@ def run():
     if result.get("nifty_sync_failed"):
         # Every stock was scored; the exit code makes Render send its failure email.
         logger.error("Job A (prices_technical) finished but NIFTY_SYNC_FAILED; exiting non-zero.")
+        sys.exit(1)
+    if result.get("probability_scores_failed"):
+        # Every stock was scored; yesterday's probability rows stay. The exit code makes Render send its failure email.
+        logger.error("Job A (prices_technical) finished but PROBABILITY_SCORES_FAILED; exiting non-zero.")
         sys.exit(1)
     logger.info("Job A (prices_technical) complete.")
 

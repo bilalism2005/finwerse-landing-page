@@ -77,8 +77,14 @@ def add_horizon(cases: pd.DataFrame, stocks: Dict[str, Tuple], nifty: pd.Series,
 def build_cases(stocks: Dict[str, Tuple], nifty: pd.Series, calendar: pd.DatetimeIndex) -> pd.DataFrame:
     """One row per (stock, signal date on `calendar`) with all features and labels. Rows that cannot be labelled
     (window not finished, below the liquidity floor, an unadjusted split inside) keep NaN labels."""
+    return finish_cases(stock_rows(stocks, nifty, calendar), nifty)
+
+
+def stock_rows(stocks: Dict[str, Tuple], nifty: pd.Series, calendar: pd.DatetimeIndex, first_id: int = 0) -> list:
+    """The per-stock part of build_cases (each stock's own features and labels). The daily stage calls it on chunks
+    of stocks so it never holds every stock's history at once; finish_cases then adds the cross-stock columns."""
     parts = []
-    for k, (sym, (dates, ohlcv)) in enumerate(sorted(stocks.items())):
+    for k, (sym, (dates, ohlcv)) in enumerate(sorted(stocks.items()), start=first_id):
         df = stock_frame(dates, ohlcv)
         if len(df) < config.MIN_SESSIONS + 20:
             continue
@@ -100,6 +106,11 @@ def build_cases(stocks: Dict[str, Tuple], nifty: pd.Series, calendar: pd.Datetim
             for name, v in horizon_labels(df, nf, idx, turnover, hz).items():
                 X[name] = v
         parts.append(X)
+    return parts
+
+
+def finish_cases(parts: list, nifty: pd.Series) -> pd.DataFrame:
+    """The cross-stock part of build_cases: size group, market inputs, breadth, the relative label and conditions."""
     cases = pd.concat(parts, ignore_index=True).replace([np.inf, -np.inf], np.nan)
     cases["date"] = pd.to_datetime(cases["date"])
     # size group by traded value among the stocks of the same date (no market-cap history is stored)

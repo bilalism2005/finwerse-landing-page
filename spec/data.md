@@ -301,9 +301,57 @@ Full behaviour: `spec/capabilities/probability-scores.md`. Summary only, so ther
 |---|---|---|---|---|
 | `model_trials` | every training/evaluation attempt (append-only ledger; counted for the tries penalty) | strategy or blend, target (`profit`/`beat_nifty`), timeframe, scope, estimator, parameters, selection method, period, kind (`dev`/`final_exam`/`retrain`), result, counted flag | offline training scripts | Phase 2 |
 | `model_registry` | trained model (append-only) | id, target, timeframe, family/blend, scope, trained-through date, feature-set hash, optional calibration (internal check only), track-record rate, edge and case counts, metrics, `status` (`candidate`\|`passed`\|`live`\|`degraded`\|`retired`\|`failed`\|`leakage_review`), frozen hash, code commit | offline scripts; promotion by a person | Phase 2 |
-| `model_artifacts` | model | model id (PK), serialized model and optional calibrator (bytea), SHA-256 | offline scripts | Phase 2 |
-| `stock_probability_daily` | stock and run date | `stock_symbol`, `score_date` (PK), `profit_{short,medium,long}`, `beat_{short,medium,long}` (0-100, the model's own output, not calibrated); for each of the six scores: track-record rate, outcome rate (share that ended in profit or beat the Nifty 50), number of past cases, edge over plain guessing (percentage points), test years held and test years checked, confidence label (`high`/`medium`/`low`), market condition used, model id used; per row: `limited_history`, `shadow` flag, model version (see `probability-scores.md` section 10 rule 31; updated 2026-12-21, replaces `confidence_tier` high/low/none and `calibration_version`) | the daily batch stage (never request code) | Phase 3 |
+| `model_artifacts` | model | `model_id` (PK, the frozen spec hash), `label` (`xs`/`beat`), `horizon_days`, `timeframe`, `spec` (jsonb), `model` (bytea, pickled), `sha256`, `line_table` (jsonb: past outcome rates by score fifth), `status` (`live`/`retired`) — DDL below (2026-12-22) | `training/publish.py upload` | p3 |
+| `stock_probability_daily` | stock, run date and timeframe | per rule 62 of `probability-scores.md` (replaces the six-score layout of 2026-12-21): model score, score fifth, beats-most N, Nifty fifth, beat-Nifty N and average (Short/Medium), went-up N, went-up-more-than-usual N, fell-more-than-usual N, usual move %, usual loss % (Short/Medium), confidence, shadow, limited history, models used, version — DDL below (2026-12-22) | the daily `probability_scores` stage of Job A (never request code) | p3 |
 | `model_monitoring` | live model and week | rolling log loss, calibration gap, top-fifth lift, coverage, feature drift, status change | weekly monitoring job | Phase 3 |
+
+#### DDL: `model_artifacts` and `stock_probability_daily` (2026-12-22, rule 62)
+Manual Supabase migration, additive and idempotent, RLS on with no policies, nothing granted to `anon`/`authenticated` (same discipline as the Data Foundations block). The API and batch connect as the database owner.
+
+```sql
+CREATE TABLE IF NOT EXISTS model_artifacts (
+    model_id      text PRIMARY KEY,
+    label         text NOT NULL CHECK (label IN ('xs','beat')),
+    horizon_days  integer NOT NULL,
+    timeframe     text NOT NULL CHECK (timeframe IN ('short','medium','long')),
+    spec          jsonb NOT NULL,
+    model         bytea NOT NULL,
+    sha256        text NOT NULL,
+    line_table    jsonb NOT NULL,
+    status        text NOT NULL DEFAULT 'live' CHECK (status IN ('live','retired')),
+    created_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS stock_probability_daily (
+    stock_symbol    text NOT NULL,
+    score_date      date NOT NULL,
+    timeframe       text NOT NULL CHECK (timeframe IN ('short','medium','long')),
+    horizon_days    integer NOT NULL,
+    model_score     double precision NOT NULL,
+    score_fifth     smallint NOT NULL,
+    beats_most      smallint NOT NULL,
+    nifty_fifth     smallint NOT NULL,
+    beat_nifty      smallint,
+    beat_nifty_avg  smallint,
+    went_up         smallint,
+    went_up_big     smallint,
+    fell_big        smallint,
+    usual_move_pct  double precision,
+    usual_loss_pct  double precision,
+    confidence      text NOT NULL DEFAULT 'low' CHECK (confidence IN ('high','medium','low')),
+    shadow          boolean NOT NULL DEFAULT true,
+    limited_history boolean NOT NULL DEFAULT false,
+    model_main      text NOT NULL,
+    model_beat      text NOT NULL,
+    model_version   text NOT NULL,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (stock_symbol, score_date, timeframe),
+    CONSTRAINT stock_probability_daily_fifth_chk CHECK (score_fifth BETWEEN 1 AND 5 AND nifty_fifth BETWEEN 1 AND 5)
+);
+CREATE INDEX IF NOT EXISTS stock_probability_daily_date_idx ON stock_probability_daily (score_date, timeframe);
+ALTER TABLE model_artifacts         ENABLE ROW LEVEL SECURITY;
+ALTER TABLE stock_probability_daily ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON model_artifacts, stock_probability_daily FROM anon, authenticated;
+```
 
 ### Relationships
 All entities relate to a stock via `stock_symbol` (no FK constraint — string join, not enforced at the DB level). `PortfolioHolding`, `Alert`, and `UserDevice` relate to a user via `user_id` (Supabase auth UUID, stored as string, also no FK — Supabase auth is a separate system). No entity has a SQLAlchemy `relationship()` — all joins are done at query time in the routers/services.

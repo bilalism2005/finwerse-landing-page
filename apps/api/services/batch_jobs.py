@@ -67,14 +67,16 @@ def _attach_adjustment(processor, adjustment_factory):
 
 
 def run_prices_technical_job(processor, store, now=None, prices_budget=None, adjustment_factory=None,
-                             nifty_stage=None, batch_run_id=None):
+                             nifty_stage=None, batch_run_id=None, probability_stage=None):
     """Job A. Returns the processor's result dict (with `adjustment_sync_failed` when an
     adjustment factory was given: the entry script exits non-zero on it AFTER the run has scored
     every stock from the stored actions, rule 24). An uncaught crash marks the row `failed` and
     re-raises (the script exits non-zero).
 
     Data Foundations: `nifty_stage()` (the `nifty_sync` stage) runs once before the stock loop;
-    `result["nifty_sync_failed"]` tells the entry script to exit non-zero at the end. None = not wired."""
+    `result["nifty_sync_failed"]` tells the entry script to exit non-zero at the end. None = not wired.
+    Probability scores (spec/capabilities/probability-scores.md rule 26): `probability_stage()` runs once after the
+    stock loop (today's candles stored); `result["probability_scores_failed"]` likewise. None = not wired."""
     from services.batch_processor import prices_job_time_budget
     now = now or (lambda: datetime.now(timezone.utc))
     budget = prices_budget if prices_budget is not None else prices_job_time_budget()
@@ -85,10 +87,13 @@ def run_prices_technical_job(processor, store, now=None, prices_budget=None, adj
         ctx = _attach_adjustment(processor, adjustment_factory)
         nifty_ran, nifty_failed = _run_stage(nifty_stage) if nifty_stage is not None else (False, False)
         result = processor.run(job=JOB_PRICES, time_budget=budget, heartbeat=tracker.heartbeat)
+        prob_ran, prob_failed = _run_stage(probability_stage) if probability_stage is not None else (False, False)
     except Exception as e:
         logger.error(f"Job A (prices_technical) crashed: {e}")
         tracker.finish(STATUS_FAILED)
         raise
+    if prob_ran:
+        result["probability_scores_failed"] = prob_failed
     if nifty_ran:
         result["nifty_sync_failed"] = nifty_failed
         result["summary_json"] = _merge_batch_run_id(result.get("summary_json"), batch_run_id)
