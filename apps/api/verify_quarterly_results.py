@@ -42,7 +42,10 @@ check("quarter start from quarter end", quarter_start(date(2026, 9, 30)) == date
 old_rows = [{"xbrl": "https://a/x1.xml", "period": "Quarterly", "fromDate": "01-Oct-2024", "toDate": "31-Dec-2024", "consolidated": "Non-Consolidated", "broadCastDate": "07-Feb-2025 17:59:19", "audited": "Un-Audited"},
             {"xbrl": "-", "period": "Quarterly", "fromDate": "01-Oct-2014", "toDate": "31-Dec-2014", "consolidated": "Consolidated", "broadCastDate": "07-Feb-2015 17:59:19"}]
 new_rows = [{"xbrl": "https://a/x2.xml", "type": "Integrated Filing- Financials", "qe_Date": "30-SEP-2026", "consolidated": "Consolidated", "broadcast_Date": "02-Nov-2026 17:01:19", "audited": "Un-Audited"}]
+old_rows.append({"xbrl": "https://a/x3.xml", "period": "Quarterly", "fromDate": None, "toDate": "31-Dec-2023", "broadCastDate": "07-Feb-2024 17:59:19"})
 f = filings_from_lists("A", old_rows, new_rows)
+g = filings_from_lists("B", [{"xbrl": "https://a/x4.xml", "period": "Quarterly", "fromDate": "01-Oct-2023", "toDate": "31-Dec-2023", "broadCastDate": None, "exchdisstime": "07-Feb-2024 18:00:01"}], [])
+check("a missing public time falls back to the exchange display time", len(g) == 1 and g[0]["filed_at"].isoformat() == "2024-02-07T18:00:01+05:30")
 check("both lists read; a filing without an XBRL file is skipped", [x["source_url"] for x in f] == ["https://a/x1.xml", "https://a/x2.xml"])
 check("statement, period and the public time (IST) are kept", f[0]["statement"] == "standalone" and f[1]["statement"] == "consolidated"
       and f[1]["period_start"] == date(2026, 7, 1) and f[0]["filed_at"].isoformat() == "2025-02-07T17:59:19+05:30")

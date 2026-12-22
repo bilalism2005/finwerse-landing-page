@@ -131,9 +131,9 @@ def filings_from_lists(symbol: str, old_rows: List[dict], new_rows: List[dict]) 
         try:
             out.append({"stock_symbol": symbol, "period_start": _d(r["fromDate"]), "period_end": _d(r["toDate"]),
                         "statement": "consolidated" if (r.get("consolidated") or "").lower().startswith("consolidated") else "standalone",
-                        "filed_at": _ts(r["broadCastDate"]), "audited": (r.get("audited") or "").lower() == "audited",
+                        "filed_at": _ts(r.get("broadCastDate") or r.get("exchdisstime")), "audited": (r.get("audited") or "").lower() == "audited",
                         "source": "nse_results", "source_url": url})
-        except (KeyError, ValueError):
+        except (KeyError, ValueError, AttributeError, TypeError):
             continue
     for r in new_rows:
         url = (r.get("xbrl") or "").strip()
@@ -143,9 +143,9 @@ def filings_from_lists(symbol: str, old_rows: List[dict], new_rows: List[dict]) 
             end = _d(r["qe_Date"])
             out.append({"stock_symbol": symbol, "period_start": quarter_start(end), "period_end": end,
                         "statement": "consolidated" if (r.get("consolidated") or "").lower().startswith("consolidated") else "standalone",
-                        "filed_at": _ts(r["broadcast_Date"]), "audited": (r.get("audited") or "").lower() == "audited",
+                        "filed_at": _ts(r.get("broadcast_Date") or r.get("creation_Date")), "audited": (r.get("audited") or "").lower() == "audited",
                         "source": "nse_integrated", "source_url": url})
-        except (KeyError, ValueError):
+        except (KeyError, ValueError, AttributeError, TypeError):
             continue
     return out
 
@@ -210,26 +210,35 @@ on conflict do nothing
 def universe(db, only: Optional[List[str]]) -> List[str]:
     if only:
         return only
-    rows = db.execute(text("select stock_symbol from symbol_mapping where coalesce(instrument_type, '') <> 'etf' order by stock_symbol")).all()
+    rows = db.execute(text("select stock_symbol from symbol_mapping where coalesce(instrument_type, '') <> 'etf' "
+                           "and stock_symbol not ilike '%nsetest%' order by stock_symbol")).all()
     return [r[0] for r in rows]
 
 
 def run(db, nse: NSE, symbols: List[str]) -> dict:
     totals = {"stocks": 0, "filings": 0, "ok": 0, "no_numbers": 0, "failed": 0, "skipped": 0}
     for i, sym in enumerate(symbols, 1):
-        have = {r[0] for r in db.execute(text("select source_url from quarterly_results where stock_symbol = :s"), {"s": sym}).all()}
-        old = nse.rows(f"/api/corporates-financial-results?index=equities&period=Quarterly&symbol={sym}")
-        new = nse.rows(f"/api/integrated-filing-results?index=equities&type=Integrated%20Filing-%20Financials&symbol={sym}")
-        todo = [f for f in filings_from_lists(sym, old, new) if f["source_url"] not in have]
-        totals["skipped"] += len(have)
-        for f in todo:
-            r = nse.get(f["source_url"])
-            nums, status = parse_xbrl(r.content, f["period_start"], f["period_end"]) if r is not None else ({}, "failed")
-            row = {**f, **{c: nums.get(c) for c in NUMBER_COLUMNS}, "parse_status": status}
-            db.execute(INSERT, row)
-            db.commit()
-            totals["filings"] += 1
-            totals[status] += 1
+        try:
+            have = {r[0] for r in db.execute(text("select source_url from quarterly_results where stock_symbol = :s"), {"s": sym}).all()}
+            old = nse.rows(f"/api/corporates-financial-results?index=equities&period=Quarterly&symbol={sym}")
+            new = nse.rows(f"/api/integrated-filing-results?index=equities&type=Integrated%20Filing-%20Financials&symbol={sym}")
+            todo = [f for f in filings_from_lists(sym, old, new) if f["source_url"] not in have]
+            totals["skipped"] += len(have)
+            for f in todo:
+                r = nse.get(f["source_url"])
+                nums, status = parse_xbrl(r.content, f["period_start"], f["period_end"]) if r is not None else ({}, "failed")
+                row = {**f, **{c: nums.get(c) for c in NUMBER_COLUMNS}, "parse_status": status}
+                db.execute(INSERT, row)
+                db.commit()
+                totals["filings"] += 1
+                totals[status] += 1
+        except RuntimeError:
+            raise                                   # NSE keeps refusing: stop the whole run (it resumes)
+        except Exception as e:  # noqa: BLE001 - one bad stock must not stop the backfill
+            db.rollback()
+            totals["stock_errors"] = totals.get("stock_errors", 0) + 1
+            logger.error(f"QUARTERLY_RESULTS_STOCK_FAILED {sym}: {type(e).__name__}: {str(e)[:200]}")
+            continue
         totals["stocks"] += 1
         logger.info(f"QUARTERLY_RESULTS {i}/{len(symbols)} {sym}: {len(todo)} new filings (had {len(have)}) totals={totals}")
     return totals
