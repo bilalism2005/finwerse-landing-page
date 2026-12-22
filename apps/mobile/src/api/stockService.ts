@@ -15,7 +15,7 @@ export interface StockItem {
 export interface StockScoreDetail {
   symbol: string;
   timeframe: string;
-  overall: number;
+  overall: number | null;
   technical: number | null;
   safety: number | null;
   sentiment: string | number | null;
@@ -126,7 +126,7 @@ export async function getStockDetailScore(
       return {
         symbol: data.stock_symbol,
         timeframe,
-        overall: Number(data[`overall_score_${timeframe}`]) || 0,
+        overall: data[`overall_score_${timeframe}`] != null ? Number(data[`overall_score_${timeframe}`]) : null,
         technical: data[`technical_score_${timeframe}`] != null ? Number(data[`technical_score_${timeframe}`]) : null,
         safety: data[`safety_score_${timeframe}`] != null ? Number(data[`safety_score_${timeframe}`]) : null,
         sentiment: data[`sentiment_score_${timeframe}`] ?? 'Not Available',
@@ -140,4 +140,41 @@ export async function getStockDetailScore(
   // 2. API Fallback
   const res = await apiClient.get(`/stocks/${upperSymbol}/score?timeframe=${timeframe}`);
   return res.data;
+}
+
+export type StockScoresAll = Record<Timeframe, StockScoreDetail>;
+
+/**
+ * All three timeframes of a stock in ONE request (the row holds them all). The stock screen caches this per symbol,
+ * so switching Short / Medium / Long is instant (UI pass 2026-12-22: each tap used to re-download the row and blank the
+ * screen). A missing overall score stays null; it is never shown as 0.
+ */
+export async function getStockDetailAll(symbol: string): Promise<StockScoresAll> {
+  const upperSymbol = symbol.toUpperCase();
+  const tfs: Timeframe[] = ['short', 'medium', 'long'];
+  const num = (v: unknown) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+  try {
+    const supabase = getSupabase();
+    const { data, error } = await supabase.from('stock_scores').select('*').eq('stock_symbol', upperSymbol).single();
+    if (!error && data) {
+      const out = {} as StockScoresAll;
+      for (const tf of tfs) {
+        out[tf] = {
+          symbol: data.stock_symbol, timeframe: tf,
+          overall: num(data[`overall_score_${tf}`]),
+          technical: num(data[`technical_score_${tf}`]),
+          safety: num(data[`safety_score_${tf}`]),
+          sentiment: data[`sentiment_score_${tf}`] ?? 'Not Available',
+          last_updated: data.computed_at,
+        };
+      }
+      return out;
+    }
+  } catch (err) {
+    console.warn('Supabase stock detail failed, falling back to API:', err);
+  }
+  const parts = await Promise.all(tfs.map((tf) => apiClient.get(`/stocks/${upperSymbol}/score?timeframe=${tf}`)));
+  const out = {} as StockScoresAll;
+  tfs.forEach((tf, i) => { out[tf] = { ...parts[i].data, overall: num(parts[i].data?.overall) }; });
+  return out;
 }

@@ -1,0 +1,86 @@
+// A segmented switch (Short / Medium / Long, All / Held / Sold) whose highlight SLIDES to the chosen option
+// (UI pass 2026-12-22: the highlight used to jump). The pill is one absolutely positioned, childless view moved with
+// translateX on the UI thread; 220 ms strong ease-in-out (an on-screen move); instant under Reduce Motion.
+import { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import type { StyleProp, ViewStyle } from 'react-native';
+import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import type { ThemeTokens } from '../../src/theme/tokens';
+
+export const EASE_IN_OUT = Easing.bezier(0.77, 0, 0.175, 1);
+const PAD = 4;
+
+export interface SegmentOption<V extends string> { value: V; label: string }
+
+export function SegmentedControl<V extends string>({
+  options, value, onChange, tokens, style, compact,
+}: {
+  options: SegmentOption<V>[];
+  value: V;
+  onChange: (v: V) => void;
+  tokens: ThemeTokens;
+  style?: StyleProp<ViewStyle>;
+  /** Shorter segments (e.g. a filter row) instead of the 44pt-plus timeframe control. */
+  compact?: boolean;
+}) {
+  const [width, setWidth] = useState(0);
+  const index = Math.max(0, options.findIndex((o) => o.value === value));
+  const segW = width > 0 ? (width - PAD * 2) / options.length : 0;
+  const x = useSharedValue(0);
+  const ready = useSharedValue(0);
+
+  useEffect(() => {
+    if (!segW) return;
+    if (!ready.get()) { x.set(index * segW); ready.set(1); return; }       // first layout: place it, no animation
+    x.set(withTiming(index * segW, { duration: 220, easing: EASE_IN_OUT, reduceMotion: ReduceMotion.System }));
+  }, [index, segW, x, ready]);
+
+  const pill = useAnimatedStyle(() => ({ transform: [{ translateX: x.get() }], opacity: ready.get() }));
+
+  return (
+    <View
+      style={[styles.track, { backgroundColor: tokens.elevatedSurface }, style]}
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      accessibilityRole="tablist"
+    >
+      {segW > 0 ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.pill, { width: segW, backgroundColor: tokens.accent, top: PAD, bottom: PAD, left: PAD }, pill]}
+        />
+      ) : null}
+      {options.map((o, i) => {
+        const selected = i === index;
+        return (
+          <Pressable
+            key={o.value}
+            onPress={() => { if (!selected) onChange(o.value); }}
+            accessibilityRole="tab"
+            accessibilityState={{ selected }}
+            accessibilityLabel={o.label}
+            style={({ pressed }) => [styles.segment, compact && styles.compact, pressed && !selected && styles.pressed,
+              // before the first layout the pill is not drawn yet: colour the selected segment itself
+              !segW && selected && { backgroundColor: tokens.accent }]}
+          >
+            <Text
+              style={[styles.text, { color: selected ? tokens.onAccent : tokens.textSecondary }]}
+              maxFontSizeMultiplier={1.6}
+              numberOfLines={1}
+            >
+              {o.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  track: { flexDirection: 'row', borderRadius: 12, padding: PAD },
+  pill: { position: 'absolute', borderRadius: 10 },
+  segment: { flex: 1, minHeight: 44, paddingVertical: 14, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
+  compact: { minHeight: 40, paddingVertical: 10 },
+  pressed: { opacity: 0.6 },
+  text: { fontSize: 13, fontWeight: '600' },
+});

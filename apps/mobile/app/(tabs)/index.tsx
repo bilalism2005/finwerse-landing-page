@@ -15,7 +15,11 @@ import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppStore, Timeframe } from '../../src/store';
-import { getTopStocks, getCachedTopStocks, StockItem } from '../../src/api/stockService';
+import { getTopStocks, getCachedTopStocks, getStockDetailAll, StockItem } from '../../src/api/stockService';
+import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
+import { prefetch, MINUTE } from '../../src/cache/cache';
+import { SegmentedControl } from '../../components/ui/SegmentedControl';
+import { PressableScale } from '../../components/ui/PressableScale';
 import { useStockSearch } from '../../src/search/useStockSearch';
 import { displayName } from '../../src/search/matcher';
 import { buildRowLabel, scoreDisplay } from '../../src/search/rowLabel';
@@ -113,6 +117,11 @@ export default function HomeScreen() {
   const [error, setError] = useState<string | null>(null);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const requestId = useRef(0);
+  // Which timeframes have finished loading at least once (UI pass 2026-12-22): until then the list shows placeholders,
+  // never "No ranked signals yet" (that message used to flash for a moment on every timeframe switch).
+  const [settled, setSettled] = useState<Partial<Record<Timeframe, boolean>>>({});
+  const markSettled = useCallback((tf: Timeframe) => setSettled((m) => (m[tf] ? m : { ...m, [tf]: true })), []);
+  const listFade = FadeIn.duration(150).reduceMotion(ReduceMotion.System);
 
   // First-run guidance (spec/ui.md): the -100..100 score system and Red/Amber/Green
   // bands are a Finwerse-specific mental model, not self-explanatory from the UI alone.
@@ -151,6 +160,7 @@ export default function HomeScreen() {
           // have landed while the cache was being read; never overwrite it.
           if (cached && cached.length > 0 && !hasRows(topRef.current, tf)) {
             commitTop(tf, cached);
+            markSettled(tf);
             if (current()) setLoading(false);
           }
         }
@@ -158,7 +168,9 @@ export default function HomeScreen() {
         // Step 2: Fetch fresh data
         const res = await getTopStocks('overall', tf, 10);
         commitTop(tf, res.stocks ?? []);
+        markSettled(tf);
       } catch (e) {
+        markSettled(tf);
         console.error('Failed to load top stocks:', e);
         if (current()) {
           if (failureKind(topRef.current, tf) === 'error') {
@@ -174,8 +186,30 @@ export default function HomeScreen() {
         }
       }
     },
-    [selectedTimeframe, commitTop]
+    [selectedTimeframe, commitTop, markSettled]
   );
+
+  // Load the other two timeframes quietly once the first list is in, so switching is instant.
+  const warmedOthers = useRef(false);
+  useEffect(() => {
+    if (warmedOthers.current || !hasRows(topMap, selectedTimeframe)) return;
+    warmedOthers.current = true;
+    (['short', 'medium', 'long'] as Timeframe[]).filter((t) => t !== selectedTimeframe).forEach(async (t) => {
+      try {
+        if (!hasRows(topRef.current, t)) {
+          const cached = await getCachedTopStocks('overall', t);
+          if (cached && cached.length > 0 && !hasRows(topRef.current, t)) { commitTop(t, cached); markSettled(t); }
+        }
+        const res = await getTopStocks('overall', t, 10);
+        commitTop(t, res.stocks ?? []);
+        markSettled(t);
+      } catch {
+        // the visible timeframe is unaffected; this one loads again when it is selected
+      }
+    });
+  }, [topMap, selectedTimeframe, commitTop, markSettled]);
+
+  const warmStock = (sym: string) => prefetch(`stock:${sym.toUpperCase()}`, () => getStockDetailAll(sym), 10 * MINUTE);
 
   useEffect(() => {
     loadStocks();
@@ -269,24 +303,13 @@ export default function HomeScreen() {
       </Pressable>
 
       {/* Time horizon control */}
-      <View style={styles.segmentedControl} accessibilityRole="tablist">
-        {(Object.keys(HORIZON_LABELS) as Timeframe[]).map((value) => {
-          const isSelected = selectedTimeframe === value;
-          return (
-            <Pressable
-              key={value}
-              onPress={() => setTimeframe(value)}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: isSelected }}
-              style={({ pressed }) => [styles.segment, isSelected && styles.segmentSelected, pressed && styles.segmentPressed]}
-            >
-              <Text style={[styles.segmentText, isSelected && styles.segmentTextSelected]} maxFontSizeMultiplier={1.6} numberOfLines={1}>
-                {HORIZON_LABELS[value]}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <SegmentedControl
+        options={(Object.keys(HORIZON_LABELS) as Timeframe[]).map((v) => ({ value: v, label: HORIZON_LABELS[v] }))}
+        value={selectedTimeframe}
+        onChange={setTimeframe}
+        tokens={tokens}
+        style={{ marginBottom: 8 }}
+      />
 
       {/* Context sentence */}
       <Text style={styles.contextSentence} maxFontSizeMultiplier={1.6}>{HORIZON_CONTEXT[selectedTimeframe]}</Text>
@@ -341,13 +364,15 @@ export default function HomeScreen() {
                 search.rows.map((stock) => {
                   const company = stock.name ? displayName(stock.name) : null;
                   return (
-                    <Pressable
+                    <PressableScale
                       key={stock.symbol}
+                      onPressIn={() => warmStock(stock.symbol)}
                       onPress={() => router.push(`/stock/${stock.symbol}`)}
                       accessibilityRole="button"
                       accessibilityLabel={buildRowLabel({ symbol: stock.symbol, companyName: company, alias: stock.alias, score: stock.score })}
                       accessibilityHint="Opens stock detail"
-                      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+                      style={styles.row}
+                      pressedStyle={styles.rowPressed}
                     >
                       <View style={styles.resultMiddle}>
                         <Text style={styles.ticker} maxFontSizeMultiplier={1.6}>{stock.symbol}</Text>
@@ -363,7 +388,7 @@ export default function HomeScreen() {
                         ) : null}
                       </View>
                       <ScoreBlock score={stock.score} tokens={tokens} styles={styles} />
-                    </Pressable>
+                    </PressableScale>
                   );
                 })
               )}
@@ -392,7 +417,7 @@ export default function HomeScreen() {
             <Text style={styles.sectionMeta}>Score -100 to 100</Text>
           </View>
 
-          {loading && topStocks.length === 0 ? (
+          {topStocks.length === 0 && (loading || !settled[selectedTimeframe]) && !error ? (
             <View accessible accessibilityRole="progressbar" accessibilityLabel="Loading strongest signals" accessibilityLiveRegion="polite">
             {SKELETON_ROWS.map((i) => (
               <View key={i} style={styles.row} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -422,16 +447,19 @@ export default function HomeScreen() {
                 Couldn't refresh. Showing the last saved scores.
               </Text>
             )}
+            <Animated.View key={selectedTimeframe} entering={listFade}>
             {topStocks.map((stock, index) => {
               const barWidth = signalBarWidthPercent(stock.score);
               return (
-                <Pressable
+                <PressableScale
                   key={stock.symbol}
+                  onPressIn={() => warmStock(stock.symbol)}
                   onPress={() => router.push(`/stock/${stock.symbol}`)}
                   accessibilityRole="button"
                   accessibilityLabel={buildRowLabel({ symbol: stock.symbol, rank: index + 1, score: stock.score })}
                   accessibilityHint="Opens stock detail"
-                  style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+                  style={styles.row}
+                  pressedStyle={styles.rowPressed}
                 >
                   <Text style={styles.rank}>{String(index + 1).padStart(2, '0')}</Text>
                   <View style={styles.rowMiddle}>
@@ -442,9 +470,10 @@ export default function HomeScreen() {
                     </View>
                   </View>
                   <ScoreBlock score={stock.score} tokens={tokens} styles={styles} />
-                </Pressable>
+                </PressableScale>
               );
             })}
+            </Animated.View>
             </>
           )}
         </View>

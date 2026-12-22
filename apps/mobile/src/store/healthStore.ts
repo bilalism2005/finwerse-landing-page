@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { currentUserId, readCache, writeCache } from '../cache/cache';
 import { apiClient } from '../api/client';
 import { HoldingPeriod } from './portfolioStore';
 
@@ -56,12 +57,19 @@ export const useHealthStore = create<HealthState>((set) => ({
   bottleneckError: null,
 
   fetchHealth: async (timeframe: HoldingPeriod) => {
-    set({ loading: true, error: null });
+    // The last saved copy for this user and timeframe shows at once; a fresh one replaces it quietly
+    // (UI pass 2026-12-22). The placeholder appears only when nothing is saved yet.
+    const uid = await currentUserId();
+    const key = uid ? `health:${uid}:${timeframe}` : null;
+    const saved = key ? await readCache<PortfolioHealthData>(key) : null;
+    set(saved ? { healthData: saved.data, loading: false, error: null } : { loading: true, error: null });
     try {
       const { data } = await apiClient.get<PortfolioHealthData>(`/portfolio/health?timeframe=${timeframe}`);
+      if (key) writeCache(key, data);
       set({ healthData: data, loading: false });
     } catch (err: any) {
-      set({ error: err.message || "Failed to load health data", loading: false });
+      if (saved) set({ loading: false });          // keep showing the saved copy
+      else set({ error: err.message || "Failed to load health data", loading: false });
     }
   },
 

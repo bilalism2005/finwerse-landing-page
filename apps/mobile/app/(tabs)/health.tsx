@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import { SegmentedControl } from '../../components/ui/SegmentedControl';
+import { AnimatedBar } from '../../components/ui/AnimatedBar';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { useRouter } from 'expo-router';
@@ -123,19 +125,13 @@ export default function HealthScreen() {
   );
 
   const timeframeControl = (
-    <View style={styles.segmentedControl}>
-      {(Object.keys(HORIZON_LABELS) as HoldingPeriod[]).map((t) => (
-        <Pressable
-          key={t}
-          onPress={() => setTimeframe(t)}
-          style={({ pressed }) => [styles.segment, timeframe === t && styles.segmentSelected, pressed && styles.segmentPressed]}
-        >
-          <Text style={[styles.segmentText, timeframe === t && styles.segmentTextSelected]}>
-            {HORIZON_LABELS[t]}
-          </Text>
-        </Pressable>
-      ))}
-    </View>
+    <SegmentedControl
+      options={(Object.keys(HORIZON_LABELS) as HoldingPeriod[]).map((v) => ({ value: v, label: HORIZON_LABELS[v] }))}
+      value={timeframe}
+      onChange={setTimeframe}
+      tokens={tokens}
+      style={styles.segmentedControl}
+    />
   );
 
   // Loading (initial fetch, nothing cached yet), and the momentary state before the first
@@ -272,11 +268,9 @@ export default function HealthScreen() {
               </View>
               {!na && (
                 <View style={styles.evidenceBarTrack}>
-                  <View
-                    style={[
-                      styles.evidenceBarFill,
-                      { width: `${normalizedPercent(value as number)}%`, backgroundColor: BAND_COLOR[band as Band] },
-                    ]}
+                  <AnimatedBar
+                    percent={normalizedPercent(value as number)}
+                    fillStyle={[styles.evidenceBarFill, { backgroundColor: BAND_COLOR[band as Band] }]}
                   />
                 </View>
               )}

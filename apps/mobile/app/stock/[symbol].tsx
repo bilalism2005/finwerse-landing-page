@@ -1,9 +1,13 @@
-import { useMemo, useState, useEffect } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useMemo, useState } from 'react';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppStore, Timeframe } from '../../src/store';
-import { getStockDetailScore, StockScoreDetail } from '../../src/api/stockService';
+import { getStockDetailAll } from '../../src/api/stockService';
+import { useCached, MINUTE } from '../../src/cache/cache';
+import { SegmentedControl } from '../../components/ui/SegmentedControl';
+import { AnimatedBar } from '../../components/ui/AnimatedBar';
 import { IconSymbol } from '../../components/ui/IconSymbol';
 import { useThemeStore, useThemeTokens } from '../../src/store/themeStore';
 import type { ThemeTokens } from '../../src/theme/tokens';
@@ -66,38 +70,27 @@ export default function StockDetailScreen() {
   const router = useRouter();
   const { selectedTimeframe } = useAppStore();
   const [timeframe, setTimeframe] = useState<Timeframe>(selectedTimeframe || 'short');
-  const [data, setData] = useState<StockScoreDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    fetchScore(timeframe);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [symbol, timeframe]);
-
-  const fetchScore = async (tf: Timeframe) => {
-    if (!symbol) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const scoreData = await getStockDetailScore(symbol, tf);
-      setData(scoreData);
-    } catch (e: any) {
-      console.error('Failed to load stock details:', e);
-      const status = e?.response?.status;
-      if (status === 404) {
-        setError(`We don't have data for ${symbol?.toUpperCase()}.`);
-      } else {
-        setError(`Couldn't load ${symbol?.toUpperCase()}'s score. Please try again.`);
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
+  // One cached request holds all three timeframes (UI pass 2026-12-22): the saved copy shows at once, a fresh one
+  // loads quietly behind it, and switching Short / Medium / Long never re-downloads or blanks the screen.
+  const upper = symbol ? String(symbol).toUpperCase() : null;
+  const scores = useCached(upper ? `stock:${upper}` : null, () => getStockDetailAll(upper as string), 10 * MINUTE);
+  const data = scores.data?.[timeframe] ?? null;
+  const loading = scores.loading;
+  const error = !scores.data && scores.error
+    ? ((scores.error as any)?.response?.status === 404
+        ? `We don't have data for ${upper}.`
+        : `Couldn't load ${upper}'s score. Please try again.`)
+    : null;
+  const hasOverall = !!data && data.overall !== null && Number.isFinite(Number(data.overall));
+  const fade = FadeIn.duration(150).reduceMotion(ReduceMotion.System);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      refreshControl={<RefreshControl refreshing={scores.refreshing && !!scores.data} onRefresh={() => void scores.refresh()} tintColor={tokens.accent} />}
+    >
       {/* Header row — back button + star toggle */}
       <View style={styles.headerTopRow}>
         <Pressable
@@ -119,22 +112,13 @@ export default function StockDetailScreen() {
       </View>
 
       {/* Timeframe control — restyled to Home's segmented-control token, same 3-way selector */}
-      <View style={styles.segmentedControl}>
-        {(Object.keys(HORIZON_LABELS) as Timeframe[]).map((value) => {
-          const isSelected = timeframe === value;
-          return (
-            <Pressable
-              key={value}
-              onPress={() => setTimeframe(value)}
-              style={[styles.segment, isSelected && styles.segmentSelected]}
-            >
-              <Text style={[styles.segmentText, isSelected && styles.segmentTextSelected]}>
-                {HORIZON_LABELS[value]}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <SegmentedControl
+        options={(Object.keys(HORIZON_LABELS) as Timeframe[]).map((v) => ({ value: v, label: HORIZON_LABELS[v] }))}
+        value={timeframe}
+        onChange={setTimeframe}
+        tokens={tokens}
+        style={{ marginBottom: 24 }}
+      />
 
       {/* Score hero + "Why this score?" — loading skeleton / error / populated */}
       {loading ? (
@@ -165,23 +149,23 @@ export default function StockDetailScreen() {
             })}
           </View>
         </>
-      ) : error || !data || !Number.isFinite(Number(data.overall)) || data.overall === null ? (
-        <Pressable style={styles.errorBox} onPress={() => fetchScore(timeframe)}>
+      ) : error || !hasOverall ? (
+        <Pressable style={styles.errorBox} onPress={() => void scores.refresh()}>
           <Text style={styles.errorText}>{error || 'The score for this stock is not available yet.'}</Text>
           <Text style={styles.retryText}>Tap to Retry</Text>
         </Pressable>
       ) : (
-        <>
-          {/* Score hero */}
+        <Animated.View key={timeframe} entering={fade}>
+          {/* Score hero: fades to the new timeframe's numbers (150 ms, opacity only) */}
           <View style={styles.heroSection}>
             <View style={styles.heroScoreRow}>
-              <Text style={[styles.heroScore, { color: getBandColor(tokens, getBand(data.overall)) }]}>
-                {Math.round(data.overall)}
+              <Text style={[styles.heroScore, { color: getBandColor(tokens, getBand(Number(data!.overall))) }]}>
+                {Math.round(Number(data!.overall))}
               </Text>
               <Text style={styles.heroScoreSuffix}> / 100</Text>
             </View>
             {(() => {
-              const band = getBand(data.overall);
+              const band = getBand(Number(data!.overall));
               const color = getBandColor(tokens, band);
               return (
                 <View style={[styles.statusPill, { backgroundColor: getBadgeBackground(tokens, band, mode), ...getBadgeBorder(tokens, band, mode), ...badgeInset(getBadgeBorder(tokens, band, mode), 12, 8) }]}>
@@ -196,7 +180,7 @@ export default function StockDetailScreen() {
           <Text style={styles.sectionTitle}>Why this score?</Text>
           <View style={styles.pillarSection}>
             {PILLAR_ROWS.map((pillar, index) => {
-              const rawValue = data[pillar.key];
+              const rawValue = data![pillar.key];
               const na = isNotAvailable(rawValue);
               const numericValue = na ? 0 : Number(rawValue);
               const band = na ? null : getBand(numericValue);
@@ -218,16 +202,14 @@ export default function StockDetailScreen() {
                   <Text style={styles.pillarNote}>{note}</Text>
                   {!na && (
                     <View style={styles.pillarBarTrack}>
-                      <View
-                        style={[styles.pillarBarFill, { width: `${progressBarWidthPercent(numericValue)}%` }]}
-                      />
+                      <AnimatedBar percent={progressBarWidthPercent(numericValue)} fillStyle={styles.pillarBarFill} />
                     </View>
                   )}
                 </View>
               );
             })}
           </View>
-        </>
+        </Animated.View>
       )}
     </ScrollView>
     </SafeAreaView>

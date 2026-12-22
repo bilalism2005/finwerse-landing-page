@@ -1,8 +1,8 @@
 import { useFonts } from 'expo-font';
 import { Stack, router, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect } from 'react';
-import { View, ActivityIndicator } from 'react-native';
+import { useEffect, useState } from 'react';
+import { AccessibilityInfo, View, ActivityIndicator } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StatusBar } from 'expo-status-bar';
 import { initSupabase, AuthProvider, useAuth } from '@finwerse/shared';
@@ -89,6 +89,12 @@ export default function RootLayout() {
     SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
   });
   const tokens = useThemeTokens();
+  const [reduceMotion, setReduceMotion] = useState(false);
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion).catch(() => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
+    return () => sub.remove();
+  }, []);
   const mode = useThemeStore((s) => s.mode);
 
   useEffect(() => {
@@ -130,7 +136,9 @@ export default function RootLayout() {
         <StatusBar style={mode === 'light' ? 'dark' : 'light'} backgroundColor={tokens.canvas} />
         <AuthProvider>
           <AuthGate />
-          <Stack screenOptions={{ contentStyle: { backgroundColor: tokens.canvas } }}>
+          {/* Pushed screens slide in from the right on both platforms (UI pass 2026-12-22: Android's default
+              transition faded both screens at once, a visible double exposure); plain fade under Reduce Motion. */}
+          <Stack screenOptions={{ contentStyle: { backgroundColor: tokens.canvas }, animation: reduceMotion ? 'fade' : 'slide_from_right' }}>
             <Stack.Screen name="(auth)" options={{ headerShown: false }} />
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="stock/[symbol]" options={{ headerShown: false }} />

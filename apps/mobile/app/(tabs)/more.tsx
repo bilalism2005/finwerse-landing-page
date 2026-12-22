@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { clearAllCache } from '../../src/cache/cache';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -88,7 +89,7 @@ export default function MoreScreen() {
       <Text style={styles.sectionLabel}>Account</Text>
       <View style={styles.card}>
         <Pressable
-          onPress={() => signOut()}
+          onPress={async () => { await clearAllCache(); await signOut(); }}
           style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
         >
           <View style={styles.rowLeft}>

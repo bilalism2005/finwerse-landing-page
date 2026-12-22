@@ -852,6 +852,22 @@ Auth group (`(auth)/login` — **added to the redesign 2026-08-25**, full spec b
 - [ ] All 3 rows (Alerts, Impulse Analyzer, Market News) are present and each navigates to its corresponding existing, unmodified screen.
 - [ ] Row visuals use only Design System tokens (no ad hoc colors/sizes).
 
+## Motion and caching (mobile, 2026-12-22, owner: "smooth, lively, professional; snappy and instant")
+Built from Emil Kowalski's animate-expo / improve-animations rules (`research/mobile-ui-audit-2026-12-22.md`). Motion runs on the UI thread (Reanimated), uses transform and opacity only, stays under 300 ms, and is reduced under the system Reduce Motion setting.
+- **Segmented switches** (Short / Medium / Long on Home, Stock, Health): the highlight slides, 220 ms strong ease-in-out (`components/ui/SegmentedControl.tsx`).
+- **Stock detail:** the score and pillar texts fade to the new timeframe (150 ms); bars grow or shrink to the new value (250 ms ease-out, `AnimatedBar`). Pull to refresh.
+- **Home list:** fades in on a timeframe change (150 ms); rows and search results shrink to 0.97 while pressed (`PressableScale`, 120 ms) and start loading that stock's scores on touch.
+- **Pushed screens** (stock, article, alerts, impulse, news) slide in from the right on both platforms; fade under Reduce Motion.
+- **Sheets** (Add / Sell / Edit holding, chat feedback): the backdrop fades, the panel slides up (`SheetEnter`, 280 ms iOS sheet curve).
+- Not animated on purpose: scrolling, the keyboard, tab changes beyond the existing swipe, every number tick, rows of virtualized lists.
+
+**Caching** (`apps/mobile/src/cache/cache.ts`): every screen shows its last saved copy at once (memory, then phone storage) and refreshes quietly behind it; a placeholder appears only when nothing is saved yet, and "no results" only after a real load finished.
+- Stock detail: one request holds all three timeframes, cached per symbol (10 min), so switching timeframe never re-downloads; also warmed when a row is touched.
+- Home: each timeframe's list is kept separately; the other two load quietly after the first, so switching is instant.
+- Portfolio holdings and Portfolio Health: saved per signed-in user (and per timeframe for Health).
+- Private entries are keyed by user id and every saved copy is wiped on Sign Out.
+- Later (not built): server cache headers (ETag) on daily-data endpoints, Alerts / News / Impulse / Ask AI on the same cache, haptics (needs a new app build: `expo-haptics` is a native module).
+
 ## Error States
 
 Not verified screen-by-screen during this migration. `harness/patterns/ui-ux.md` (once ported) sets the bar every screen should be checked against: empty / loading / error / populated states all designed, errors in plain language (never a raw stack trace), destructive actions (delete holding, delete alert) confirm before executing.

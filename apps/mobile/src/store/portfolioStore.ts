@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { currentUserId, readCache, writeCache } from '../cache/cache';
 import { getSupabase } from '@finwerse/shared';
 import { apiClient } from '../api/client';
 
@@ -77,7 +78,11 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
   error: null,
 
   fetchHoldings: async (status?: HoldingStatus) => {
-    set({ loading: true, error: null });
+    // Saved copy for this user at once, fresh copy behind it (UI pass 2026-12-22).
+    const uid = await currentUserId();
+    const cacheKey = uid ? `portfolio:${uid}:${status ?? 'all'}` : null;
+    const saved = cacheKey ? await readCache<PortfolioHolding[]>(cacheKey) : null;
+    set(saved ? { holdings: saved.data, loading: false, error: null } : { loading: true, error: null });
 
     // 1. Try Direct Supabase Query (sub-50ms instant response)
     try {
@@ -97,6 +102,7 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
 
         const { data, error } = await q;
         if (!error && data) {
+          if (cacheKey) writeCache(cacheKey, data);
           set({ holdings: data as PortfolioHolding[], loading: false });
           return;
         }
@@ -109,9 +115,11 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
     try {
       const url = status ? `/portfolio/holdings?status_filter=${status}` : '/portfolio/holdings';
       const { data } = await apiClient.get<PortfolioHolding[]>(url);
+      if (cacheKey) writeCache(cacheKey, data);
       set({ holdings: data, loading: false });
     } catch (err: any) {
-      set({ error: err.message, loading: false });
+      if (saved) set({ loading: false });
+      else set({ error: err.message, loading: false });
     }
   },
 
