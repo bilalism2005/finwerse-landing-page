@@ -28,6 +28,9 @@ logger = logging.getLogger(__name__)
 
 ENV_SWITCH = "PROBABILITY_SCORES_ENABLED"
 PINNED_PATH = os.path.join(os.path.dirname(__file__), "..", "config", "probability_models.json")
+# Owner 2026-12-22 (rule 65): the shown numbers come from FINER rank groups (top 1%, 1-2%, 2-5% ...), each with the
+# average stock's number next to it, plus the stock's rank among the day's stocks. Out-of-sample 2016-2026.
+GROUPS_PATH = os.path.join(os.path.dirname(__file__), "..", "config", "probability_groups.json")
 MIN_STOCKS = 500                  # fewer stocks with today's candle = a stale day: skip rather than rank a few
 # Owner 2026-12-22: score newer stocks too, flagged limited history. Below ~3 months of prices almost every input
 # (1-month change, 63-day swings, the usual move) is missing, so those are still left out.
@@ -71,10 +74,14 @@ def load_models(session, pinned: dict) -> Dict[str, dict]:
     return out
 
 
+def rank_pct(p: np.ndarray) -> np.ndarray:
+    """Rank among the stocks scored today as a share in (0, 1], as in training (pandas rank(pct=True))."""
+    return pd.Series(p).rank(pct=True).to_numpy()
+
+
 def fifth_of(p: np.ndarray) -> np.ndarray:
     """1 (bottom) .. 5 (top) by rank among the stocks scored today, as in training (rank pct x 5)."""
-    pct = pd.Series(p).rank(pct=True).to_numpy()
-    return np.minimum((pct * 5).astype(int), 4) + 1
+    return np.minimum((rank_pct(p) * 5).astype(int), 4) + 1
 
 
 def place_in(values: np.ndarray, reference: np.ndarray) -> np.ndarray:
@@ -90,16 +97,38 @@ def place_in(values: np.ndarray, reference: np.ndarray) -> np.ndarray:
     return np.where(np.isnan(values), np.nan, pct)
 
 
-def fifths_with_limited(p: np.ndarray, limited: np.ndarray) -> np.ndarray:
-    """Established stocks: their fifth among themselves (unchanged by newer stocks). Limited-history stocks: the fifth
-    their score would fall in among the established stocks."""
-    out = np.zeros(len(p), dtype=int)
+def pct_with_limited(p: np.ndarray, limited: np.ndarray) -> np.ndarray:
+    """Established stocks: their rank share among themselves (unchanged by newer stocks). Limited-history stocks: the
+    share their score would have among the established stocks."""
+    out = np.zeros(len(p), dtype=float)
     est = ~limited
     if est.any():
-        out[est] = fifth_of(p[est])
+        out[est] = rank_pct(p[est])
     if limited.any():
-        out[limited] = np.minimum((place_in(p[limited], p[est]) * 5).astype(int), 4) + 1
+        out[limited] = place_in(p[limited], p[est])
     return out
+
+
+def fifths_with_limited(p: np.ndarray, limited: np.ndarray) -> np.ndarray:
+    return np.minimum((pct_with_limited(p, limited) * 5).astype(int), 4) + 1
+
+
+def group_of(pct: np.ndarray, edges: list) -> np.ndarray:
+    """Rank share in (0, 1] -> group index 0 .. len(edges) - 2 (same rule as training/group_study.py)."""
+    return np.clip(np.searchsorted(np.array(edges[1:-1]) / 100.0, pct, side="left"), 0, len(edges) - 2)
+
+
+def rank_of(p: np.ndarray) -> np.ndarray:
+    """1 = the highest score of the day (ties share the better rank)."""
+    return pd.Series(-p).rank(method="min").to_numpy().astype(int)
+
+
+def load_groups(path: str = GROUPS_PATH) -> Optional[dict]:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except FileNotFoundError:
+        return None
 
 
 def half_up(x: float) -> int:
@@ -112,7 +141,8 @@ def _pick(table: list, fifth: int):
     return None if v is None else half_up(v)
 
 
-def build_rows(cases: pd.DataFrame, models: Dict[str, dict], pinned: dict, on: date) -> List[dict]:
+def build_rows(cases: pd.DataFrame, models: Dict[str, dict], pinned: dict, on: date, groups: Optional[dict] = None) -> List[dict]:
+    groups = groups if groups is not None else (load_groups() or {})
     rows = []
     for tf_name, tf in pinned["timeframes"].items():
         main, beat = models[tf["main"]["model_id"]], models[tf["beat"]["model_id"]]
@@ -124,12 +154,17 @@ def build_rows(cases: pd.DataFrame, models: Dict[str, dict], pinned: dict, on: d
         p = main["model"].predict_proba(X)[:, 1]
         pb = beat["model"].predict_proba(X)[:, 1]
         limited = cases["limited"].to_numpy(dtype=bool) if "limited" in cases else np.zeros(len(cases), dtype=bool)
-        f_main, f_beat = fifths_with_limited(p, limited), fifths_with_limited(pb, limited)
+        pct, pctb = pct_with_limited(p, limited), pct_with_limited(pb, limited)
+        f_main, f_beat = np.minimum((pct * 5).astype(int), 4) + 1, np.minimum((pctb * 5).astype(int), 4) + 1
+        ranks, total = rank_of(p), len(p)
         L, LB = main["line_table"], beat["line_table"]
+        G = (groups.get("horizons") or {}).get(str(hz))
+        if G is not None:
+            g_main, g_beat = group_of(pct, groups["edges"]), group_of(pctb, groups["edges"])
         show_up, show_nifty_n = bool(tf.get("show_went_up")), bool(tf.get("show_beat_nifty_number"))
         for i, sym in enumerate(cases["symbol"].to_numpy()):
             fm, fb = int(f_main[i]), int(f_beat[i])
-            rows.append({
+            row = {
                 "stock_symbol": sym, "score_date": on, "timeframe": tf_name, "horizon_days": hz,
                 "model_score": round(100 * float(p[i]), 2), "score_fifth": fm,
                 "beats_most": _pick(L["beats_most_by_fifth"], fm),
@@ -138,12 +173,30 @@ def build_rows(cases: pd.DataFrame, models: Dict[str, dict], pinned: dict, on: d
                 "beat_nifty_avg": half_up(LB["beat_nifty_all"]) if show_nifty_n else None,
                 "went_up": _pick(L["went_up_by_fifth"], fm) if show_up else None,
                 "went_up_big": _pick(L["up_usual_by_fifth"], fm) if show_up else None,
-                "fell_big": _pick(L["down_usual_by_fifth"], fm) if show_up else None,
+                "fell_big": None,      # dropped 2026-12-22: no real spread between groups (rule 65)
                 "usual_move_pct": round(100 * float(cases[f"usual_now{hz}"].iloc[i]), 1) if show_up and pd.notna(cases[f"usual_now{hz}"].iloc[i]) else None,
                 "usual_loss_pct": round(abs(float(L["usual_loss_by_fifth"][fm - 1])), 1) if show_up else None,
+                "score_rank": int(ranks[i]), "rank_total": total, "score_group": None, "nifty_group": None,
+                "beats_most_avg": None, "went_up_avg": None, "went_up_big_avg": None, "usual_loss_avg_pct": None,
+                "groups_version": None,
                 "confidence": "low", "shadow": True, "limited_history": bool(limited[i]),
                 "model_main": tf["main"]["model_id"], "model_beat": tf["beat"]["model_id"], "model_version": pinned["version"],
-            })
+            }
+            if G is not None:
+                gm, gb = int(g_main[i]), int(g_beat[i])
+                row.update({
+                    "score_group": gm, "nifty_group": gb, "groups_version": groups.get("version"),
+                    "beats_most": half_up(G["beats_most"][gm]), "beats_most_avg": half_up(G["beats_most_all"]),
+                    "beat_nifty": half_up(G["beat_nifty"][gb]) if show_nifty_n else None,
+                    "beat_nifty_avg": half_up(G["beat_nifty_all"]) if show_nifty_n else None,
+                    "went_up": half_up(G["went_up"][gm]) if show_up else None,
+                    "went_up_avg": half_up(G["went_up_all"]) if show_up else None,
+                    "went_up_big": half_up(G["up_usual"][gm]) if show_up else None,
+                    "went_up_big_avg": half_up(G["up_usual_all"]) if show_up else None,
+                    "usual_loss_pct": round(abs(float(G["usual_loss_pct"][gm])), 1) if show_up else None,
+                    "usual_loss_avg_pct": round(abs(float(G["usual_loss_all_pct"])), 1) if show_up else None,
+                })
+            rows.append(row)
     return rows
 
 
@@ -169,10 +222,12 @@ def add_usual_move(cases: pd.DataFrame, vols: Dict[str, float], pinned: dict) ->
 UPSERT = text("""
 insert into stock_probability_daily (stock_symbol, score_date, timeframe, horizon_days, model_score, score_fifth, beats_most,
   nifty_fifth, beat_nifty, beat_nifty_avg, went_up, went_up_big, fell_big, usual_move_pct, usual_loss_pct, confidence,
-  shadow, limited_history, model_main, model_beat, model_version)
+  shadow, limited_history, model_main, model_beat, model_version, score_rank, rank_total, score_group, nifty_group,
+  beats_most_avg, went_up_avg, went_up_big_avg, usual_loss_avg_pct, groups_version)
 values (:stock_symbol, :score_date, :timeframe, :horizon_days, :model_score, :score_fifth, :beats_most, :nifty_fifth,
   :beat_nifty, :beat_nifty_avg, :went_up, :went_up_big, :fell_big, :usual_move_pct, :usual_loss_pct, :confidence, :shadow,
-  :limited_history, :model_main, :model_beat, :model_version)
+  :limited_history, :model_main, :model_beat, :model_version, :score_rank, :rank_total, :score_group, :nifty_group,
+  :beats_most_avg, :went_up_avg, :went_up_big_avg, :usual_loss_avg_pct, :groups_version)
 on conflict (stock_symbol, score_date, timeframe) do update set
   horizon_days = excluded.horizon_days, model_score = excluded.model_score, score_fifth = excluded.score_fifth,
   beats_most = excluded.beats_most, nifty_fifth = excluded.nifty_fifth, beat_nifty = excluded.beat_nifty,
@@ -180,7 +235,10 @@ on conflict (stock_symbol, score_date, timeframe) do update set
   fell_big = excluded.fell_big, usual_move_pct = excluded.usual_move_pct, usual_loss_pct = excluded.usual_loss_pct,
   confidence = excluded.confidence, shadow = excluded.shadow, limited_history = excluded.limited_history,
   model_main = excluded.model_main, model_beat = excluded.model_beat, model_version = excluded.model_version,
-  created_at = now()
+  score_rank = excluded.score_rank, rank_total = excluded.rank_total, score_group = excluded.score_group,
+  nifty_group = excluded.nifty_group, beats_most_avg = excluded.beats_most_avg, went_up_avg = excluded.went_up_avg,
+  went_up_big_avg = excluded.went_up_big_avg, usual_loss_avg_pct = excluded.usual_loss_avg_pct,
+  groups_version = excluded.groups_version, created_at = now()
 """)
 
 

@@ -861,6 +861,8 @@ Under "Why this score?", for the selected timeframe, `components/stock/Probabili
 - the note "Live trial: these numbers come from similar past cases and are being checked on new days. Confidence: Low for now." (plus the limited-history note when set), "Not a recommendation." and the date.
 The card is hidden when the stock has no rows. Wording sign-off (ask-ai-chatbot.md C10) is done by the owner on staging.
 
+**Rule 65 update (2026-12-22, owner: "a proper spread, not shy of extremes").** When the row has the new fields, the card instead shows: "Ranked 37th of 2,014 stocks today (the top 2%)" as its place line (13 groups in words: the bottom 1% / 2% / 5% / 10% / 20%, below the middle, the middle, above the middle, the top 20% / 10% / 5% / 2% / 1%); "(average stock: N)" after every number; at Short and Medium "Beat the Nifty 50: N times in 100 (average stock: M)" with "Its place against the Nifty 50: <group> of stocks."; the fall side drops "Fell by more than X%" and keeps "When it fell, the usual loss was about Y% (average stock: Z%)". Rows without the new fields keep the fifth wording above.
+
 ## Motion and caching (mobile, 2026-12-22, owner: "smooth, lively, professional; snappy and instant")
 Built from Emil Kowalski's animate-expo / improve-animations rules (`research/mobile-ui-audit-2026-12-22.md`). Motion runs on the UI thread (Reanimated), uses transform and opacity only, stays under 300 ms, and is reduced under the system Reduce Motion setting.
 - **Segmented switches** (Short / Medium / Long on Home, Stock, Health): the highlight slides, 220 ms strong ease-in-out (`components/ui/SegmentedControl.tsx`).

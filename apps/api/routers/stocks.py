@@ -185,7 +185,8 @@ def get_search_index(request: Request, db: Session = Depends(get_db)):
 
 PROB_FIELDS = ("timeframe", "horizon_days", "model_score", "score_fifth", "beats_most", "nifty_fifth", "beat_nifty",
                "beat_nifty_avg", "went_up", "went_up_big", "fell_big", "usual_move_pct", "usual_loss_pct", "confidence",
-               "shadow", "limited_history", "model_version")
+               "shadow", "limited_history", "model_version", "score_rank", "rank_total", "score_group", "nifty_group",
+               "beats_most_avg", "went_up_avg", "went_up_big_avg", "usual_loss_avg_pct", "groups_version")
 
 
 @router.get("/{symbol}/probability")

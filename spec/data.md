@@ -344,6 +344,16 @@ CREATE TABLE IF NOT EXISTS stock_probability_daily (
     model_beat      text NOT NULL,
     model_version   text NOT NULL,
     created_at      timestamptz NOT NULL DEFAULT now(),
+    -- rule 65 (2026-12-22, migration probability_rank_groups, additive)
+    score_rank      integer,
+    rank_total      integer,
+    score_group     smallint,          -- 0 (bottom 1%) .. 12 (top 1%)
+    nifty_group     smallint,
+    beats_most_avg  smallint,
+    went_up_avg     smallint,
+    went_up_big_avg smallint,
+    usual_loss_avg_pct double precision,
+    groups_version  text,
     PRIMARY KEY (stock_symbol, score_date, timeframe),
     CONSTRAINT stock_probability_daily_fifth_chk CHECK (score_fifth BETWEEN 1 AND 5 AND nifty_fifth BETWEEN 1 AND 5)
 );

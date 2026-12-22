@@ -81,7 +81,7 @@ for tf in pinned["timeframes"].values():
 cases = pd.DataFrame({"symbol": [f"S{i}" for i in range(50)], "f1": 0.0, "f2": 0.0})
 for tf in pinned["timeframes"].values():
     cases[f"usual_now{tf['horizon_days']}"] = 0.08
-rows = ps.build_rows(cases, models, pinned, pd.Timestamp("2026-12-21").date())
+rows = ps.build_rows(cases, models, pinned, pd.Timestamp("2026-12-21").date(), groups={})   # fifth tables only
 by = {t: [r for r in rows if r["timeframe"] == t] for t in ps.TIMEFRAMES}
 check("three rows per stock", all(len(v) == 50 for v in by.values()))
 check("fifths run 1..5 with equal shares", sorted(set(r["score_fifth"] for r in by["short"])) == [1, 2, 3, 4, 5])
@@ -92,6 +92,25 @@ check("Long shows no went-up and no beat-Nifty number, only ranks and beats-most
       all(r["went_up"] is None and r["beat_nifty"] is None and r["beats_most"] is not None and r["nifty_fifth"] in (1, 2, 3, 4, 5) for r in by["long"]))
 check("halves round up (46.5 shows as 47, 50.5 as 51)", ps.half_up(46.5) == 47 and ps.half_up(50.5) == 51 and ps.half_up(43.3) == 43)
 check("every row is Low and marked as the live trial (shadow)", all(r["confidence"] == "low" and r["shadow"] for r in rows))
+
+# ---- A1b. rule 65 (owner 2026-12-22): rank first, finer groups, the average stock next to each number
+G = ps.load_groups()
+check("the committed group table loads, with 13 groups per length", G is not None and len(G["edges"]) == 14
+      and all(len(G["horizons"][h]["went_up"]) == 13 for h in ("10", "30", "126")))
+grows = ps.build_rows(cases, models, pinned, pd.Timestamp("2026-12-21").date(), groups=G)
+gby = {t: [r for r in grows if r["timeframe"] == t] for t in ps.TIMEFRAMES}
+gs = sorted(gby["short"], key=lambda r: -r["model_score"])
+H = G["horizons"]["10"]
+check("ranks run 1..N with the highest score first, out of N", [r["score_rank"] for r in gs] == list(range(1, 51)) and all(r["rank_total"] == 50 for r in gs))
+check("the top-scored stock is in the top 1% group and shows that group's numbers with the averages",
+      gs[0]["score_group"] == 12 and gs[0]["went_up"] == ps.half_up(H["went_up"][12]) and gs[0]["went_up_avg"] == ps.half_up(H["went_up_all"])
+      and gs[0]["beats_most"] == ps.half_up(H["beats_most"][12]) and gs[0]["beats_most_avg"] == 50
+      and gs[0]["usual_loss_avg_pct"] == round(abs(H["usual_loss_all_pct"]), 1) and gs[0]["groups_version"] == G["version"])
+check("the lowest of 50 stocks (rank share 1/50 = 2%) is in the bottom-2% group", gs[-1]["score_group"] == 1 and gs[-1]["went_up"] == ps.half_up(H["went_up"][1]))
+check("group of a rank share matches training/group_study.py", list(ps.group_of(np.array([0.005, 0.01, 0.011, 0.5, 0.99, 0.991, 1.0]), G["edges"])) == [0, 0, 1, 6, 11, 12, 12])
+check("the fell-more-than-usual number is no longer stored (no spread)", all(r["fell_big"] is None for r in grows))
+check("Long rows keep no went-up and no beat-Nifty number with groups too",
+      all(r["went_up"] is None and r["beat_nifty"] is None and r["went_up_avg"] is None and r["score_group"] is not None for r in gby["long"]))
 
 # ---- A2a. newer stocks (owner 2026-12-22): scored, flagged limited history, without moving the established stocks
 rng = np.random.default_rng(3)

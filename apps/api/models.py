@@ -626,6 +626,16 @@ class StockProbabilityDaily(Base):
     model_main = Column(Text, nullable=False)
     model_beat = Column(Text, nullable=False)
     model_version = Column(Text, nullable=False)
+    # Rule 65 (2026-12-22): rank among the day's stocks, finer rank group, and the average stock's numbers.
+    score_rank = Column(Integer, nullable=True)
+    rank_total = Column(Integer, nullable=True)
+    score_group = Column(SmallInteger, nullable=True)
+    nifty_group = Column(SmallInteger, nullable=True)
+    beats_most_avg = Column(SmallInteger, nullable=True)
+    went_up_avg = Column(SmallInteger, nullable=True)
+    went_up_big_avg = Column(SmallInteger, nullable=True)
+    usual_loss_avg_pct = Column(Float, nullable=True)
+    groups_version = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
