@@ -83,10 +83,34 @@ Practically a tie on ranking. The per-trend models give a slightly steadier resu
 | Off by | 4.0 points | 10.5 points |
 | How much one year differs from another (the floor) | 7.0 | 15.6 |
 
+## 6. Long timeframe (170 trading days, about 8 months; added 2026-12-22 at the owner's request, before the exam)
+
+Same harness, all inputs, test years 2015-2021 (2021 only half tested: later exits fall in the sealed years).
+
+| Long, 170 days | IC (years positive) | t | Top minus bottom | Accuracy | Off by |
+|---|---|---|---|---|---|
+| Beats most stocks, one model for all | **0.082** (6/7) | 2.0 | +3.4% | 52.9% | 5.4 |
+| Beats most stocks, per stock trend | 0.057 (6/7) | 1.5 | +2.1% | 51.8% | 6.6 |
+| Beats most stocks, per size group | 0.072 (6/7) | 1.8 | +3.8% | 52.3% | 6.2 |
+| Beat the Nifty, one model for all | 0.074 (6/7) | 1.4 | +4.0% | 49.1% | 10.7 |
+| Beat the Nifty, per stock trend | 0.058 (6/7) | 1.5 | +3.1% | 48.4% | 12.1 |
+| Beat the Nifty, per size group | 0.074 (6/7) | 1.7 | +3.5% | 49.8% | 10.6 |
+| Scrambled check (beats most / beat Nifty) | -0.012 / 0.000 | | | | |
+
+The one bad year is 2020 (Covid crash and rebound; IC -0.07). Seven years hold only about ten separate 8-month periods,
+so certainty is lower than at 15 and 60 days. At Long, one model for all wins; the split models are not kept.
+
+- "Beats most stocks" at Long ranks about as well as the shorter timeframes; t 2.0 is borderline.
+- "Beat the Nifty" at Long is not proven (t 1.4): research only unless the exam backs it.
+- The shown up/down chance from the track record ranks correctly (top tenth went up 65% of the time, bottom tenth
+  53%) but its level is off by about 29 points, because whole years move together over 8 months. At Long the
+  "went up X in 100" line should not be shown, or only marked as rough.
+
 ## Frozen candidates (registry, 2026-12-22)
 
 Beats most stocks at 15 and 60 days and beat the Nifty at 15 and 60 days: all inputs, one model for all stocks; plus the
-per-stock-trend versions at 15 and 60 days as alternates. The final exam on the sealed years waits for the owner.
+per-stock-trend versions at 15 and 60 days as alternates. Long (170 days): beats most stocks `6172499df9ec0a67` and beat
+the Nifty `52e1857e7e6794cc`, one model for all. The final exam on the sealed years waits for the owner.
 
 ## Limits
 

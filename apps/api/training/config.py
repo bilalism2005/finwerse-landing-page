@@ -10,7 +10,7 @@ LOCK_DATE = date(2022, 1, 1)
 HISTORY_FROM = date(2009, 1, 1)
 NIFTY_FROM = date(2008, 1, 1)
 
-HORIZONS = (15, 60)                  # trading days: Short, Medium (owner 2026-12-22: Long later)
+HORIZONS = (15, 60, 170)             # trading days: Short, Medium, Long (~8 months, middle of the 4-12 month bucket; owner 2026-12-22)
 TEST_YEARS = (2015, 2016, 2017, 2018, 2019, 2020, 2021)   # development walk-forward test years (v2: 7, was 3)
 SIGNAL_EVERY = 5                     # one signal date every 5 trading days (common calendar)
 SIGNALS_FROM = date(2011, 1, 1)
