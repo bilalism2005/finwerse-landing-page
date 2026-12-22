@@ -93,6 +93,18 @@ check("Long shows no went-up and no beat-Nifty number, only ranks and beats-most
 check("halves round up (46.5 shows as 47, 50.5 as 51)", ps.half_up(46.5) == 47 and ps.half_up(50.5) == 51 and ps.half_up(43.3) == 43)
 check("every row is Low and marked as the live trial (shadow)", all(r["confidence"] == "low" and r["shadow"] for r in rows))
 
+# ---- A3. the live check: summary and report (outcome columns never overwrite the stored numbers)
+from services import probability_check as pc  # noqa: E402
+fake = pd.DataFrame({"timeframe": "short", "score_date": pd.Timestamp("2026-01-05"), "score_fifth": [1, 1, 5, 5], "nifty_fifth": [1, 1, 5, 5],
+                     "beats_most": [43, 43, 56, 56], "went_up": [45, 45, 54, 54], "went_up_big": [14, 14, 19, 19], "fell_big": [12, 12, 12, 12],
+                     "beat_nifty": [39, 39, 47, 47], "o_beat_most": [0.0, 1.0, 1.0, 1.0], "o_went_up": [0.0, 0.0, 1.0, 1.0],
+                     "o_up_big": [0.0, 0.0, 1.0, 0.0], "o_fell_big": [1.0, 0.0, 0.0, 0.0], "o_beat_nifty": [0.0, 0.0, 1.0, 0.0]})
+res = pc.summary(fake)
+check("live check: by fifth it compares what was said with what happened",
+      res["short"]["beats_most"]["by_fifth"][5] == {"said": 56.0, "happened": 100.0, "cases": 2} and res["short"]["went_up"]["by_fifth"][1]["happened"] == 0.0
+      and res["short"]["went_up"]["by_fifth"][1]["said"] == 45.0)
+check("live check report renders", "beats_most" in pc.report(res, {"medium": 3}) and "3 rows still waiting" in pc.report(res, {"medium": 3}))
+
 # ---- B. real data (optional): the stage's own chunked path, from full history, against the training table
 if "--real" in sys.argv:
     cache, cases_path = sys.argv[sys.argv.index("--real") + 1:sys.argv.index("--real") + 3]
@@ -149,6 +161,19 @@ if "--real" in sys.argv:
     print(sh[["model_score", "score_fifth", "beats_most", "nifty_fifth", "beat_nifty", "went_up", "went_up_big", "usual_move_pct"]].describe().round(1).to_string())
     check(f"real run: {res.stocks} stocks, {res.rows} rows written, fifths balanced, usual moves all at or under 100%",
           res.rows == 3 * res.stocks and sh["score_fifth"].value_counts().min() >= 0.18 * len(sh) and sh["usual_move_pct"].dropna().max() <= 100)
+
+if "--real" in sys.argv:
+    past = built[built["date"] == pd.Timestamp("2025-06-02")] if (built["date"] == pd.Timestamp("2025-06-02")).any() else built[built["date"] == sorted(built["date"].unique())[-40]]
+    d0 = past["date"].iloc[0]
+    rows15 = pd.DataFrame({"stock_symbol": past["symbol"].to_numpy(), "score_date": d0, "timeframe": "short", "horizon_days": 15,
+                           "usual_move_pct": 100 * past["usual15"].to_numpy()})
+    nifty_all = pd.Series({pd.Timestamp(d): v for d, v in data["nifty"]}).sort_index()
+    got = pc.outcomes(rows15, data["stocks"], nifty_all).set_index("stock_symbol")
+    exp = past.set_index("symbol")
+    same = lambda a, b: bool(np.allclose(np.nan_to_num(a.to_numpy(float), nan=-9), np.nan_to_num(b.to_numpy(float), nan=-9)))  # noqa: E731
+    check(f"live check on {d0.date()} (15 days later) gives exactly the training outcomes for {len(got)} stocks: went up, went down, beat the Nifty, beat most",
+          same(got["o_went_up"], exp.loc[got.index, "rise15"]) and same(got["o_went_down"], exp.loc[got.index, "fall15"])
+          and same(got["o_beat_nifty"], exp.loc[got.index, "beat15"]) and same(got["o_beat_most"], exp.loc[got.index, "xs15"]))
 
 print()
 if failures:
