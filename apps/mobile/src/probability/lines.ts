@@ -188,6 +188,10 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
       caption: `at least this much in ${conf} of 100 cases`, avg: null, higherIsBetter: false,
       accuracy: acc(row.mv_dn_came_true, row.mv_dn_lowest_year, row.mv_dn_highest_year),
       a11y: sentence('fell', row.mv_dn_pct, row.mv_dn_came_true, row.mv_dn_lowest_year, row.mv_dn_highest_year) });
+    // Owner 2026-12-23: show only ONE of the two rows, the one whose past accuracy is higher (a tie shows the rise).
+    const up = stats[stats.length - 2], dn = stats[stats.length - 1];
+    const upAcc = up.accuracy?.cameTrue ?? -1, dnAcc = dn.accuracy?.cameTrue ?? -1;
+    stats.splice(stats.length - 2, 2, dnAcc > upAcc ? dn : up);
   } else if (row.tup_n != null && row.tdn_n != null && row.touch_pct) {
     const x = `${Math.round(row.touch_pct * 100)}%`;
     const acc = (c: number | null | undefined, lo: number | null | undefined, hi: number | null | undefined) =>
