@@ -36,6 +36,7 @@ MIN_STOCKS = 500                  # fewer stocks with today's candle = a stale d
 # (1-month change, 63-day swings, the usual move) is missing, so those are still left out.
 LIMITED_MIN_SESSIONS = 60
 TIMEFRAMES = ("short", "medium", "long")
+ROLES = ("main", "beat", "rise", "fall", "tup", "tdn")      # tup/tdn: rose / fell X% at some point (rule 70)
 
 
 def switch_enabled(environ=None) -> bool:
@@ -57,13 +58,13 @@ def safe_unpickle(blob: bytes, expected_sha256: str):
 
 def load_models(session, pinned: dict) -> Dict[str, dict]:
     """{model_id: {"model": estimator, "spec": dict, "line_table": dict}} for every pinned model."""
-    ids = [tf[k]["model_id"] for tf in pinned["timeframes"].values() for k in ("main", "beat", "rise", "fall") if k in tf]
+    ids = [tf[k]["model_id"] for tf in pinned["timeframes"].values() for k in ROLES if k in tf]
     rows = session.execute(text("select model_id, model, spec, line_table from model_artifacts where model_id = any(:ids)"),
                            {"ids": ids}).fetchall()
     found = {r[0]: r for r in rows}
     out = {}
     for tf in pinned["timeframes"].values():
-        for m in [tf[k] for k in ("main", "beat", "rise", "fall") if k in tf]:
+        for m in [tf[k] for k in ROLES if k in tf]:
             r = found.get(m["model_id"])
             if r is None:
                 raise LookupError(f"model {m['model_id']} is missing from model_artifacts")
@@ -149,6 +150,17 @@ def band_of(table: Optional[dict], n: int) -> Optional[dict]:
     return None
 
 
+TOUCH_EMPTY = {"touch_pct": None, "tup_n": None, "tup_came_true": None, "tup_lowest_year": None, "tup_highest_year": None,
+               "tdn_n": None, "tdn_came_true": None, "tdn_lowest_year": None, "tdn_highest_year": None}
+
+
+def _track(prefix: str, n: int, table: Optional[dict]) -> dict:
+    b = band_of(table, n)
+    return {f"{prefix}_n": n, f"{prefix}_came_true": half_up(b["came_true"]) if b else None,
+            f"{prefix}_lowest_year": half_up(b["lowest_year"]) if b and b.get("lowest_year") is not None else None,
+            f"{prefix}_highest_year": half_up(b["highest_year"]) if b and b.get("highest_year") is not None else None}
+
+
 DIR_EMPTY = {"up_model": None, "down_model": None, "dir_shown": None, "dir_n": None, "dir_came_true": None, "dir_cases": None,
              "dir_lowest_year": None, "dir_highest_year": None}
 
@@ -180,6 +192,14 @@ def build_rows(cases: pd.DataFrame, models: Dict[str, dict], pinned: dict, on: d
                     raise ValueError("the went-up and went-down models must use the same inputs as the main model")
             pr = rise_m["model"].predict_proba(X)[:, 1]
             pf = fall_m["model"].predict_proba(X)[:, 1]
+        touch = "tup" in tf and "tdn" in tf
+        if touch:
+            tu_m, td_m = models[tf["tup"]["model_id"]], models[tf["tdn"]["model_id"]]
+            for mm in (tu_m, td_m):
+                if mm["spec"]["features"] != feats:
+                    raise ValueError("the touch models must use the same inputs as the main model")
+            ptu = tu_m["model"].predict_proba(X)[:, 1]
+            ptd = td_m["model"].predict_proba(X)[:, 1]
         G = (groups.get("horizons") or {}).get(str(hz))
         if G is not None:
             g_main, g_beat = group_of(pct, groups["edges"]), group_of(pctb, groups["edges"])
@@ -205,6 +225,11 @@ def build_rows(cases: pd.DataFrame, models: Dict[str, dict], pinned: dict, on: d
                 "model_main": tf["main"]["model_id"], "model_beat": tf["beat"]["model_id"], "model_version": pinned["version"],
             }
             row.update(DIR_EMPTY)
+            row.update(TOUCH_EMPTY)
+            if touch:
+                row["touch_pct"] = float(tf.get("touch_pct") or 0) or None
+                row.update(_track("tup", half_up(100 * float(ptu[i])), tu_m["line_table"]))
+                row.update(_track("tdn", half_up(100 * float(ptd[i])), td_m["line_table"]))
             if direct:
                 up_n, dn_n = half_up(100 * float(pr[i])), half_up(100 * float(pf[i]))
                 shown_up = up_n >= dn_n                       # a tie shows the rise, as before
@@ -256,12 +281,14 @@ insert into stock_probability_daily (stock_symbol, score_date, timeframe, horizo
   nifty_fifth, beat_nifty, beat_nifty_avg, went_up, went_up_big, fell_big, usual_move_pct, usual_loss_pct, confidence,
   shadow, limited_history, model_main, model_beat, model_version, score_rank, rank_total, score_group, nifty_group,
   beats_most_avg, went_up_avg, went_up_big_avg, usual_loss_avg_pct, groups_version, up_model, down_model, dir_shown, dir_n,
-  dir_came_true, dir_cases, dir_lowest_year, dir_highest_year)
+  dir_came_true, dir_cases, dir_lowest_year, dir_highest_year, touch_pct, tup_n, tup_came_true, tup_lowest_year, tup_highest_year,
+  tdn_n, tdn_came_true, tdn_lowest_year, tdn_highest_year)
 values (:stock_symbol, :score_date, :timeframe, :horizon_days, :model_score, :score_fifth, :beats_most, :nifty_fifth,
   :beat_nifty, :beat_nifty_avg, :went_up, :went_up_big, :fell_big, :usual_move_pct, :usual_loss_pct, :confidence, :shadow,
   :limited_history, :model_main, :model_beat, :model_version, :score_rank, :rank_total, :score_group, :nifty_group,
   :beats_most_avg, :went_up_avg, :went_up_big_avg, :usual_loss_avg_pct, :groups_version, :up_model, :down_model, :dir_shown,
-  :dir_n, :dir_came_true, :dir_cases, :dir_lowest_year, :dir_highest_year)
+  :dir_n, :dir_came_true, :dir_cases, :dir_lowest_year, :dir_highest_year, :touch_pct, :tup_n, :tup_came_true, :tup_lowest_year,
+  :tup_highest_year, :tdn_n, :tdn_came_true, :tdn_lowest_year, :tdn_highest_year)
 on conflict (stock_symbol, score_date, timeframe) do update set
   horizon_days = excluded.horizon_days, model_score = excluded.model_score, score_fifth = excluded.score_fifth,
   beats_most = excluded.beats_most, nifty_fifth = excluded.nifty_fifth, beat_nifty = excluded.beat_nifty,
@@ -274,7 +301,10 @@ on conflict (stock_symbol, score_date, timeframe) do update set
   went_up_big_avg = excluded.went_up_big_avg, usual_loss_avg_pct = excluded.usual_loss_avg_pct,
   groups_version = excluded.groups_version, up_model = excluded.up_model, down_model = excluded.down_model,
   dir_shown = excluded.dir_shown, dir_n = excluded.dir_n, dir_came_true = excluded.dir_came_true, dir_cases = excluded.dir_cases,
-  dir_lowest_year = excluded.dir_lowest_year, dir_highest_year = excluded.dir_highest_year, created_at = now()
+  dir_lowest_year = excluded.dir_lowest_year, dir_highest_year = excluded.dir_highest_year, touch_pct = excluded.touch_pct,
+  tup_n = excluded.tup_n, tup_came_true = excluded.tup_came_true, tup_lowest_year = excluded.tup_lowest_year,
+  tup_highest_year = excluded.tup_highest_year, tdn_n = excluded.tdn_n, tdn_came_true = excluded.tdn_came_true,
+  tdn_lowest_year = excluded.tdn_lowest_year, tdn_highest_year = excluded.tdn_highest_year, created_at = now()
 """)
 
 

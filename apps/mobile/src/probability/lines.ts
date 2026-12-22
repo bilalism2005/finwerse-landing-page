@@ -40,6 +40,16 @@ export interface ProbabilityRow {
   dir_cases?: number | null;
   dir_lowest_year?: number | null;
   dir_highest_year?: number | null;
+  // Rule 70 (2026-12-22): rose / fell touch_pct at some point in the period, with each band's track record.
+  touch_pct?: number | null;
+  tup_n?: number | null;
+  tup_came_true?: number | null;
+  tup_lowest_year?: number | null;
+  tup_highest_year?: number | null;
+  tdn_n?: number | null;
+  tdn_came_true?: number | null;
+  tdn_lowest_year?: number | null;
+  tdn_highest_year?: number | null;
 }
 
 export interface CardLine { title: string; detail?: string }
@@ -147,7 +157,20 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
   const period = PERIOD_WORDS[row.timeframe];
   const stats: VisualStat[] = [];
   const chips: VisualChip[] = [];
-  if (row.dir_n != null && row.dir_shown) {
+  if (row.tup_n != null && row.tdn_n != null && row.touch_pct) {
+    const x = `${Math.round(row.touch_pct * 100)}%`;
+    const acc = (c: number | null | undefined, lo: number | null | undefined, hi: number | null | undefined) =>
+      c != null ? { cameTrue: c, lowestYear: lo ?? null, highestYear: hi ?? null } : null;
+    const yrs = (lo: number | null | undefined, hi: number | null | undefined) => (lo != null && hi != null ? ` In single years it was ${lo} to ${hi}.` : '');
+    stats.push({ key: 'touch_up', label: `Rose ${x}+ at some point`, value: row.tup_n, avg: null, higherIsBetter: true,
+      accuracy: acc(row.tup_came_true, row.tup_lowest_year, row.tup_highest_year),
+      a11y: `In similar past situations the price rose ${x} or more at some point in ${period}, ${row.tup_n} times in 100.`
+        + (row.tup_came_true != null ? ` When the model said this before, it came true ${row.tup_came_true} times in 100.${yrs(row.tup_lowest_year, row.tup_highest_year)}` : '') });
+    stats.push({ key: 'touch_dn', label: `Fell ${x}+ at some point`, value: row.tdn_n, avg: null, higherIsBetter: false,
+      accuracy: acc(row.tdn_came_true, row.tdn_lowest_year, row.tdn_highest_year),
+      a11y: `In similar past situations the price fell ${x} or more at some point in ${period}, ${row.tdn_n} times in 100.`
+        + (row.tdn_came_true != null ? ` When the model said this before, it came true ${row.tdn_came_true} times in 100.${yrs(row.tdn_lowest_year, row.tdn_highest_year)}` : '') });
+  } else if (row.dir_n != null && row.dir_shown) {
     const up = row.dir_shown === 'up';
     const label = up ? 'Went up' : 'Went down';
     const acc = row.dir_came_true != null
@@ -172,7 +195,7 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
     const where = row.nifty_group != null ? shortGroup(row.nifty_group) : fifthName(row.nifty_fifth).replace(/^the /, '');
     chips.push({ key: 'nifty', dir: 'none', label: 'Vs Nifty 50', value: where, avg: null, a11y: `Against the Nifty 50 it ranks in ${where.toLowerCase()} of stocks.` });
   }
-  if (row.went_up != null && row.went_up >= 50 && row.went_up_big != null && row.usual_move_pct != null) {
+  if (row.tup_n == null && row.went_up != null && row.went_up >= 50 && row.went_up_big != null && row.usual_move_pct != null) {
     chips.push({ key: 'big', dir: 'up', label: `Rose over ${pct(row.usual_move_pct)}`, value: `${row.went_up_big}/100`,
       avg: row.went_up_big_avg != null ? `${row.went_up_big_avg}` : null,
       a11y: `Went up by more than ${pct(row.usual_move_pct)}, its usual move, ${row.went_up_big} times in 100${row.went_up_big_avg != null ? `; average stock ${row.went_up_big_avg}` : ''}.` });

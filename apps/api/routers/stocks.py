@@ -187,7 +187,9 @@ PROB_FIELDS = ("timeframe", "horizon_days", "model_score", "score_fifth", "beats
                "beat_nifty_avg", "went_up", "went_up_big", "fell_big", "usual_move_pct", "usual_loss_pct", "confidence",
                "shadow", "limited_history", "model_version", "score_rank", "rank_total", "score_group", "nifty_group",
                "beats_most_avg", "went_up_avg", "went_up_big_avg", "usual_loss_avg_pct", "groups_version", "up_model",
-               "down_model", "dir_shown", "dir_n", "dir_came_true", "dir_cases", "dir_lowest_year", "dir_highest_year")
+               "down_model", "dir_shown", "dir_n", "dir_came_true", "dir_cases", "dir_lowest_year", "dir_highest_year",
+               "touch_pct", "tup_n", "tup_came_true", "tup_lowest_year", "tup_highest_year", "tdn_n", "tdn_came_true",
+               "tdn_lowest_year", "tdn_highest_year")
 
 
 @router.get("/{symbol}/probability")

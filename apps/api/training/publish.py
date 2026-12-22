@@ -20,7 +20,10 @@ ARTIFACTS = os.path.join(HERE, "artifacts")
 PINNED = os.path.join(HERE, "..", "config", "probability_models.json")
 DISPLAY = os.path.join(HERE, "..", "..", "..", "research", "probability-p3", "display.json")
 DIRECTION = os.path.join(HERE, "..", "..", "..", "research", "probability-p3", "direction.json")
-VERSION = "p3-2"     # p3-2 (owner 2026-12-22, rule 69): adds the direct went-up and went-down models per timeframe
+VERSION = "p3-3"     # p3-3 (owner 2026-12-22, rule 70): adds the "rose / fell X% at some point" models
+TOUCH = {"short": {"tup": "16815be8cc0302ae", "tdn": "caa42e088acc9b58"}, "medium": {"tup": "2c16348ae7943662", "tdn": "0b0b9ea4413d9a08"},
+         "long": {"tup": "67c14e790feca72d", "tdn": "f43bb1e997b73936"}}
+TOUCH_FILE = os.path.join(HERE, "..", "..", "..", "research", "probability-p3", "touch.json")     # p3-2 (owner 2026-12-22, rule 69): adds the direct went-up and went-down models per timeframe
 # The direct models (training/freeze.py --label rise|fall), filled in from the freeze output.
 DIRECT = {"short": {"rise": "980a2290dc8a09f0", "fall": "027e81188b161314"}, "medium": {"rise": "121fc26f6576a83f", "fall": "dd0f74b6cd8f0f06"},
           "long": {"rise": "29b566177637d109", "fall": "7f9a899c556e4db3"}}
@@ -54,6 +57,13 @@ def line_tables(horizon: int) -> dict:
             src = "research/probability-p3/direction.json (out-of-sample 2016-2026)"
             out["rise"] = {**dd["shown"]["up"], "source": src}
             out["fall"] = {**dd["shown"]["down"], "source": src}
+    if os.path.exists(TOUCH_FILE):
+        with open(TOUCH_FILE, encoding="utf-8") as fh:
+            tt = json.load(fh).get(str(horizon))
+        if tt:
+            src = "research/probability-p3/touch.json (out-of-sample 2016-2026)"
+            out["tup"] = {"bands": tt["tup"]["bands"], "all": tt["tup"]["all"], "touch_pct": tt["touch_pct"], "source": src}
+            out["tdn"] = {"bands": tt["tdn"]["bands"], "all": tt["tdn"]["all"], "touch_pct": tt["touch_pct"], "source": src}
     return out
 
 
@@ -68,6 +78,13 @@ def pin() -> dict:
             mid = DIRECT[tf][role]
             if mid:
                 out["timeframes"][tf][role] = {"model_id": mid, "sha256": sha(mid)}
+        for role in ("tup", "tdn"):
+            mid = TOUCH[tf][role]
+            if mid:
+                out["timeframes"][tf][role] = {"model_id": mid, "sha256": sha(mid)}
+        if TOUCH[tf]["tup"]:
+            from training import config as tcfg
+            out["timeframes"][tf]["touch_pct"] = tcfg.TOUCH_PCT[c["horizon_days"]]
     os.makedirs(os.path.dirname(PINNED), exist_ok=True)
     with open(PINNED, "w", encoding="utf-8") as fh:
         json.dump(out, fh, indent=1)
@@ -86,7 +103,7 @@ def upload() -> int:
     try:
         for tf, c in pinned["timeframes"].items():
             tables = line_tables(c["horizon_days"])
-            for role in [r for r in ("main", "beat", "rise", "fall") if r in c]:
+            for role in [r for r in ("main", "beat", "rise", "fall", "tup", "tdn") if r in c]:
                 mid = c[role]["model_id"]
                 with open(os.path.join(ARTIFACTS, f"{mid}.pkl"), "rb") as fh:
                     blob = fh.read()
@@ -98,7 +115,7 @@ def upload() -> int:
                             "sha": c[role]["sha256"], "lt": json.dumps(tables[role])})
         db.commit()
         n = db.execute(text("select count(*) from model_artifacts where model_id = any(:i)"),
-                       {"i": [c[r]["model_id"] for c in pinned["timeframes"].values() for r in ("main", "beat", "rise", "fall") if r in c]}).scalar()
+                       {"i": [c[r]["model_id"] for c in pinned["timeframes"].values() for r in ("main", "beat", "rise", "fall", "tup", "tdn") if r in c]}).scalar()
         print(f"model_artifacts rows for the pinned models: {n}")
     finally:
         db.close()

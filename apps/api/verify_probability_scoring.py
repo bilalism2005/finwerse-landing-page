@@ -58,13 +58,14 @@ check("matching bytes load", ps.safe_unpickle(blob, hashlib.sha256(blob).hexdige
 pinned = ps.load_pinned()
 check("the pinned file names Short 10, Medium 30, Long 126 trading days",
       [pinned["timeframes"][t]["horizon_days"] for t in ps.TIMEFRAMES] == [10, 30, 126])
-check("rule 69: the pinned file names a went-up and a went-down model for every timeframe (version p3-2)",
-      pinned["version"] == "p3-2" and all({"rise", "fall"} <= set(pinned["timeframes"][t]) for t in ps.TIMEFRAMES))
+check("rules 69-70: the pinned file names went-up, went-down and rose/fell-X% models for every timeframe (version p3-3)",
+      pinned["version"] == "p3-3" and all({"rise", "fall", "tup", "tdn", "touch_pct"} <= set(pinned["timeframes"][t]) for t in ps.TIMEFRAMES)
+      and [pinned["timeframes"][t]["touch_pct"] for t in ps.TIMEFRAMES] == [0.05, 0.10, 0.20])
 import copy as _copy0  # noqa: E402
 pinned = _copy0.deepcopy(pinned)            # the checks below use the beats-most / beat-Nifty pair only
 for _tf in pinned["timeframes"].values():
-    _tf.pop("rise", None)
-    _tf.pop("fall", None)
+    for _k in ("rise", "fall", "tup", "tdn", "touch_pct"):
+        _tf.pop(_k, None)
 
 
 class Const:
@@ -150,6 +151,23 @@ check("the more probable direction is shown: up 75 (track record 67, years 33-89
       and (d0[-1]["dir_shown"], d0[-1]["dir_n"], d0[-1]["dir_came_true"]) == ("down", 58, 52))
 check("without pinned direct models the new columns stay empty", all(r["dir_n"] is None and r["up_model"] is None for r in rows))
 check("band lookup: a band with no cases gives no track record", ps.band_of(TR, 30) is None and ps.band_of(TR, 70)["came_true"] == 67.2)
+pin3 = _copy.deepcopy(pin2)
+for tfn, tf in pin3["timeframes"].items():
+    tf["tup"] = {"model_id": f"tu_{tfn}", "sha256": "x"}
+    tf["tdn"] = {"model_id": f"td_{tfn}", "sha256": "x"}
+    tf["touch_pct"] = {"short": 0.05, "medium": 0.10, "long": 0.20}[tfn]
+TT = {"bands": [{"from": 0, "to": 30, "cases": 800, "came_true": 26.8, "lowest_year": 18.2, "highest_year": 39.0},
+                {"from": 30, "to": 60, "cases": 0}, {"from": 60, "to": 101, "cases": 900, "came_true": 70.6, "lowest_year": 55.0, "highest_year": 80.4}]}
+m3 = dict(m2)
+for tfn in pin3["timeframes"]:
+    m3[f"tu_{tfn}"] = {"model": Fixed(np.full(50, 0.68)), "spec": {"features": feats}, "line_table": TT}
+    m3[f"td_{tfn}"] = {"model": Fixed(np.full(50, 0.25)), "spec": {"features": feats}, "line_table": TT}
+trows = ps.build_rows(cases, m3, pin3, pd.Timestamp("2026-12-21").date(), groups={})
+r0 = [r for r in trows if r["timeframe"] == "medium"][0]
+check("rule 70: rose / fell X% at some point for every stock and timeframe, each with its band's track record",
+      all(r["tup_n"] == 68 and r["tdn_n"] == 25 for r in trows)
+      and (r0["touch_pct"], r0["tup_came_true"], r0["tup_lowest_year"], r0["tup_highest_year"], r0["tdn_came_true"], r0["tdn_lowest_year"]) == (0.10, 71, 55, 80, 27, 18))
+check("without pinned touch models the touch columns stay empty", all(r["tup_n"] is None and r["touch_pct"] is None for r in drows))
 
 # ---- A2a. newer stocks (owner 2026-12-22): scored, flagged limited history, without moving the established stocks
 rng = np.random.default_rng(3)

@@ -645,6 +645,16 @@ class StockProbabilityDaily(Base):
     dir_cases = Column(Integer, nullable=True)
     dir_lowest_year = Column(SmallInteger, nullable=True)
     dir_highest_year = Column(SmallInteger, nullable=True)
+    # Rule 70 (2026-12-22): rose / fell touch_pct at some point in the period: the models' numbers and their track records.
+    touch_pct = Column(Float, nullable=True)
+    tup_n = Column(SmallInteger, nullable=True)
+    tup_came_true = Column(SmallInteger, nullable=True)
+    tup_lowest_year = Column(SmallInteger, nullable=True)
+    tup_highest_year = Column(SmallInteger, nullable=True)
+    tdn_n = Column(SmallInteger, nullable=True)
+    tdn_came_true = Column(SmallInteger, nullable=True)
+    tdn_lowest_year = Column(SmallInteger, nullable=True)
+    tdn_highest_year = Column(SmallInteger, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (

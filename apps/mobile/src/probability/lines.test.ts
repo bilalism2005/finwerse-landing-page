@@ -114,3 +114,14 @@ test('rule 69: the direct model\'s more probable direction is shown with its pas
   const all = [up, dn].flatMap((v) => v.stats.map((s) => s.a11y)).join(' ');
   assert.ok(!BANNED.test(all), all);
 });
+
+test('rule 70: rose / fell X% at some point replace the went up / went down row, each with its past accuracy', () => {
+  const v = visualFor({ ...grouped, dir_shown: 'up', dir_n: 72, touch_pct: 0.05, tup_n: 68, tup_came_true: 71, tup_lowest_year: 55, tup_highest_year: 80,
+    tdn_n: 25, tdn_came_true: 27, tdn_lowest_year: 18, tdn_highest_year: 39 });
+  assert.deepEqual(v.stats.slice(0, 2).map((s) => [s.label, s.value, s.accuracy?.cameTrue]), [['Rose 5%+ at some point', 68, 71], ['Fell 5%+ at some point', 25, 27]]);
+  assert.ok(!v.stats.some((s) => s.key === 'updown'));
+  assert.ok(!v.chips.some((c) => c.key === 'big'));
+  assert.match(v.stats[1].a11y, /fell 5% or more at some point in the next 2 weeks, 25 times in 100\. When the model said this before, it came true 27 times in 100\. In single years it was 18 to 39\./);
+  const all = v.stats.map((s) => s.label + ' ' + s.a11y).join(' ');
+  assert.ok(!BANNED.test(all), all);
+});

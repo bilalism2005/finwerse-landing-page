@@ -1,0 +1,670 @@
+{
+ "10": {
+  "touch_pct": 0.05,
+  "tup": {
+   "bands": [
+    {
+     "from": 0,
+     "to": 10,
+     "cases": 0
+    },
+    {
+     "from": 10,
+     "to": 20,
+     "cases": 56,
+     "share_pct": 0.01,
+     "said": 18.8,
+     "came_true": 17.9,
+     "lowest_year": null,
+     "highest_year": null
+    },
+    {
+     "from": 20,
+     "to": 30,
+     "cases": 6299,
+     "share_pct": 1.38,
+     "said": 27.6,
+     "came_true": 23.7,
+     "lowest_year": 16.2,
+     "highest_year": 35.4
+    },
+    {
+     "from": 30,
+     "to": 40,
+     "cases": 48531,
+     "share_pct": 10.62,
+     "said": 36.1,
+     "came_true": 33.9,
+     "lowest_year": 27.1,
+     "highest_year": 43.5
+    },
+    {
+     "from": 40,
+     "to": 50,
+     "cases": 128905,
+     "share_pct": 28.21,
+     "said": 45.6,
+     "came_true": 44.9,
+     "lowest_year": 35.5,
+     "highest_year": 53.6
+    },
+    {
+     "from": 50,
+     "to": 60,
+     "cases": 177333,
+     "share_pct": 38.81,
+     "said": 54.9,
+     "came_true": 54.6,
+     "lowest_year": 41.2,
+     "highest_year": 60.4
+    },
+    {
+     "from": 60,
+     "to": 70,
+     "cases": 73788,
+     "share_pct": 16.15,
+     "said": 63.7,
+     "came_true": 63.2,
+     "lowest_year": 49.6,
+     "highest_year": 70.9
+    },
+    {
+     "from": 70,
+     "to": 80,
+     "cases": 16520,
+     "share_pct": 3.62,
+     "said": 74.1,
+     "came_true": 73.8,
+     "lowest_year": 66.0,
+     "highest_year": 92.4
+    },
+    {
+     "from": 80,
+     "to": 90,
+     "cases": 5366,
+     "share_pct": 1.17,
+     "said": 83.5,
+     "came_true": 82.1,
+     "lowest_year": 78.6,
+     "highest_year": 99.7
+    },
+    {
+     "from": 90,
+     "to": 101,
+     "cases": 167,
+     "share_pct": 0.04,
+     "said": 90.8,
+     "came_true": 79.0,
+     "lowest_year": 74.1,
+     "highest_year": 74.1
+    }
+   ],
+   "all": 51.6,
+   "brier": 0.23787,
+   "plain_brier": 0.24974,
+   "off_by_pts": 0.77,
+   "off_by_within_year_pts": 4.58,
+   "typical_day_p1_p99": [
+    31.9,
+    64.0
+   ],
+   "typical_day_share_45_55_pct": 37.8
+  },
+  "tdn": {
+   "bands": [
+    {
+     "from": 0,
+     "to": 10,
+     "cases": 1,
+     "share_pct": 0.0,
+     "said": 9.7,
+     "came_true": 100.0,
+     "lowest_year": null,
+     "highest_year": null
+    },
+    {
+     "from": 10,
+     "to": 20,
+     "cases": 2847,
+     "share_pct": 0.62,
+     "said": 18.1,
+     "came_true": 19.8,
+     "lowest_year": 2.3,
+     "highest_year": 30.5
+    },
+    {
+     "from": 20,
+     "to": 30,
+     "cases": 39545,
+     "share_pct": 8.65,
+     "said": 26.3,
+     "came_true": 30.3,
+     "lowest_year": 13.8,
+     "highest_year": 43.5
+    },
+    {
+     "from": 30,
+     "to": 40,
+     "cases": 103109,
+     "share_pct": 22.56,
+     "said": 35.5,
+     "came_true": 38.8,
+     "lowest_year": 18.9,
+     "highest_year": 54.0
+    },
+    {
+     "from": 40,
+     "to": 50,
+     "cases": 139414,
+     "share_pct": 30.51,
+     "said": 45.0,
+     "came_true": 46.7,
+     "lowest_year": 22.7,
+     "highest_year": 58.8
+    },
+    {
+     "from": 50,
+     "to": 60,
+     "cases": 112926,
+     "share_pct": 24.71,
+     "said": 54.6,
+     "came_true": 53.3,
+     "lowest_year": 30.4,
+     "highest_year": 67.3
+    },
+    {
+     "from": 60,
+     "to": 70,
+     "cases": 46703,
+     "share_pct": 10.22,
+     "said": 63.9,
+     "came_true": 58.3,
+     "lowest_year": 40.8,
+     "highest_year": 74.5
+    },
+    {
+     "from": 70,
+     "to": 80,
+     "cases": 11433,
+     "share_pct": 2.5,
+     "said": 73.9,
+     "came_true": 57.3,
+     "lowest_year": 45.6,
+     "highest_year": 90.3
+    },
+    {
+     "from": 80,
+     "to": 90,
+     "cases": 987,
+     "share_pct": 0.22,
+     "said": 81.8,
+     "came_true": 54.4,
+     "lowest_year": 31.7,
+     "highest_year": 69.8
+    },
+    {
+     "from": 90,
+     "to": 101,
+     "cases": 0
+    }
+   ],
+   "all": 46.4,
+   "brier": 0.24313,
+   "plain_brier": 0.24873,
+   "off_by_pts": 3.01,
+   "off_by_within_year_pts": 8.05,
+   "typical_day_p1_p99": [
+    24.6,
+    64.2
+   ],
+   "typical_day_share_45_55_pct": 29.1
+  }
+ },
+ "30": {
+  "touch_pct": 0.1,
+  "tup": {
+   "bands": [
+    {
+     "from": 0,
+     "to": 10,
+     "cases": 0
+    },
+    {
+     "from": 10,
+     "to": 20,
+     "cases": 280,
+     "share_pct": 0.06,
+     "said": 18.7,
+     "came_true": 17.1,
+     "lowest_year": 10.2,
+     "highest_year": 10.2
+    },
+    {
+     "from": 20,
+     "to": 30,
+     "cases": 13873,
+     "share_pct": 3.07,
+     "said": 26.9,
+     "came_true": 27.5,
+     "lowest_year": 15.6,
+     "highest_year": 45.3
+    },
+    {
+     "from": 30,
+     "to": 40,
+     "cases": 67499,
+     "share_pct": 14.94,
+     "said": 35.9,
+     "came_true": 36.5,
+     "lowest_year": 21.6,
+     "highest_year": 50.9
+    },
+    {
+     "from": 40,
+     "to": 50,
+     "cases": 143860,
+     "share_pct": 31.85,
+     "said": 45.4,
+     "came_true": 45.5,
+     "lowest_year": 25.0,
+     "highest_year": 60.9
+    },
+    {
+     "from": 50,
+     "to": 60,
+     "cases": 143744,
+     "share_pct": 31.82,
+     "said": 54.5,
+     "came_true": 53.6,
+     "lowest_year": 32.9,
+     "highest_year": 66.1
+    },
+    {
+     "from": 60,
+     "to": 70,
+     "cases": 57075,
+     "share_pct": 12.64,
+     "said": 64.1,
+     "came_true": 60.9,
+     "lowest_year": 44.6,
+     "highest_year": 72.8
+    },
+    {
+     "from": 70,
+     "to": 80,
+     "cases": 19362,
+     "share_pct": 4.29,
+     "said": 74.1,
+     "came_true": 71.0,
+     "lowest_year": 59.4,
+     "highest_year": 87.7
+    },
+    {
+     "from": 80,
+     "to": 90,
+     "cases": 5206,
+     "share_pct": 1.15,
+     "said": 83.3,
+     "came_true": 81.1,
+     "lowest_year": 64.6,
+     "highest_year": 89.6
+    },
+    {
+     "from": 90,
+     "to": 101,
+     "cases": 784,
+     "share_pct": 0.17,
+     "said": 92.1,
+     "came_true": 88.6,
+     "lowest_year": 88.6,
+     "highest_year": 88.6
+    }
+   ],
+   "all": 49.7,
+   "brier": 0.23942,
+   "plain_brier": 0.24999,
+   "off_by_pts": 1.08,
+   "off_by_within_year_pts": 7.65,
+   "typical_day_p1_p99": [
+    29.8,
+    63.2
+   ],
+   "typical_day_share_45_55_pct": 35.9
+  },
+  "tdn": {
+   "bands": [
+    {
+     "from": 0,
+     "to": 10,
+     "cases": 1005,
+     "share_pct": 0.22,
+     "said": 8.8,
+     "came_true": 17.4,
+     "lowest_year": 16.4,
+     "highest_year": 22.9
+    },
+    {
+     "from": 10,
+     "to": 20,
+     "cases": 33060,
+     "share_pct": 7.32,
+     "said": 16.5,
+     "came_true": 25.7,
+     "lowest_year": 7.2,
+     "highest_year": 34.6
+    },
+    {
+     "from": 20,
+     "to": 30,
+     "cases": 83384,
+     "share_pct": 18.46,
+     "said": 25.4,
+     "came_true": 30.9,
+     "lowest_year": 8.8,
+     "highest_year": 51.2
+    },
+    {
+     "from": 30,
+     "to": 40,
+     "cases": 110633,
+     "share_pct": 24.49,
+     "said": 35.1,
+     "came_true": 37.7,
+     "lowest_year": 14.8,
+     "highest_year": 66.0
+    },
+    {
+     "from": 40,
+     "to": 50,
+     "cases": 107865,
+     "share_pct": 23.88,
+     "said": 44.9,
+     "came_true": 44.0,
+     "lowest_year": 18.2,
+     "highest_year": 75.3
+    },
+    {
+     "from": 50,
+     "to": 60,
+     "cases": 75379,
+     "share_pct": 16.69,
+     "said": 54.5,
+     "came_true": 49.4,
+     "lowest_year": 25.6,
+     "highest_year": 78.3
+    },
+    {
+     "from": 60,
+     "to": 70,
+     "cases": 31852,
+     "share_pct": 7.05,
+     "said": 64.0,
+     "came_true": 52.7,
+     "lowest_year": 34.1,
+     "highest_year": 87.6
+    },
+    {
+     "from": 70,
+     "to": 80,
+     "cases": 7462,
+     "share_pct": 1.65,
+     "said": 73.6,
+     "came_true": 51.9,
+     "lowest_year": 33.1,
+     "highest_year": 93.3
+    },
+    {
+     "from": 80,
+     "to": 90,
+     "cases": 1043,
+     "share_pct": 0.23,
+     "said": 83.0,
+     "came_true": 50.8,
+     "lowest_year": 45.5,
+     "highest_year": 95.8
+    },
+    {
+     "from": 90,
+     "to": 101,
+     "cases": 0
+    }
+   ],
+   "all": 40.3,
+   "brier": 0.23759,
+   "plain_brier": 0.24057,
+   "off_by_pts": 4.67,
+   "off_by_within_year_pts": 10.69,
+   "typical_day_p1_p99": [
+    18.6,
+    60.7
+   ],
+   "typical_day_share_45_55_pct": 21.7
+  }
+ },
+ "126": {
+  "touch_pct": 0.2,
+  "tup": {
+   "bands": [
+    {
+     "from": 0,
+     "to": 10,
+     "cases": 0
+    },
+    {
+     "from": 10,
+     "to": 20,
+     "cases": 17,
+     "share_pct": 0.0,
+     "said": 19.0,
+     "came_true": 70.6,
+     "lowest_year": null,
+     "highest_year": null
+    },
+    {
+     "from": 20,
+     "to": 30,
+     "cases": 4021,
+     "share_pct": 0.94,
+     "said": 27.6,
+     "came_true": 37.0,
+     "lowest_year": 20.7,
+     "highest_year": 50.9
+    },
+    {
+     "from": 30,
+     "to": 40,
+     "cases": 41617,
+     "share_pct": 9.75,
+     "said": 36.4,
+     "came_true": 43.6,
+     "lowest_year": 22.5,
+     "highest_year": 68.1
+    },
+    {
+     "from": 40,
+     "to": 50,
+     "cases": 117639,
+     "share_pct": 27.55,
+     "said": 45.4,
+     "came_true": 50.7,
+     "lowest_year": 21.6,
+     "highest_year": 72.8
+    },
+    {
+     "from": 50,
+     "to": 60,
+     "cases": 143005,
+     "share_pct": 33.49,
+     "said": 54.9,
+     "came_true": 56.7,
+     "lowest_year": 25.1,
+     "highest_year": 80.7
+    },
+    {
+     "from": 60,
+     "to": 70,
+     "cases": 86818,
+     "share_pct": 20.33,
+     "said": 64.2,
+     "came_true": 62.1,
+     "lowest_year": 30.0,
+     "highest_year": 87.0
+    },
+    {
+     "from": 70,
+     "to": 80,
+     "cases": 28358,
+     "share_pct": 6.64,
+     "said": 74.0,
+     "came_true": 66.8,
+     "lowest_year": 39.3,
+     "highest_year": 89.6
+    },
+    {
+     "from": 80,
+     "to": 90,
+     "cases": 5446,
+     "share_pct": 1.28,
+     "said": 82.9,
+     "came_true": 80.5,
+     "lowest_year": 60.4,
+     "highest_year": 96.3
+    },
+    {
+     "from": 90,
+     "to": 101,
+     "cases": 51,
+     "share_pct": 0.01,
+     "said": 90.7,
+     "came_true": 88.2,
+     "lowest_year": null,
+     "highest_year": null
+    }
+   ],
+   "all": 55.7,
+   "brier": 0.24361,
+   "plain_brier": 0.2468,
+   "off_by_pts": 3.8,
+   "off_by_within_year_pts": 12.42,
+   "typical_day_p1_p99": [
+    36.6,
+    68.2
+   ],
+   "typical_day_share_45_55_pct": 34.5
+  },
+  "tdn": {
+   "bands": [
+    {
+     "from": 0,
+     "to": 10,
+     "cases": 6132,
+     "share_pct": 1.44,
+     "said": 8.4,
+     "came_true": 13.6,
+     "lowest_year": 1.4,
+     "highest_year": 22.1
+    },
+    {
+     "from": 10,
+     "to": 20,
+     "cases": 48136,
+     "share_pct": 11.27,
+     "said": 15.7,
+     "came_true": 22.5,
+     "lowest_year": 3.7,
+     "highest_year": 49.0
+    },
+    {
+     "from": 20,
+     "to": 30,
+     "cases": 77538,
+     "share_pct": 18.16,
+     "said": 25.2,
+     "came_true": 30.5,
+     "lowest_year": 7.8,
+     "highest_year": 61.0
+    },
+    {
+     "from": 30,
+     "to": 40,
+     "cases": 92527,
+     "share_pct": 21.67,
+     "said": 35.1,
+     "came_true": 36.7,
+     "lowest_year": 12.4,
+     "highest_year": 72.6
+    },
+    {
+     "from": 40,
+     "to": 50,
+     "cases": 89119,
+     "share_pct": 20.87,
+     "said": 44.9,
+     "came_true": 42.0,
+     "lowest_year": 17.2,
+     "highest_year": 79.4
+    },
+    {
+     "from": 50,
+     "to": 60,
+     "cases": 65942,
+     "share_pct": 15.44,
+     "said": 54.6,
+     "came_true": 46.0,
+     "lowest_year": 17.7,
+     "highest_year": 82.1
+    },
+    {
+     "from": 60,
+     "to": 70,
+     "cases": 35954,
+     "share_pct": 8.42,
+     "said": 64.3,
+     "came_true": 48.9,
+     "lowest_year": 12.8,
+     "highest_year": 82.0
+    },
+    {
+     "from": 70,
+     "to": 80,
+     "cases": 10567,
+     "share_pct": 2.47,
+     "said": 73.5,
+     "came_true": 53.6,
+     "lowest_year": 13.5,
+     "highest_year": 98.4
+    },
+    {
+     "from": 80,
+     "to": 90,
+     "cases": 1054,
+     "share_pct": 0.25,
+     "said": 82.6,
+     "came_true": 64.9,
+     "lowest_year": 30.5,
+     "highest_year": 74.7
+    },
+    {
+     "from": 90,
+     "to": 101,
+     "cases": 3,
+     "share_pct": 0.0,
+     "said": 90.7,
+     "came_true": 66.7,
+     "lowest_year": null,
+     "highest_year": null
+    }
+   ],
+   "all": 37.7,
+   "brier": 0.23251,
+   "plain_brier": 0.2349,
+   "off_by_pts": 5.94,
+   "off_by_within_year_pts": 13.74,
+   "typical_day_p1_p99": [
+    13.4,
+    65.7
+   ],
+   "typical_day_share_45_55_pct": 18.5
+  }
+ }
+}

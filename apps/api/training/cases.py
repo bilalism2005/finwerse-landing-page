@@ -17,7 +17,7 @@ import pandas as pd
 from . import config
 from .features import stock_condition, stock_features
 
-LABELS = ("rise", "fall", "beat", "big_rise", "big_fall", "xs")
+LABELS = ("rise", "fall", "beat", "big_rise", "big_fall", "xs", "tup", "tdn")   # tup/tdn: touched +X% / -X% (rule 70)
 
 
 def cost_of(turnover: np.ndarray) -> np.ndarray:
@@ -46,9 +46,18 @@ def horizon_labels(df: pd.DataFrame, nf: pd.Series, idx: np.ndarray, turnover: n
     ok &= (seam[x2] == seam[idx]) & ((d[x2] - d[idx]) <= np.timedelta64(int(hz * 1.6 + 15), "D"))
     raw = c[x2] / c[idx] - 1
     usual = vol * np.sqrt(hz)
+    # touched +X% / -X% at some point in the next hz bars (owner 2026-12-22, rule 70): highest high and lowest low of bars
+    # idx+1 .. idx+hz, against the close on the signal day. Outcomes only: never inputs.
+    th = config.TOUCH_PCT.get(hz, config.TOUCH_PCT_DEFAULT)
+    fh = pd.Series(df.h.to_numpy()[::-1]).rolling(hz, min_periods=hz).max().to_numpy()[::-1]
+    fl = pd.Series(df.l.to_numpy()[::-1]).rolling(hz, min_periods=hz).min().to_numpy()[::-1]
+    fh, fl = np.r_[fh[1:], np.nan], np.r_[fl[1:], np.nan]
+    hi_n, lo_n = fh[np.clip(idx, 0, n - 1)], fl[np.clip(idx, 0, n - 1)]
     f = lambda cond: np.where(ok, cond.astype(float), np.nan)  # noqa: E731
     return {f"rise{hz}": f(raw > 0), f"fall{hz}": f(raw < 0), f"beat{hz}": f(raw - cost > nfa[x2] / nfa[idx] - 1),
             f"big_rise{hz}": f(raw >= usual), f"big_fall{hz}": f(raw <= -usual), f"usual{hz}": usual,
+            f"tup{hz}": np.where(ok & ~np.isnan(hi_n), (hi_n / c[idx] - 1 >= th).astype(float), np.nan),
+            f"tdn{hz}": np.where(ok & ~np.isnan(lo_n), (lo_n / c[idx] - 1 <= -th).astype(float), np.nan),
             f"ret{hz}": np.where(ok, raw - cost, np.nan), f"raw{hz}": np.where(ok, raw, np.nan),
             f"exit{hz}": np.where(ok, d[x2], np.datetime64("NaT"))}
 
