@@ -149,3 +149,16 @@ test('owner 2026-12-23: one move row: the clearly higher chance wins; if similar
   assert.deepEqual(shown({ score_rank: 100, mv_up_came_true: 58, mv_dn_came_true: 65 }), ['move_dn']);    // top half, loss clearly higher
   assert.deepEqual(shown({ score_rank: 1900, mv_up_came_true: 66, mv_dn_came_true: 58 }), ['move_up']);   // bottom half, profit clearly higher
 });
+
+test('owner 2026-12-23: beat-most and beat-Nifty show the more telling side against the average stock', () => {
+  const top = visualFor({ ...grouped, beats_most: 58, beats_most_avg: 50, beat_nifty: 49, beat_nifty_avg: 45 });
+  const row = (v: ReturnType<typeof visualFor>, k: string) => v.stats.find((s) => s.key === k)!;
+  assert.deepEqual([row(top, 'most').label, row(top, 'most').value, row(top, 'most').avg], ['Beat most stocks', 58, 50]);
+  assert.deepEqual([row(top, 'nifty').label, row(top, 'nifty').value, row(top, 'nifty').avg], ['Beat Nifty 50', 49, 45]);
+  const low = visualFor({ ...grouped, beats_most: 37, beats_most_avg: 50, beat_nifty: 36, beat_nifty_avg: 45, score_rank: 2000 });
+  assert.deepEqual([row(low, 'most').label, row(low, 'most').value, row(low, 'most').avg, row(low, 'most').higherIsBetter], ['Did worse than most stocks', 63, 50, false]);
+  assert.deepEqual([row(low, 'nifty').label, row(low, 'nifty').value, row(low, 'nifty').avg], ['Did worse than Nifty 50', 64, 55]);
+  assert.match(row(low, 'nifty').a11y, /Did worse than the Nifty 50 64 times in 100 similar past cases; average stock 55\./);
+  const mid = visualFor({ ...grouped, beat_nifty: 45, beat_nifty_avg: 45 });
+  assert.equal(row(mid, 'nifty').label, 'Beat Nifty 50');            // exactly average shows the better side
+});

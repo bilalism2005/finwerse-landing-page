@@ -228,11 +228,23 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
     stats.push({ key: 'updown', label: up ? 'Went up' : 'Went down', value, avg: avgV, higherIsBetter: up,
       a11y: `${up ? 'Went up' : 'Went down'} ${value} times in 100 similar past cases over ${period}${avgV != null ? `; average stock ${avgV}` : ''}.` });
   }
-  stats.push({ key: 'most', label: 'Beat most stocks', value: row.beats_most, avg: row.beats_most_avg ?? null, higherIsBetter: true,
-    a11y: `Did better than most stocks ${row.beats_most} times in 100 similar past cases${row.beats_most_avg != null ? `; average stock ${row.beats_most_avg}` : ''}.` });
+  // Owner 2026-12-23: like the profit / loss row, each comparison shows its more telling side: a stock at or above the
+  // average stock shows how often it did BETTER; one below average shows how often it did WORSE (100 - N, against the
+  // average stock's 100 - M). Same past cases, so nothing new is claimed.
+  const side = (n: number, avgN: number | null | undefined, better: string, worse: string, sayBetter: string, sayWorse: string, key: string) => {
+    const ref = avgN ?? 50;
+    if (n >= ref) {
+      return { key, label: better, value: n, avg: avgN ?? null, higherIsBetter: true,
+        a11y: `${sayBetter} ${n} times in 100 similar past cases${avgN != null ? `; average stock ${avgN}` : ''}.` };
+    }
+    return { key, label: worse, value: 100 - n, avg: avgN != null ? 100 - avgN : null, higherIsBetter: false,
+      a11y: `${sayWorse} ${100 - n} times in 100 similar past cases${avgN != null ? `; average stock ${100 - avgN}` : ''}.` };
+  };
+  stats.push(side(row.beats_most, row.beats_most_avg, 'Beat most stocks', 'Did worse than most stocks',
+    'Did better than most stocks', 'Did worse than most stocks', 'most'));
   if (row.beat_nifty != null) {
-    stats.push({ key: 'nifty', label: 'Beat Nifty 50', value: row.beat_nifty, avg: row.beat_nifty_avg, higherIsBetter: true,
-      a11y: `Beat the Nifty 50 ${row.beat_nifty} times in 100 similar past cases${row.beat_nifty_avg != null ? `; average stock ${row.beat_nifty_avg}` : ''}.` });
+    stats.push(side(row.beat_nifty, row.beat_nifty_avg, 'Beat Nifty 50', 'Did worse than Nifty 50',
+      'Beat the Nifty 50', 'Did worse than the Nifty 50', 'nifty'));
   } else if (row.nifty_group != null || row.nifty_fifth) {
     const where = row.nifty_group != null ? shortGroup(row.nifty_group) : fifthName(row.nifty_fifth).replace(/^the /, '');
     chips.push({ key: 'nifty', dir: 'none', label: 'Vs Nifty 50', value: where, avg: null, a11y: `Against the Nifty 50 it ranks in ${where.toLowerCase()} of stocks.` });
