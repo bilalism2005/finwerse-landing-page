@@ -588,3 +588,27 @@ test('survivor: tokens, blocks and chips that arrive after done in the same stre
   assert.deepEqual(a.blocks!.map((b) => b.id), ['b1', 'b2']);
   assert.deepEqual(a.chips!.map((c) => c.id), ['c1', 'c2']);
 });
+
+test('Ask AI opens on the saved chat at once, then refreshes it quietly (UI pass 2026-12-22)', async () => {
+  const userMsg = { id: 'u1', role: 'user', kind: 'text', content: 'Tell me about HAL', created_at: '2026-12-21T10:00:00Z' } as any;
+  const saved = { consent: consentOk, threads: [{ id: 't1', title: 'HAL', last_active_at: '2026-12-21' }], thread: { id: 't1', title: 'HAL', messages: [userMsg], pending: null, next_before: null } } as any;
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => { release = r; });
+  const saves: any[] = [];
+  const fresh = { ...saved.thread, messages: [userMsg, { id: 'a1', role: 'assistant', kind: 'text', content: 'HAL reads strong.', created_at: '2026-12-21T10:00:05Z' }] };
+  const api: ChatApi = {
+    listThreads: async () => saved.threads, getThread: async () => { await gate; return fresh; },
+    deleteAllThreads: async () => {}, deleteThread: async () => {}, sendFeedback: async () => {},
+    getConsent: async () => { await gate; return consentOk; }, putConsent: async () => consentOk,
+  };
+  const store = createChatV2Store({ api, stream: { fetch: (async () => { throw new Error('no'); }) as any }, snapshot: { load: async () => saved, save: (s) => saves.push(s) } });
+  const p = store.getState().init();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(store.getState().loading, false, 'no spinner: the saved chat is showing');
+  assert.equal(store.getState().threadId, 't1');
+  assert.equal(store.getState().messages.length, 1);
+  release();
+  await p;
+  assert.equal(store.getState().messages.length, 2, 'the fresh copy replaced the saved one');
+  assert.equal(saves.length, 1, 'and was saved for next time');
+});

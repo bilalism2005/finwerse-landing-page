@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { currentUserId, loadWithCache } from '../cache/cache';
 import apiClient from '../api/client';
 
 export interface Alert {
@@ -30,13 +31,12 @@ export const useAlertsStore = create<AlertsState>((set) => ({
   error: null,
 
   fetchAlerts: async () => {
-    set({ isLoading: true, error: null });
-    try {
-      const response = await apiClient.get('/alerts');
-      set({ alerts: response.data, isLoading: false });
-    } catch (err: any) {
-      set({ error: err.message || 'Failed to fetch alerts', isLoading: false });
-    }
+    // Saved copy for this user at once, fresh one behind it (UI pass 2026-12-22).
+    const uid = await currentUserId();
+    await loadWithCache(uid ? `alerts:${uid}` : null, async () => (await apiClient.get('/alerts')).data,
+      (alerts) => set({ alerts, isLoading: false }),
+      (hasSaved) => set({ isLoading: !hasSaved, error: null }),
+      (err, hasSaved) => set(hasSaved ? { isLoading: false } : { error: err.message || 'Failed to fetch alerts', isLoading: false }));
   },
 
   createAlert: async (data) => {

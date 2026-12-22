@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import Animated, { ReduceMotion, useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
+import { EASE_OUT } from '../../components/ui/PressableScale';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { AnimatedBar } from '../../components/ui/AnimatedBar';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -58,6 +60,32 @@ const EVIDENCE_ROWS: { key: 'technical_score' | 'safety_score' | 'sentiment_scor
 // Categorical sector-identity palette — exempt from the single-accent-color/theme-role
 // system (spec/ui.md), used only to distinguish diversification-bar segments from each other.
 const SECTOR_COLORS = ['#7c6af7', '#b8f567', '#f7a26a', '#4facfe', '#00f2fe', '#f093fb', '#f5576c', '#5ee7df'];
+
+// The gauge's coloured arc draws itself in on first load and glides to the new value on a timeframe change
+// (UI pass 2026-12-22): the full track path with a dash offset, animated on the UI thread; 600 ms ease-out the first
+// time (a rare, once-per-visit moment), 300 ms after; off under Reduce Motion.
+const AnimatedPath = Animated.createAnimatedComponent(Path);
+const ARC_LEN = Math.PI * GAUGE_RADIUS;
+function GaugeFill({ fraction, color }: { fraction: number; color: string }) {
+  const f = useSharedValue(0);
+  const seen = useSharedValue(0);
+  useEffect(() => {
+    f.set(withTiming(fraction, { duration: seen.get() ? 300 : 600, easing: EASE_OUT, reduceMotion: ReduceMotion.System }));
+    seen.set(1);
+  }, [fraction, f, seen]);
+  const props = useAnimatedProps(() => ({ strokeDashoffset: ARC_LEN * (1 - f.get()) }));
+  return (
+    <AnimatedPath
+      d={GAUGE_TRACK_PATH}
+      stroke={color}
+      strokeWidth={GAUGE_STROKE}
+      strokeLinecap="round"
+      fill="none"
+      strokeDasharray={[ARC_LEN, ARC_LEN]}
+      animatedProps={props}
+    />
+  );
+}
 
 export default function HealthScreen() {
   const router = useRouter();
@@ -207,7 +235,6 @@ export default function HealthScreen() {
 
   const overallBand = getBand(healthData.overall_score);
   const gaugeFraction = normalizedPercent(healthData.overall_score) / 100;
-  const gaugeFillPath = describeArc(GAUGE_CX, GAUGE_CY, GAUGE_RADIUS, 180, 180 - gaugeFraction * 180);
   const divBand = getBand(healthData.diversification_score);
 
   return (
@@ -220,15 +247,7 @@ export default function HealthScreen() {
       <View style={styles.gaugeWrap}>
         <Svg width={GAUGE_WIDTH} height={GAUGE_HEIGHT}>
           <Path d={GAUGE_TRACK_PATH} stroke={tokens.dividerSubtle} strokeWidth={GAUGE_STROKE} strokeLinecap="round" fill="none" />
-          {gaugeFraction > 0 && (
-            <Path
-              d={gaugeFillPath}
-              stroke={BAND_COLOR[overallBand]}
-              strokeWidth={GAUGE_STROKE}
-              strokeLinecap="round"
-              fill="none"
-            />
-          )}
+          {gaugeFraction > 0 && <GaugeFill fraction={gaugeFraction} color={BAND_COLOR[overallBand]} />}
         </Svg>
         <View style={styles.gaugeNumeralOverlay}>
           <View style={styles.gaugeScoreRow}>

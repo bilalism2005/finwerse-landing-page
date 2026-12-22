@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { currentUserId, loadWithCache } from '../cache/cache';
 import apiClient from '../api/client';
 
 export interface ImpulseTrade {
@@ -48,17 +49,12 @@ export const useAnalyzerStore = create<AnalyzerState>((set) => ({
   error: null,
 
   fetchAnalyzerData: async () => {
-    set({ isLoading: true, error: null });
-    try {
-      const response = await apiClient.get('/analyzer/impulse');
-      set({ 
-        impulseTrades: response.data.trades, 
-        totalCost: response.data.total_cost,
-        isLoading: false 
-      });
-    } catch (err: any) {
-      set({ error: err.message || 'Failed to fetch analyzer data', isLoading: false });
-    }
+    // Saved copy for this user at once, fresh one behind it (UI pass 2026-12-22).
+    const uid = await currentUserId();
+    await loadWithCache(uid ? `impulse:${uid}` : null, async () => (await apiClient.get('/analyzer/impulse')).data,
+      (d: any) => set({ impulseTrades: d.trades, totalCost: d.total_cost, isLoading: false }),
+      (hasSaved) => set({ isLoading: !hasSaved, error: null }),
+      (err, hasSaved) => set(hasSaved ? { isLoading: false } : { error: err.message || 'Failed to fetch analyzer data', isLoading: false }));
   },
 
   analyzeCustomTrades: async (trades: CustomTradeInput[]) => {

@@ -14,6 +14,7 @@ import { IconSymbol } from '../components/ui/IconSymbol';
 import { useThemeTokens } from '../src/store/themeStore';
 import { registerAndSyncPushToken } from '../src/notifications';
 import type { ThemeTokens } from '../src/theme/tokens';
+import { PressableScale } from '../components/ui/PressableScale';
 
 const SKELETON_ROWS = [0, 1, 2];
 
@@ -229,20 +230,20 @@ export default function AlertsScreen() {
       </View>
 
       <View style={styles.formActions}>
-        <Pressable
+        <PressableScale
           accessibilityRole="button"
           onPress={() => setShowForm(false)}
-          style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressedOpacity]}
+          style={[styles.cancelBtn]} pressedStyle={styles.pressedOpacity}
         >
           <Text style={styles.cancelText}>Cancel</Text>
-        </Pressable>
-        <Pressable
+        </PressableScale>
+        <PressableScale
           accessibilityRole="button"
           onPress={handleCreate}
-          style={({ pressed }) => [styles.saveBtn, pressed && styles.pressedOpacity]}
+          style={[styles.saveBtn]} pressedStyle={styles.pressedOpacity}
         >
           <Text style={styles.saveText}>Set Alert</Text>
-        </Pressable>
+        </PressableScale>
       </View>
     </View>
   );
@@ -253,19 +254,19 @@ export default function AlertsScreen() {
       {/* Header row */}
       <View style={styles.headerRow}>
         <Text style={styles.screenTitle}>Alerts</Text>
-        <Pressable
+        <PressableScale
           accessibilityRole="button"
           accessibilityLabel={showForm ? 'Close new alert form' : 'New alert'}
           onPress={() => setShowForm((prev) => !prev)}
           hitSlop={6}
-            style={({ pressed }) => [styles.headerIconButton, pressed && styles.headerIconButtonPressed]}
+            style={[styles.headerIconButton]} pressedStyle={styles.headerIconButtonPressed}
         >
           <IconSymbol
             name={showForm ? 'xmark.circle.fill' : 'plus.circle.fill'}
             size={22}
             color={tokens.accent}
           />
-        </Pressable>
+        </PressableScale>
       </View>
 
       {isInitialLoading ? (
@@ -302,15 +303,15 @@ export default function AlertsScreen() {
                       <View style={[styles.statusDot, { backgroundColor: tokens.warning }]} />
                       <Text style={styles.triggeredLabel}>Fired on {alert.triggered_date}</Text>
                     </View>
-                    <Pressable
+                    <PressableScale
                       accessibilityRole="button"
                       accessibilityLabel="Delete alert"
                       onPress={() => confirmDeleteAlert(alert.id)}
                       hitSlop={8}
-                      style={({ pressed }) => pressed && styles.pressedOpacity}
+                      pressedStyle={styles.pressedOpacity}
                     >
                       <IconSymbol name="trash" size={18} color={tokens.negative} />
-                    </Pressable>
+                    </PressableScale>
                   </View>
                   <Text style={styles.alertDesc}>
                     {alertSentence(alert, alert.triggered_symbol, true)}
@@ -335,15 +336,15 @@ export default function AlertsScreen() {
                         <Text style={styles.alertDesc}>
                           {alertSentence(alert, null, false)}
                         </Text>
-                        <Pressable
+                        <PressableScale
                           accessibilityRole="button"
                           accessibilityLabel="Delete alert"
                           onPress={() => confirmDeleteAlert(alert.id)}
                           hitSlop={8}
-                          style={({ pressed }) => pressed && styles.pressedOpacity}
+                          pressedStyle={styles.pressedOpacity}
                         >
                           <IconSymbol name="trash" size={18} color={tokens.negative} />
-                        </Pressable>
+                        </PressableScale>
                       </View>
                     ))}
                   </View>

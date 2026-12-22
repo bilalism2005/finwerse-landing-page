@@ -866,7 +866,9 @@ Built from Emil Kowalski's animate-expo / improve-animations rules (`research/mo
 - Home: each timeframe's list is kept separately; the other two load quietly after the first, so switching is instant.
 - Portfolio holdings and Portfolio Health: saved per signed-in user (and per timeframe for Health).
 - Private entries are keyed by user id and every saved copy is wiped on Sign Out.
-- Later (not built): server cache headers (ETag) on daily-data endpoints, Alerts / News / Impulse / Ask AI on the same cache, haptics (needs a new app build: `expo-haptics` is a native module).
+- Alerts, Market News, Portfolio News, Impulse Analyzer and Ask AI (the last chat and chat list) open on their saved copy too (per user, wiped on Sign Out); Ask AI refreshes the shown chat quietly, never replacing a chat the user has since changed.
+- "Has it changed?": the API fingerprints its read answers (ETag, `services/etag.py`); the app keeps the last answer per address in memory and an unchanged answer comes back as an empty 304.
+- Press feedback (`PressableScale`) on list rows, Portfolio card actions, More, Alerts, Login, News and Impulse buttons; the Portfolio All / Held / Sold filter uses the sliding switch; the Health gauge arc draws in on first load (600 ms) and glides on a timeframe change (300 ms).
 
 ## Error States
 

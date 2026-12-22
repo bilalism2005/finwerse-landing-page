@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
+import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import {
   StyleSheet,
   FlatList,
@@ -23,6 +24,7 @@ import { AddHoldingModal } from '@/components/portfolio/AddHoldingModal';
 import { SellHoldingModal } from '@/components/portfolio/SellHoldingModal';
 import { EditHoldingModal } from '@/components/portfolio/EditHoldingModal';
 import { formatRupees } from '@/components/portfolio/shared';
+import { PressableScale } from '@/components/ui/PressableScale';
 
 const SKELETON_HOLDING_ROWS = [0, 1, 2];
 
@@ -171,43 +173,29 @@ export default function PortfolioScreen() {
       </View>
 
       {/* "View portfolio health →" link-out — no new fetch, pure navigation (spec/ui.md item 3) */}
-      <Pressable
+      <PressableScale
         accessibilityRole="button"
         accessibilityLabel="View portfolio health"
         onPress={() => router.push('/(tabs)/health')}
-        style={({ pressed }) => [styles.healthLinkRow, pressed && styles.healthLinkRowPressed]}
+        style={[styles.healthLinkRow]} pressedStyle={styles.healthLinkRowPressed}
       >
         <Text style={styles.healthLinkText}>View portfolio health</Text>
         <IconSymbol name="chevron.right" size={16} color={tokens.textSecondary} />
-      </Pressable>
+      </PressableScale>
 
       {/* Filter row */}
-      <View style={styles.segmentedControl}>
-        <Pressable
-          onPress={() => setFilterTab('all')}
-          style={({ pressed }) => [styles.segment, filterTab === 'all' && styles.segmentSelected, pressed && styles.segmentPressed]}
-        >
-          <Text style={[styles.segmentText, filterTab === 'all' && styles.segmentTextSelected]}>
-            All ({holdings.length})
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={() => setFilterTab('held')}
-          style={({ pressed }) => [styles.segment, filterTab === 'held' && styles.segmentSelected, pressed && styles.segmentPressed]}
-        >
-          <Text style={[styles.segmentText, filterTab === 'held' && styles.segmentTextSelected]}>
-            Held ({heldCount})
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={() => setFilterTab('sold')}
-          style={({ pressed }) => [styles.segment, filterTab === 'sold' && styles.segmentSelected, pressed && styles.segmentPressed]}
-        >
-          <Text style={[styles.segmentText, filterTab === 'sold' && styles.segmentTextSelected]}>
-            Sold ({soldCount})
-          </Text>
-        </Pressable>
-      </View>
+      <SegmentedControl
+        options={[
+          { value: 'all', label: `All (${holdings.length})` },
+          { value: 'held', label: `Held (${heldCount})` },
+          { value: 'sold', label: `Sold (${soldCount})` },
+        ]}
+        value={filterTab}
+        onChange={setFilterTab}
+        tokens={tokens}
+        compact
+        style={{ marginBottom: 16 }}
+      />
 
       {/* Holdings List / Skeleton / Error / Empty */}
       {showInitialSkeleton ? (
@@ -260,12 +248,12 @@ export default function PortfolioScreen() {
       )}
 
       {/* Floating Add Stock Button */}
-      <Pressable
-        style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
+      <PressableScale
+        style={[styles.fab]} pressedStyle={styles.fabPressed}
         onPress={handleOpenAddModal}
       >
         <Text style={styles.fabText}>+ Add Stock</Text>
-      </Pressable>
+      </PressableScale>
 
       <AddHoldingModal
         visible={isAddModalVisible}

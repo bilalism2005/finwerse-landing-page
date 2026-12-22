@@ -44,6 +44,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# "Has it changed?" for the app's read endpoints: an empty 304 when the app already has this exact answer
+# (services/etag.py; the chat's streaming routes are never touched).
+from services.etag import ETagMiddleware  # noqa: E402
+app.add_middleware(ETagMiddleware)
+
 app.include_router(stocks.router)
 app.include_router(portfolio.router)
 app.include_router(health.router)

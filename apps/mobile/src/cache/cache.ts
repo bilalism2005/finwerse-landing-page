@@ -147,3 +147,26 @@ export async function currentUserId(): Promise<string | null> {
     return null;
   }
 }
+
+/**
+ * For zustand stores: show the saved copy for `key` at once (start(true)), fetch a fresh one, save it and apply it.
+ * When the fetch fails, a saved copy stays on screen (fail(err, true) should not show an error then).
+ * `key` null (e.g. signed out) = no caching, just the fetch.
+ */
+export async function loadWithCache<T>(
+  key: string | null,
+  fetcher: () => Promise<T>,
+  apply: (data: T) => void,
+  start: (hasSaved: boolean) => void,
+  fail: (err: any, hasSaved: boolean) => void,
+): Promise<void> {
+  const saved = key ? await readCache<T>(key) : null;
+  if (saved) apply(saved.data);
+  start(!!saved);
+  try {
+    const data = key ? await fetchShared(key, fetcher) : await fetcher();
+    apply(data);
+  } catch (err) {
+    fail(err, !!saved);
+  }
+}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { PressableScale } from '../components/ui/PressableScale';
 import {
   View,
   Text,
@@ -6,7 +7,6 @@ import {
   ScrollView,
   ActivityIndicator,
   TextInput,
-  TouchableOpacity,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAnalyzerStore, CustomTradeInput, ImpulseTrade } from '../src/store/analyzerStore';
@@ -166,17 +166,15 @@ export default function ImpulseScreen() {
 
       {/* Mode Switcher */}
       <View style={styles.segmentedControl}>
-        <TouchableOpacity
-          activeOpacity={0.7}
+        <PressableScale pressedStyle={{ opacity: 0.85 }}
           style={[styles.segment, activeTab === 'custom' && styles.segmentSelected]}
           onPress={() => setActiveTab('custom')}
         >
           <Text style={[styles.segmentText, activeTab === 'custom' && styles.segmentTextSelected]}>
             Add Custom Trades
           </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          activeOpacity={0.7}
+        </PressableScale>
+        <PressableScale pressedStyle={{ opacity: 0.85 }}
           style={[styles.segment, activeTab === 'portfolio' && styles.segmentSelected]}
           onPress={() => {
             setActiveTab('portfolio');
@@ -186,7 +184,7 @@ export default function ImpulseScreen() {
           <Text style={[styles.segmentText, activeTab === 'portfolio' && styles.segmentTextSelected]}>
             Portfolio Sold Trades
           </Text>
-        </TouchableOpacity>
+        </PressableScale>
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
@@ -195,10 +193,10 @@ export default function ImpulseScreen() {
           <View style={styles.formSection}>
             <View style={styles.formHeader}>
               <Text style={styles.formSectionTitle}>Trade Inputs</Text>
-              <TouchableOpacity activeOpacity={0.7} style={styles.addBtn} onPress={addTradeRow}>
+              <PressableScale pressedStyle={{ opacity: 0.85 }} style={styles.addBtn} onPress={addTradeRow}>
                 <IconSymbol name="plus.circle.fill" size={18} color={tokens.accent} />
                 <Text style={styles.addBtnText}>Add Trade</Text>
-              </TouchableOpacity>
+              </PressableScale>
             </View>
 
             {formError && <Text style={styles.formError}>{formError}</Text>}
@@ -208,15 +206,14 @@ export default function ImpulseScreen() {
                 <View style={styles.rowHeader}>
                   <Text style={styles.rowNumber}>Trade #{idx + 1}</Text>
                   {tradeRows.length > 1 && (
-                    <TouchableOpacity
-                      activeOpacity={0.7}
+                    <PressableScale pressedStyle={{ opacity: 0.85 }}
                       onPress={() => removeTradeRow(row.id)}
                       hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                       accessibilityRole="button"
                       accessibilityLabel="Remove trade row"
                     >
                       <IconSymbol name="trash" size={18} color={tokens.negative} />
-                    </TouchableOpacity>
+                    </PressableScale>
                   )}
                 </View>
 
@@ -298,7 +295,7 @@ export default function ImpulseScreen() {
               </View>
             ))}
 
-            <TouchableOpacity activeOpacity={0.85} style={styles.scanBtn} onPress={handleScanImpulse} disabled={isLoading}>
+            <PressableScale pressedStyle={{ opacity: 0.85 }} style={styles.scanBtn} onPress={handleScanImpulse} disabled={isLoading}>
               {isLoading ? (
                 <ActivityIndicator color={tokens.onAccent} />
               ) : (
@@ -307,7 +304,7 @@ export default function ImpulseScreen() {
                   <Text style={styles.scanBtnText}>Scan & Analyze Impulse</Text>
                 </>
               )}
-            </TouchableOpacity>
+            </PressableScale>
           </View>
         )}
 
@@ -328,10 +325,10 @@ export default function ImpulseScreen() {
             ))}
           </View>
         ) : showError ? (
-          <TouchableOpacity activeOpacity={0.85} style={styles.errorBox} onPress={handleRetry} accessibilityRole="button">
+          <PressableScale pressedStyle={{ opacity: 0.85 }} style={styles.errorBox} onPress={handleRetry} accessibilityRole="button">
             <Text style={styles.errorText}>{errorCopy}</Text>
             <Text style={styles.retryText}>Tap to retry</Text>
-          </TouchableOpacity>
+          </PressableScale>
         ) : (
           <View style={styles.resultsSection}>
             <View style={[styles.summaryCard, totalCost > 0 ? styles.summaryCardNegative : styles.summaryCardNeutral]}>

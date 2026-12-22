@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { currentUserId, loadWithCache } from '../cache/cache';
 import apiClient from '../api/client';
 
 export interface Article {
@@ -25,23 +26,19 @@ export const useSentimentStore = create<SentimentState>((set) => ({
   error: null,
 
   fetchMarketNews: async () => {
-    set({ isLoading: true, error: null });
-    try {
-      const response = await apiClient.get('/sentiment-feed/market');
-      set({ articles: response.data, isLoading: false });
-    } catch (err: any) {
-      set({ error: err.message || 'Failed to fetch market news', isLoading: false });
-    }
+    // Saved copy at once, fresh one behind it (UI pass 2026-12-22). Market news is the same for everyone.
+    await loadWithCache('news:market', async () => (await apiClient.get('/sentiment-feed/market')).data,
+      (articles) => set({ articles, isLoading: false }),
+      (hasSaved) => set({ isLoading: !hasSaved, error: null }),
+      (err, hasSaved) => set(hasSaved ? { isLoading: false } : { error: err.message || 'Failed to fetch market news', isLoading: false }));
   },
 
   fetchPortfolioSentiment: async () => {
-    set({ isLoading: true, error: null });
-    try {
-      const response = await apiClient.get('/sentiment-feed/portfolio');
-      set({ articles: response.data, isLoading: false });
-    } catch (err: any) {
-      set({ error: err.message || 'Failed to fetch portfolio sentiment', isLoading: false });
-    }
+    const uid = await currentUserId();
+    await loadWithCache(uid ? `news:portfolio:${uid}` : null, async () => (await apiClient.get('/sentiment-feed/portfolio')).data,
+      (articles) => set({ articles, isLoading: false }),
+      (hasSaved) => set({ isLoading: !hasSaved, error: null }),
+      (err, hasSaved) => set(hasSaved ? { isLoading: false } : { error: err.message || 'Failed to fetch portfolio sentiment', isLoading: false }));
   },
 
   searchSentiment: async (query: string) => {

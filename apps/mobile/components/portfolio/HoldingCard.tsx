@@ -1,10 +1,11 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import type { PortfolioHolding } from '@/src/store/portfolioStore';
 import type { ThemeTokens } from '@/src/theme/tokens';
 import { useThemeStore } from '@/src/store/themeStore';
 import { badgeInset, getBadgeBackground, getBadgeBorder } from '@/src/theme/score-band';
 import { withAlpha, formatRupees, formatPrice, formatCount } from './shared';
+import { PressableScale } from '@/components/ui/PressableScale';
 
 interface HoldingCardProps {
   item: PortfolioHolding;
@@ -93,25 +94,25 @@ function HoldingCardImpl({ item, tokens, onSell, onEdit, onDelete }: HoldingCard
 
       <View style={styles.cardActions}>
         {isHeld && (
-          <Pressable
-            style={({ pressed }) => [styles.actionBtn, styles.sellBtn, mode === 'light' && { backgroundColor: sellBg, ...sellBorder, ...badgeInset(sellBorder, 16, 8) }, pressed && styles.actionBtnPressed]}
+          <PressableScale
+            style={[styles.actionBtn, styles.sellBtn, mode === 'light' && { backgroundColor: sellBg, ...sellBorder, ...badgeInset(sellBorder, 16, 8) }]} pressedStyle={styles.actionBtnPressed}
             onPress={() => onSell(item)}
           >
             <Text style={styles.sellBtnText}>Mark as Sold</Text>
-          </Pressable>
+          </PressableScale>
         )}
-        <Pressable
-          style={({ pressed }) => [styles.actionBtn, pressed && styles.actionBtnPressed]}
+        <PressableScale
+          style={[styles.actionBtn]} pressedStyle={styles.actionBtnPressed}
           onPress={() => onEdit(item)}
         >
           <Text style={styles.actionBtnText}>Edit</Text>
-        </Pressable>
-        <Pressable
-          style={({ pressed }) => [styles.actionBtn, styles.deleteBtn, { backgroundColor: deleteBg, ...deleteBorder, ...badgeInset(deleteBorder, 16, 8) }, pressed && styles.actionBtnPressed]}
+        </PressableScale>
+        <PressableScale
+          style={[styles.actionBtn, styles.deleteBtn, { backgroundColor: deleteBg, ...deleteBorder, ...badgeInset(deleteBorder, 16, 8) }]} pressedStyle={styles.actionBtnPressed}
           onPress={() => onDelete(item.id, item.stock_symbol)}
         >
           <Text style={styles.deleteBtnText}>Delete</Text>
-        </Pressable>
+        </PressableScale>
       </View>
     </View>
   );

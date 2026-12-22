@@ -1,8 +1,8 @@
+import { PressableScale } from '../../components/ui/PressableScale';
 import {
   View,
   Text,
   TextInput,
-  TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -106,22 +106,22 @@ export default function LoginScreen() {
         <View style={styles.card}>
           {/* Tab toggle */}
           <View style={styles.tabRow}>
-            <TouchableOpacity
+            <PressableScale pressedStyle={{ opacity: 0.85 }}
               style={[styles.tab, tab === 'signin' && styles.tabActive]}
               onPress={() => { setTab('signin'); setError(null); }}
             >
               <Text style={[styles.tabText, tab === 'signin' && styles.tabTextActive]}>
                 Sign In
               </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
+            </PressableScale>
+            <PressableScale pressedStyle={{ opacity: 0.85 }}
               style={[styles.tab, tab === 'signup' && styles.tabActive]}
               onPress={() => { setTab('signup'); setError(null); }}
             >
               <Text style={[styles.tabText, tab === 'signup' && styles.tabTextActive]}>
                 Sign Up
               </Text>
-            </TouchableOpacity>
+            </PressableScale>
           </View>
 
           {/* Email */}
@@ -161,7 +161,7 @@ export default function LoginScreen() {
           ) : null}
 
           {/* Submit */}
-          <TouchableOpacity
+          <PressableScale pressedStyle={{ opacity: 0.85 }}
             style={[styles.btn, loading && styles.btnDisabled]}
             onPress={handleSubmit}
             disabled={loading}
@@ -172,7 +172,7 @@ export default function LoginScreen() {
                   {tab === 'signin' ? 'Sign In' : 'Create Account'}
                 </Text>
             }
-          </TouchableOpacity>
+          </PressableScale>
 
           {/* Divider */}
           <View style={styles.dividerRow}>
@@ -182,7 +182,7 @@ export default function LoginScreen() {
           </View>
 
           {/* Google */}
-          <TouchableOpacity
+          <PressableScale pressedStyle={{ opacity: 0.85 }}
             style={[styles.googleBtn, googleLoading && styles.btnDisabled]}
             onPress={handleGoogle}
             disabled={googleLoading}
@@ -196,7 +196,7 @@ export default function LoginScreen() {
                 <Text style={styles.googleText}>Continue with Google</Text>
               </>
             )}
-          </TouchableOpacity>
+          </PressableScale>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

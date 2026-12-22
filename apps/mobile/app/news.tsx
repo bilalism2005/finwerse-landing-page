@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
+import { PressableScale } from '../components/ui/PressableScale';
 import {
   View,
   Text,
   StyleSheet,
   FlatList,
   TextInput,
-  TouchableOpacity,
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -117,10 +117,9 @@ export default function SentimentFeedScreen() {
       : 'Recent';
 
     return (
-      <TouchableOpacity
+      <PressableScale pressedStyle={{ opacity: 0.85 }}
         style={styles.articleRow}
         onPress={() => router.push(`/article/${item.id}`)}
-        activeOpacity={0.7}
       >
         <View style={styles.cardHeader}>
           <View style={styles.symbolBadge}>
@@ -161,7 +160,7 @@ export default function SentimentFeedScreen() {
           </Text>
           <Text style={styles.dateText}>{dateStr}</Text>
         </View>
-      </TouchableOpacity>
+      </PressableScale>
     );
   };
 
@@ -178,7 +177,7 @@ export default function SentimentFeedScreen() {
 
       {/* Mode switcher */}
       <View style={styles.segmentedControl}>
-        <TouchableOpacity
+        <PressableScale pressedStyle={{ opacity: 0.85 }}
           style={[styles.segment, activeTab === 'all' && styles.segmentSelected]}
           onPress={() => {
             setActiveTab('all');
@@ -188,8 +187,8 @@ export default function SentimentFeedScreen() {
           <Text style={[styles.segmentText, activeTab === 'all' && styles.segmentTextSelected]}>
             All Market News
           </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
+        </PressableScale>
+        <PressableScale pressedStyle={{ opacity: 0.85 }}
           style={[styles.segment, activeTab === 'portfolio' && styles.segmentSelected]}
           onPress={() => {
             setActiveTab('portfolio');
@@ -199,7 +198,7 @@ export default function SentimentFeedScreen() {
           <Text style={[styles.segmentText, activeTab === 'portfolio' && styles.segmentTextSelected]}>
             My Portfolio News
           </Text>
-        </TouchableOpacity>
+        </PressableScale>
       </View>
 
       {/* Search field */}
@@ -217,7 +216,7 @@ export default function SentimentFeedScreen() {
           autoCorrect={false}
         />
         {searchQuery.length > 0 && (
-          <TouchableOpacity
+          <PressableScale pressedStyle={{ opacity: 0.85 }}
             onPress={clearSearch}
             style={styles.clearBtn}
             hitSlop={6}
@@ -225,7 +224,7 @@ export default function SentimentFeedScreen() {
             accessibilityLabel="Clear search"
           >
             <IconSymbol name="xmark.circle.fill" size={18} color={tokens.textTertiary} />
-          </TouchableOpacity>
+          </PressableScale>
         )}
       </View>
 
@@ -248,10 +247,10 @@ export default function SentimentFeedScreen() {
         </View>
       ) : showError ? (
         <View style={styles.listContent}>
-          <TouchableOpacity style={styles.errorBox} onPress={reload}>
+          <PressableScale pressedStyle={{ opacity: 0.85 }} style={styles.errorBox} onPress={reload}>
             <Text style={styles.errorText}>Couldn't load the news feed. Please try again.</Text>
             <Text style={styles.retryText}>Tap to Retry</Text>
-          </TouchableOpacity>
+          </PressableScale>
         </View>
       ) : (
         <FlatList

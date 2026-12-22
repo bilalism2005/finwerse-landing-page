@@ -24,7 +24,11 @@ export interface ChatApi {
   putConsent: (b: { accept_notice_version?: string; improvement_consent?: boolean }) => Promise<ConsentState>;
 }
 
-export interface StoreDeps { api: ChatApi; stream: StreamDeps; streamOpts?: StreamOptions }
+/** The last chat as the server sent it, saved on the phone so Ask AI opens instantly (UI pass 2026-12-22). */
+export interface ChatSnapshot { consent: ConsentState; threads: ThreadSummary[]; thread: ThreadDetail | null }
+export interface ChatSnapshotStore { load: () => Promise<ChatSnapshot | null>; save: (s: ChatSnapshot) => void }
+
+export interface StoreDeps { api: ChatApi; stream: StreamDeps; streamOpts?: StreamOptions; snapshot?: ChatSnapshotStore }
 
 export interface UiMessage {
   id: string;
@@ -80,7 +84,7 @@ export interface ChatV2State {
   reinit: () => Promise<void>;
   loadConsent: () => Promise<boolean>;
   loadThreads: () => Promise<void>;
-  openThread: (id: string) => Promise<void>;
+  openThread: (id: string, opts?: { quiet?: boolean }) => Promise<void>;
   newChat: () => void;
   sendMessage: (text: string) => Promise<void>;
   tapChip: (messageId: string, chipId: string) => Promise<void>;
@@ -316,6 +320,22 @@ export function createChatV2Store(deps: StoreDeps) {
       init: async () => {
         if (get().initialized) return;
         set({ initialized: true, loading: true, initFailed: false });
+        // The last saved chat shows at once (only when its privacy notice is still the current one); the network
+        // calls below then refresh it quietly, without a loading spinner over the saved messages.
+        let shownSaved = false;
+        try {
+          const snap = deps.snapshot ? await deps.snapshot.load() : null;
+          if (snap && snap.consent.notice_version_accepted === snap.consent.current_notice_version
+              && get().messages.length === 0 && !get().threadId) {
+            set({
+              consent: snap.consent, consentLoaded: true, noticeRequired: false, threads: snap.threads,
+              threadId: snap.thread?.id ?? null, messages: snap.thread ? mapServerMessages(snap.thread) : [], loading: false,
+            });
+            shownSaved = true;
+          }
+        } catch {
+          // nothing saved, or unreadable: load normally
+        }
         try {
           const consent = await api.getConsent();
           set({
@@ -326,12 +346,17 @@ export function createChatV2Store(deps: StoreDeps) {
           // Not initialised: the next init() / reinit() runs again.
           const f = failureFromAxios(err);
           const off = f.code === 'unavailable' || f.code === 'not_configured';
+          if (shownSaved) { set({ loading: false }); return; }   // offline: keep the saved chat on screen
           set({ initialized: false, loading: false, unavailable: off, initFailed: !off, error: off ? null : toError(f) });
           return;
         }
         await get().loadThreads();
         const first = get().threads[0];
-        if (first && get().messages.length === 0 && !get().streaming && !get().threadId) {
+        if (shownSaved) {
+          // refresh the chat that is showing (or the newest one) without a spinner
+          const id = get().threadId ?? first?.id;
+          if (id && !get().streaming) await get().openThread(id, { quiet: true });
+        } else if (first && get().messages.length === 0 && !get().streaming && !get().threadId) {
           await get().openThread(first.id);
         }
         set({ loading: false });
@@ -359,17 +384,22 @@ export function createChatV2Store(deps: StoreDeps) {
         }
       },
 
-      openThread: async (id) => {
-        controller?.abort();
-        runSeq++;
-        set({ loading: true, error: null });
+      openThread: async (id, opts) => {
+        const quiet = !!opts?.quiet;
+        if (!quiet) { controller?.abort(); runSeq++; }
+        const seq = runSeq;
+        if (!quiet) set({ loading: true, error: null });
         try {
           const d = await api.getThread(id);
+          // a quiet refresh never replaces a chat the user has since changed (sent a message, switched chats)
+          if (quiet && (seq !== runSeq || get().streaming || (get().threadId && get().threadId !== d.id))) return;
           set({ threadId: d.id, messages: mapServerMessages(d), streaming: false, statusLine: null });
+          const c = get().consent;
+          if (c && deps.snapshot) deps.snapshot.save({ consent: c, threads: get().threads, thread: d });
         } catch (err) {
-          set({ error: toError(failureFromAxios(err, { hasThread: true })) });
+          if (!quiet) set({ error: toError(failureFromAxios(err, { hasThread: true })) });
         } finally {
-          set({ loading: false });
+          if (!quiet) set({ loading: false });
         }
       },
 

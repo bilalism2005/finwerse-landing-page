@@ -57,7 +57,11 @@ def get_top_stocks(
 
     if liquid:
         listed = liquid_symbols(db, [row[0] for row in stocks])
-        stocks = [row for row in stocks if row[0] in listed][:wanted]
+        # The home list shows company stocks only (owner 2026-12-22): ETFs such as LIQUIDBEES are left out.
+        etfs = {r[0] for r in db.query(models.SymbolMapping.stock_symbol).filter(
+            models.SymbolMapping.stock_symbol.in_([row[0] for row in stocks]),
+            models.SymbolMapping.instrument_type == "etf").all()}
+        stocks = [row for row in stocks if row[0] in listed and row[0] not in etfs][:wanted]
 
     return [{
         "symbol": row[0],

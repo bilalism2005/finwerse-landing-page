@@ -26,7 +26,7 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 ### `GET /stocks/top`
 **Purpose:** Ranked list of stocks by a given score/timeframe — backs the Discover screen.
 
-`liquid=true` (default false; the mobile home screen sends it) leaves out thinly traded stocks, the same rule as the chat's ranked list (`services/liquidity.py`, owner decision 2026-12-21). Search's full score map does not send it.
+`liquid=true` (default false; the mobile home screen sends it) leaves out thinly traded stocks, the same rule as the chat's ranked list (`services/liquidity.py`, owner decision 2026-12-21). Search's full score map does not send it. **ETFs are left out too** (owner 2026-12-22: the home list shows company stocks only; `symbol_mapping.instrument_type = 'etf'`). The chat's ranked list is unchanged.
 **Query params:** `score_type` (`overall`\|`technical`\|`safety`\|`sentiment`, required), `timeframe` (`short`\|`medium`\|`long`, required), `limit` (default 10)
 **Response:** `[{"symbol": str, "score": float, "sector": str}]`
 **Error cases:** `400` invalid score_type/timeframe combination.
@@ -316,3 +316,5 @@ Design: `spec/agent.md` section 15; behaviour: `spec/capabilities/ask-ai-chatbot
 | `CHAT_DAILY_AI_BUDGET_USD`, `CHAT_COST_PER_1K_IN_USD`, `CHAT_COST_PER_1K_OUT_USD` | settings | daily AI budget (placeholder 0.50) and the cost price table (not yet filled) |
 | `CHAT_TEXT_RETENTION_MONTHS`, `CHAT_ACTION_RETENTION_MONTHS`, `CHAT_CHECKPOINT_RETENTION_DAYS`, `CHAT_QUEUE_PRUNE_DAYS` | settings | retention periods (`ask-ai-query-log.md` Q1); the cleanup jobs are not yet wired into the daily job |
 | `CHAT_TRUSTED_PROXY_HOPS` | setting | how many proxy hops are trusted when reading the client address for the per-IP limit |
+
+**ETag on read endpoints (2026-12-22):** GET `/stocks/top`, `/stocks/search`, `/portfolio/health`, `/portfolio/holdings`, `/alerts`, `/sentiment-feed/*`, `/analyzer/impulse` carry a weak `ETag` (hash of the JSON body) and `Cache-Control: private, no-cache`; a matching `If-None-Match` gets an empty `304`. `/chat/*` and `/stocks/search-index` (own ETag) are untouched (`services/etag.py`, `verify_etag.py`).
