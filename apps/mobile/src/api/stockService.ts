@@ -178,3 +178,20 @@ export async function getStockDetailAll(symbol: string): Promise<StockScoresAll>
   tfs.forEach((tf, i) => { out[tf] = { ...parts[i].data, overall: num(parts[i].data?.overall) }; });
   return out;
 }
+
+export interface StockProbability {
+  symbol: string;
+  score_date: string;
+  timeframes: import('../probability/lines').ProbabilityRow[];
+}
+
+/** The new probability scores (rule 62), or null when the stock has none yet (404). */
+export async function getStockProbability(symbol: string): Promise<StockProbability | null> {
+  try {
+    const res = await apiClient.get(`/stocks/${symbol.toUpperCase()}/probability`);
+    return res.data as StockProbability;
+  } catch (e: any) {
+    if (e?.response?.status === 404) return null;
+    throw e;
+  }
+}

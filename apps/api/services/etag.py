@@ -12,7 +12,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
-ETAG_PATH_PREFIXES = ("/stocks/top", "/stocks/search", "/portfolio/health", "/portfolio/holdings", "/alerts",
+ETAG_PATH_PREFIXES = ("/stocks/", "/portfolio/health", "/portfolio/holdings", "/alerts",
                       "/sentiment-feed", "/analyzer/impulse")
 SKIP_PREFIXES = ("/chat", "/stocks/search-index")
 MAX_BODY = 2_000_000

@@ -4,7 +4,7 @@ import logging
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from sqlalchemy import cast, Float, or_, case
+from sqlalchemy import cast, Float, or_, case, func
 from sqlalchemy.orm import Session
 from database import get_db
 import models
@@ -182,6 +182,29 @@ def get_search_index(request: Request, db: Session = Depends(get_db)):
     if _etag_matches(request.headers.get("if-none-match", ""), cache["etag"]):
         return Response(status_code=304, headers=headers)
     return Response(content=cache["body"], media_type="application/json", headers=headers)
+
+PROB_FIELDS = ("timeframe", "horizon_days", "model_score", "score_fifth", "beats_most", "nifty_fifth", "beat_nifty",
+               "beat_nifty_avg", "went_up", "went_up_big", "fell_big", "usual_move_pct", "usual_loss_pct", "confidence",
+               "shadow", "limited_history", "model_version")
+
+
+@router.get("/{symbol}/probability")
+def get_stock_probability(symbol: str, db: Session = Depends(get_db)):
+    """The stock's latest stored probability rows, one per timeframe (spec/capabilities/probability-scores.md rule 62).
+    A plain read of the daily batch's table; nothing is computed here. 404 when the stock has no rows yet."""
+    T = models.StockProbabilityDaily
+    sym = symbol.upper()
+    latest = db.query(func.max(T.score_date)).filter(T.stock_symbol == sym).scalar()
+    if latest is None:
+        raise HTTPException(status_code=404, detail="No probability scores for this stock yet")
+    rows = db.query(T).filter(T.stock_symbol == sym, T.score_date == latest).all()
+    order = {"short": 0, "medium": 1, "long": 2}
+    return {
+        "symbol": sym,
+        "score_date": latest.isoformat(),
+        "timeframes": [{f: getattr(r, f) for f in PROB_FIELDS} for r in sorted(rows, key=lambda r: order.get(r.timeframe, 9))],
+    }
+
 
 @router.get("/{symbol}/score")
 def get_stock_score(

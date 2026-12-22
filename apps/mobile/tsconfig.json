@@ -20,7 +20,8 @@
     "ios",
     "src/search/*.test.ts",
     "src/search/*.bench.ts",
-    "src/chat/*.test.ts"
+    "src/chat/*.test.ts",
+    "src/probability/*.test.ts"
   ],
   "include": [
     "**/*.ts",

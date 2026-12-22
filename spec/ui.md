@@ -852,6 +852,15 @@ Auth group (`(auth)/login` — **added to the redesign 2026-08-25**, full spec b
 - [ ] All 3 rows (Alerts, Impulse Analyzer, Market News) are present and each navigates to its corresponding existing, unmodified screen.
 - [ ] Row visuals use only Design System tokens (no ad hoc colors/sizes).
 
+## Stock detail: the new probability card (2026-12-22, probability-scores.md rule 62; owner: test on staging, keep every current score)
+Under "Why this score?", for the selected timeframe, `components/stock/ProbabilityCard.tsx` reads `GET /stocks/{symbol}/probability` (cached 30 min) and shows, in the words of `src/probability/lines.ts` (tested, `npm run test:probability`):
+- a "NEW · LIVE TRIAL" tag; "What happened next in past cases like this: the next 2 weeks / 1.5 months / 6 months"; "Score place today: the top fifth of all stocks" (fifths in words);
+- "Did better than most stocks: N times in 100";
+- "Against the Nifty 50: <fifth>", with, at Short and Medium only, "Stocks ranked here beat the Nifty 50 about N times in 100. The average stock did it M times.";
+- Short and Medium only, whichever is more likely (never both; an even 50 shows the rise): "Went up: N times in 100" with "Went up by more than X% (its usual move in this time): N times in 100", or "Went down: 100-N times in 100" with "Fell by more than X%…"; both add "When it fell, the usual loss was about Y%.";
+- the note "Live trial: these numbers come from similar past cases and are being checked on new days. Confidence: Low for now." (plus the limited-history note when set), "Not a recommendation." and the date.
+The card is hidden when the stock has no rows. Wording sign-off (ask-ai-chatbot.md C10) is done by the owner on staging.
+
 ## Motion and caching (mobile, 2026-12-22, owner: "smooth, lively, professional; snappy and instant")
 Built from Emil Kowalski's animate-expo / improve-animations rules (`research/mobile-ui-audit-2026-12-22.md`). Motion runs on the UI thread (Reanimated), uses transform and opacity only, stays under 300 ms, and is reduced under the system Reduce Motion setting.
 - **Segmented switches** (Short / Medium / Long on Home, Stock, Health): the highlight slides, 220 ms strong ease-in-out (`components/ui/SegmentedControl.tsx`).

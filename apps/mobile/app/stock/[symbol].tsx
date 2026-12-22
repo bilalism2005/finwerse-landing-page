@@ -8,6 +8,7 @@ import { getStockDetailAll } from '../../src/api/stockService';
 import { useCached, MINUTE } from '../../src/cache/cache';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { AnimatedBar } from '../../components/ui/AnimatedBar';
+import { ProbabilityCard } from '../../components/stock/ProbabilityCard';
 import { IconSymbol } from '../../components/ui/IconSymbol';
 import { useThemeStore, useThemeTokens } from '../../src/store/themeStore';
 import type { ThemeTokens } from '../../src/theme/tokens';
@@ -211,6 +212,9 @@ export default function StockDetailScreen() {
           </View>
         </Animated.View>
       )}
+
+      {/* The new probability scores (rule 62): an extra card during the live trial; every current score stays */}
+      {upper ? <ProbabilityCard symbol={upper} timeframe={timeframe} tokens={tokens} /> : null}
     </ScrollView>
     </SafeAreaView>
   );
