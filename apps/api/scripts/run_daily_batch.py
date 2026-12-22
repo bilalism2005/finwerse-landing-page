@@ -59,7 +59,11 @@ def run():
         adjustment.finish()
         # LAST in the loop and before alerts.
         snapshot = run_score_snapshot_stage(db, run_date, new_batch_run_id(), processor=processor)
-        stages_failed = [name for name, outcome in (("NIFTY_SYNC_FAILED", nifty), ("SCORE_SNAPSHOT_FAILED", snapshot))
+        # Probability scores (spec/capabilities/probability-scores.md rule 63): after the candles are stored. Never raises.
+        from services.probability_scoring import run_probability_stage
+        probability = run_probability_stage(db)
+        stages_failed = [name for name, outcome in (("NIFTY_SYNC_FAILED", nifty), ("SCORE_SNAPSHOT_FAILED", snapshot),
+                                                    ("PROBABILITY_SCORES_FAILED", probability))
                          if outcome.failed]
         
         # 3. Run Alerts Processor immediately after scores are updated

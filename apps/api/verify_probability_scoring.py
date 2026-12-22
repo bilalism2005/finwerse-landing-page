@@ -93,6 +93,14 @@ check("Long shows no went-up and no beat-Nifty number, only ranks and beats-most
 check("halves round up (46.5 shows as 47, 50.5 as 51)", ps.half_up(46.5) == 47 and ps.half_up(50.5) == 51 and ps.half_up(43.3) == 43)
 check("every row is Low and marked as the live trial (shadow)", all(r["confidence"] == "low" and r["shadow"] for r in rows))
 
+# ---- A2b. both batch entry points run the stage (staging runs the single job, scripts.run_daily_batch)
+here = os.path.dirname(os.path.abspath(__file__))
+for script in ("run_daily_batch.py", "run_batch_prices_technical.py"):
+    with open(os.path.join(here, "scripts", script), encoding="utf-8") as fh:
+        src = fh.read()
+    check(f"{script} runs the probability stage and fails the run visibly if it fails",
+          "run_probability_stage(db)" in src and "PROBABILITY_SCORES_FAILED" in src)
+
 # ---- A3. the live check: summary and report (outcome columns never overwrite the stored numbers)
 from services import probability_check as pc  # noqa: E402
 fake = pd.DataFrame({"timeframe": "short", "score_date": pd.Timestamp("2026-01-05"), "score_fifth": [1, 1, 5, 5], "nifty_fifth": [1, 1, 5, 5],
