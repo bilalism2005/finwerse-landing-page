@@ -74,9 +74,14 @@ def fifth_of(p: np.ndarray) -> np.ndarray:
     return np.minimum((pct * 5).astype(int), 4) + 1
 
 
+def half_up(x: float) -> int:
+    """46.5 -> 47 (Python's round() would give 46: halves go to the even number)."""
+    return int(np.floor(float(x) + 0.5))
+
+
 def _pick(table: list, fifth: int):
     v = table[fifth - 1] if table is not None else None
-    return None if v is None else int(round(float(v)))
+    return None if v is None else half_up(v)
 
 
 def build_rows(cases: pd.DataFrame, models: Dict[str, dict], pinned: dict, on: date) -> List[dict]:
@@ -101,7 +106,7 @@ def build_rows(cases: pd.DataFrame, models: Dict[str, dict], pinned: dict, on: d
                 "beats_most": _pick(L["beats_most_by_fifth"], fm),
                 "nifty_fifth": fb,
                 "beat_nifty": _pick(LB["beat_nifty_by_fifth"], fb) if show_nifty_n else None,
-                "beat_nifty_avg": int(round(LB["beat_nifty_all"])) if show_nifty_n else None,
+                "beat_nifty_avg": half_up(LB["beat_nifty_all"]) if show_nifty_n else None,
                 "went_up": _pick(L["went_up_by_fifth"], fm) if show_up else None,
                 "went_up_big": _pick(L["up_usual_by_fifth"], fm) if show_up else None,
                 "fell_big": _pick(L["down_usual_by_fifth"], fm) if show_up else None,

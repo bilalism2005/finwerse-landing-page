@@ -90,6 +90,7 @@ check("the top-scored stock shows the top fifth's numbers", top["score_fifth"] =
       and top["went_up_big"] == 19 and top["usual_loss_pct"] == 3.5 and top["usual_move_pct"] == 8.0)
 check("Long shows no went-up and no beat-Nifty number, only ranks and beats-most",
       all(r["went_up"] is None and r["beat_nifty"] is None and r["beats_most"] is not None and r["nifty_fifth"] in (1, 2, 3, 4, 5) for r in by["long"]))
+check("halves round up (46.5 shows as 47, 50.5 as 51)", ps.half_up(46.5) == 47 and ps.half_up(50.5) == 51 and ps.half_up(43.3) == 43)
 check("every row is Low and marked as the live trial (shadow)", all(r["confidence"] == "low" and r["shadow"] for r in rows))
 
 # ---- B. real data (optional): the stage's own chunked path, from full history, against the training table
