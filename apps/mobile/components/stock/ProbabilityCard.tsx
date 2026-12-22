@@ -7,7 +7,7 @@
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
 import { getStockProbability } from '../../src/api/stockService';
-import { useCached, MINUTE } from '../../src/cache/cache';
+import { useCached } from '../../src/cache/cache';
 import { visualFor } from '../../src/probability/lines';
 import type { VisualStat } from '../../src/probability/lines';
 import { formatAsOf } from '../../src/chat/format';
@@ -16,7 +16,10 @@ import type { ThemeTokens } from '../../src/theme/tokens';
 import { AnimatedBar } from '../ui/AnimatedBar';
 
 export function ProbabilityCard({ symbol, timeframe, tokens }: { symbol: string; timeframe: 'short' | 'medium' | 'long'; tokens: ThemeTokens }) {
-  const q = useCached(`prob:${symbol.toUpperCase()}`, () => getStockProbability(symbol), 30 * MINUTE);
+  // Shown at once from the saved copy, and checked with the server on every open (a cheap 304 when unchanged), so a new
+  // day's numbers appear as soon as they exist. The key carries the row layout version: an app update never shows a copy
+  // saved in an older layout (owner 2026-12-23: the card kept showing yesterday's rows after an update).
+  const q = useCached(`prob:v4:${symbol.toUpperCase()}`, () => getStockProbability(symbol), 0);
   const row = q.data?.timeframes.find((t) => t.timeframe === timeframe);
   if (!row) return null;                       // no rows yet for this stock, or still loading: the card is simply not shown
   const v = visualFor(row, q.data?.score_date ? formatAsOf(q.data.score_date) : null);

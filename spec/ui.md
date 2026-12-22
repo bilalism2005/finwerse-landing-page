@@ -853,7 +853,7 @@ Auth group (`(auth)/login` — **added to the redesign 2026-08-25**, full spec b
 - [ ] Row visuals use only Design System tokens (no ad hoc colors/sizes).
 
 ## Stock detail: the new probability card (2026-12-22, probability-scores.md rule 62; owner: test on staging, keep every current score)
-Under "Why this score?", for the selected timeframe, `components/stock/ProbabilityCard.tsx` reads `GET /stocks/{symbol}/probability` (cached 30 min) and shows, in the words of `src/probability/lines.ts` (tested, `npm run test:probability`):
+Under "Why this score?", for the selected timeframe, `components/stock/ProbabilityCard.tsx` reads `GET /stocks/{symbol}/probability` (shown from the saved copy at once and re-checked with the server on every open, a 304 when unchanged; saved under a layout-versioned key, 2026-12-23) and shows, in the words of `src/probability/lines.ts` (tested, `npm run test:probability`):
 - a "NEW · LIVE TRIAL" tag; "What happened next in past cases like this: the next 2 weeks / 1.5 months / 6 months"; "Score place today: the top fifth of all stocks" (fifths in words);
 - "Did better than most stocks: N times in 100";
 - "Against the Nifty 50: <fifth>", with, at Short and Medium only, "Stocks ranked here beat the Nifty 50 about N times in 100. The average stock did it M times.";
