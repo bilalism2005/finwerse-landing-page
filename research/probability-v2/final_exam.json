@@ -1,0 +1,2771 @@
+{
+ "lock": "2022-01-01",
+ "until": "2026-12-23",
+ "rebuild_check": {
+  "180c236267b0fa87": {
+   "training_cases_frozen": 267884,
+   "rebuilt": 267884
+  },
+  "d7f49fc14b33a3c2": {
+   "training_cases_frozen": 259535,
+   "rebuilt": 259535
+  },
+  "6172499df9ec0a67": {
+   "training_cases_frozen": 239609,
+   "rebuilt": 239609
+  },
+  "da69e340a06ad6c8": {
+   "training_cases_frozen": 267884,
+   "rebuilt": 267884
+  },
+  "82c8598b4bd8163e": {
+   "training_cases_frozen": 259535,
+   "rebuilt": 259535
+  },
+  "52e1857e7e6794cc": {
+   "training_cases_frozen": 239609,
+   "rebuilt": 239609
+  },
+  "b3182be90d33b10e": {
+   "training_cases_frozen": 267884,
+   "rebuilt": 267884
+  },
+  "fde05ab1ebe73b64": {
+   "training_cases_frozen": 259535,
+   "rebuilt": 259535
+  }
+ },
+ "results": {
+  "180c236267b0fa87": {
+   "cases": 268829,
+   "independent_cases": 89503,
+   "signal_dates": [
+    "2022-01-07",
+    "2026-11-26"
+   ],
+   "measure": {
+    "cases": 268829,
+    "base_pct": 50.0,
+    "top_fifth_pct": 55.3,
+    "same_day_pts": 5.14,
+    "same_day_ci": [
+     3.5,
+     6.8
+    ],
+    "extra_return_pct": 0.55,
+    "extra_return_ci": [
+     0.29,
+     0.82
+    ],
+    "logloss_gain_pct": 0.53,
+    "accuracy_pct": 53.3,
+    "by_year_pts": {
+     "2022": 3.5,
+     "2023": 3.8,
+     "2024": 6.0,
+     "2025": 5.9,
+     "2026": 6.7
+    },
+    "too_good": false,
+    "guess_accuracy_pct": 50.0,
+    "calibration_gap_pts": 0.7
+   },
+   "rank_ic": {
+    "ic": 0.0919,
+    "ic_t": 7.96,
+    "ic_positive_years": 5,
+    "years": 5,
+    "top_minus_bottom_pct": 1.37,
+    "ic_by_year": {
+     "2022": 0.074,
+     "2023": 0.067,
+     "2024": 0.102,
+     "2025": 0.107,
+     "2026": 0.11
+    }
+   },
+   "ic_interval": [
+    0.0703,
+    0.1155
+   ],
+   "auc": 0.5487,
+   "fifths_pct": [
+    43.2,
+    47.9,
+    51.0,
+    52.5,
+    55.2
+   ],
+   "mark4": {
+    "years": {
+     "dev_2015": {
+      "logloss_gain_pct": 0.15,
+      "same_day_pts": 4.31,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2016": {
+      "logloss_gain_pct": -0.25,
+      "same_day_pts": 3.84,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2017": {
+      "logloss_gain_pct": -0.05,
+      "same_day_pts": 3.08,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2018": {
+      "logloss_gain_pct": 1.1,
+      "same_day_pts": 8.25,
+      "mark1": true,
+      "mark3": true
+     },
+     "dev_2019": {
+      "logloss_gain_pct": 1.38,
+      "same_day_pts": 10.53,
+      "mark1": true,
+      "mark3": true
+     },
+     "dev_2020": {
+      "logloss_gain_pct": 0.57,
+      "same_day_pts": 6.59,
+      "mark1": true,
+      "mark3": true
+     },
+     "dev_2021": {
+      "logloss_gain_pct": -0.16,
+      "same_day_pts": 2.61,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2022": {
+      "logloss_gain_pct": 0.37,
+      "same_day_pts": 3.49,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2023": {
+      "logloss_gain_pct": 0.22,
+      "same_day_pts": 3.8,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2024": {
+      "logloss_gain_pct": 0.63,
+      "same_day_pts": 5.99,
+      "mark1": true,
+      "mark3": true
+     },
+     "exam_2025": {
+      "logloss_gain_pct": 0.62,
+      "same_day_pts": 5.86,
+      "mark1": true,
+      "mark3": true
+     },
+     "exam_2026": {
+      "logloss_gain_pct": 0.71,
+      "same_day_pts": 6.66,
+      "mark1": true,
+      "mark3": true
+     }
+    },
+    "conditions": {
+     "down_high_vol": {
+      "logloss_gain_pct": 0.42,
+      "same_day_pts": 4.17,
+      "mark1": false,
+      "mark3": false
+     },
+     "down_low_vol": {
+      "logloss_gain_pct": 0.46,
+      "same_day_pts": 5.31,
+      "mark1": false,
+      "mark3": true
+     },
+     "up_high_vol": {
+      "logloss_gain_pct": -0.07,
+      "same_day_pts": 1.96,
+      "mark1": false,
+      "mark3": false
+     },
+     "up_low_vol": {
+      "logloss_gain_pct": 0.76,
+      "same_day_pts": 6.21,
+      "mark1": true,
+      "mark3": true
+     }
+    },
+    "year_share_held": 0.5,
+    "conditions_held": 1
+   },
+   "mark5": {
+    "ic_t": 7.96,
+    "bar": 2.5,
+    "candidates_examined": 8,
+    "development_tries": 231
+   },
+   "edge": {
+    "edge_pp": 2.91,
+    "by_condition": {
+     "bearish": {
+      "right_pct": 54.0,
+      "guess_pct": 50.1,
+      "edge_pp": 3.9,
+      "cases": 83919
+     },
+     "bullish": {
+      "right_pct": 52.9,
+      "guess_pct": 50.5,
+      "edge_pp": 2.5,
+      "cases": 82547
+     },
+     "sideways": {
+      "right_pct": 52.9,
+      "guess_pct": 50.5,
+      "edge_pp": 2.4,
+      "cases": 102363
+     }
+    }
+   },
+   "marks": {
+    "1_logloss": true,
+    "2_order": true,
+    "3_top_fifth": true,
+    "4_years_conditions": false,
+    "5_tries": true,
+    "6_leakage": true
+   },
+   "all_marks_pass": false,
+   "exam_label": "medium",
+   "label_note": "shown capped at Low until the live trial ends without a fail (rule 43)",
+   "shown_lines": {
+    "rise": {
+     "accuracy_pct": 51.6,
+     "calibration_gap_pts": 2.7,
+     "cases": 268829,
+     "brier": 0.2497,
+     "plain_guess_pct": 51.3,
+     "year_error_pts": 5.4,
+     "by_year": {
+      "2022": {
+       "said": 51.6,
+       "happened": 47.6
+      },
+      "2023": {
+       "said": 51.0,
+       "happened": 58.5
+      },
+      "2024": {
+       "said": 51.8,
+       "happened": 48.8
+      },
+      "2025": {
+       "said": 51.9,
+       "happened": 43.7
+      },
+      "2026": {
+       "said": 50.6,
+       "happened": 46.2
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "fall": {
+     "accuracy_pct": 51.6,
+     "calibration_gap_pts": 2.8,
+     "cases": 268829,
+     "brier": 0.2498,
+     "plain_guess_pct": 51.2,
+     "year_error_pts": 5.5,
+     "by_year": {
+      "2022": {
+       "said": 48.2,
+       "happened": 52.2
+      },
+      "2023": {
+       "said": 48.8,
+       "happened": 41.3
+      },
+      "2024": {
+       "said": 48.0,
+       "happened": 51.1
+      },
+      "2025": {
+       "said": 47.9,
+       "happened": 56.2
+      },
+      "2026": {
+       "said": 49.3,
+       "happened": 53.7
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "beat": {
+     "accuracy_pct": 56.4,
+     "calibration_gap_pts": 1.8,
+     "cases": 268829,
+     "brier": 0.245,
+     "plain_guess_pct": 56.4,
+     "year_error_pts": 2.8,
+     "by_year": {
+      "2022": {
+       "said": 43.8,
+       "happened": 43.4
+      },
+      "2023": {
+       "said": 43.7,
+       "happened": 49.1
+      },
+      "2024": {
+       "said": 44.5,
+       "happened": 44.4
+      },
+      "2025": {
+       "said": 44.7,
+       "happened": 37.6
+      },
+      "2026": {
+       "said": 43.6,
+       "happened": 44.5
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "xs": {
+     "accuracy_pct": 53.4,
+     "calibration_gap_pts": 0.5,
+     "cases": 268829,
+     "brier": 0.2482,
+     "plain_guess_pct": 50.0,
+     "year_error_pts": 0.0,
+     "by_year": {
+      "2022": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2023": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2024": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2025": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2026": {
+       "said": 50.0,
+       "happened": 50.0
+      }
+     },
+     "method": "definition B (rule 58)"
+    }
+   },
+   "spec_hash": "180c236267b0fa87",
+   "role": "xs15",
+   "primary": true,
+   "label": "xs",
+   "horizon": 15,
+   "split": "",
+   "base_rate_pct": 49.9
+  },
+  "d7f49fc14b33a3c2": {
+   "cases": 257018,
+   "independent_cases": 21904,
+   "signal_dates": [
+    "2022-01-07",
+    "2026-09-21"
+   ],
+   "measure": {
+    "cases": 257018,
+    "base_pct": 50.0,
+    "top_fifth_pct": 55.5,
+    "same_day_pts": 5.36,
+    "same_day_ci": [
+     3.41,
+     7.72
+    ],
+    "extra_return_pct": 1.37,
+    "extra_return_ci": [
+     0.67,
+     2.26
+    ],
+    "logloss_gain_pct": 0.46,
+    "accuracy_pct": 53.5,
+    "by_year_pts": {
+     "2022": 4.0,
+     "2023": 1.9,
+     "2024": 7.3,
+     "2025": 8.9,
+     "2026": 4.3
+    },
+    "too_good": false,
+    "guess_accuracy_pct": 50.0,
+    "calibration_gap_pts": 1.2
+   },
+   "rank_ic": {
+    "ic": 0.0941,
+    "ic_t": 4.64,
+    "ic_positive_years": 5,
+    "years": 5,
+    "top_minus_bottom_pct": 3.22,
+    "ic_by_year": {
+     "2022": 0.084,
+     "2023": 0.029,
+     "2024": 0.128,
+     "2025": 0.151,
+     "2026": 0.071
+    }
+   },
+   "ic_interval": [
+    0.0662,
+    0.126
+   ],
+   "auc": 0.5491,
+   "fifths_pct": [
+    43.6,
+    47.4,
+    50.4,
+    52.9,
+    55.6
+   ],
+   "mark4": {
+    "years": {
+     "dev_2015": {
+      "logloss_gain_pct": 0.97,
+      "same_day_pts": 6.47,
+      "mark1": true,
+      "mark3": true
+     },
+     "dev_2016": {
+      "logloss_gain_pct": -1.11,
+      "same_day_pts": 0.81,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2017": {
+      "logloss_gain_pct": 0.02,
+      "same_day_pts": 5.79,
+      "mark1": false,
+      "mark3": true
+     },
+     "dev_2018": {
+      "logloss_gain_pct": 0.88,
+      "same_day_pts": 7.25,
+      "mark1": true,
+      "mark3": true
+     },
+     "dev_2019": {
+      "logloss_gain_pct": 2.28,
+      "same_day_pts": 11.99,
+      "mark1": true,
+      "mark3": true
+     },
+     "dev_2020": {
+      "logloss_gain_pct": -0.67,
+      "same_day_pts": 2.21,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2021": {
+      "logloss_gain_pct": -1.04,
+      "same_day_pts": 3.09,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2022": {
+      "logloss_gain_pct": 0.55,
+      "same_day_pts": 4.0,
+      "mark1": true,
+      "mark3": false
+     },
+     "exam_2023": {
+      "logloss_gain_pct": -0.55,
+      "same_day_pts": 1.85,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2024": {
+      "logloss_gain_pct": 0.94,
+      "same_day_pts": 7.32,
+      "mark1": true,
+      "mark3": true
+     },
+     "exam_2025": {
+      "logloss_gain_pct": 1.22,
+      "same_day_pts": 8.94,
+      "mark1": true,
+      "mark3": true
+     },
+     "exam_2026": {
+      "logloss_gain_pct": -0.17,
+      "same_day_pts": 4.28,
+      "mark1": false,
+      "mark3": false
+     }
+    },
+    "conditions": {
+     "down_high_vol": {
+      "logloss_gain_pct": 0.3,
+      "same_day_pts": 3.28,
+      "mark1": false,
+      "mark3": false
+     },
+     "down_low_vol": {
+      "logloss_gain_pct": -0.06,
+      "same_day_pts": 2.61,
+      "mark1": false,
+      "mark3": false
+     },
+     "up_high_vol": {
+      "logloss_gain_pct": 0.73,
+      "same_day_pts": 6.8,
+      "mark1": true,
+      "mark3": true
+     },
+     "up_low_vol": {
+      "logloss_gain_pct": 0.69,
+      "same_day_pts": 6.98,
+      "mark1": true,
+      "mark3": true
+     }
+    },
+    "year_share_held": 0.42,
+    "conditions_held": 2
+   },
+   "mark5": {
+    "ic_t": 4.64,
+    "bar": 2.5,
+    "candidates_examined": 8,
+    "development_tries": 231
+   },
+   "edge": {
+    "edge_pp": 2.5,
+    "by_condition": {
+     "bearish": {
+      "right_pct": 52.9,
+      "guess_pct": 50.5,
+      "edge_pp": 2.3,
+      "cases": 70662
+     },
+     "bullish": {
+      "right_pct": 53.9,
+      "guess_pct": 51.5,
+      "edge_pp": 2.4,
+      "cases": 88566
+     },
+     "sideways": {
+      "right_pct": 53.7,
+      "guess_pct": 51.0,
+      "edge_pp": 2.7,
+      "cases": 97790
+     }
+    }
+   },
+   "marks": {
+    "1_logloss": false,
+    "2_order": true,
+    "3_top_fifth": true,
+    "4_years_conditions": false,
+    "5_tries": true,
+    "6_leakage": true
+   },
+   "all_marks_pass": false,
+   "exam_label": "medium",
+   "label_note": "shown capped at Low until the live trial ends without a fail (rule 43)",
+   "shown_lines": {
+    "rise": {
+     "accuracy_pct": 51.6,
+     "calibration_gap_pts": 4.0,
+     "cases": 257018,
+     "brier": 0.2512,
+     "plain_guess_pct": 51.2,
+     "year_error_pts": 10.2,
+     "by_year": {
+      "2022": {
+       "said": 54.2,
+       "happened": 45.9
+      },
+      "2023": {
+       "said": 53.4,
+       "happened": 71.7
+      },
+      "2024": {
+       "said": 54.9,
+       "happened": 46.8
+      },
+      "2025": {
+       "said": 55.8,
+       "happened": 43.8
+      },
+      "2026": {
+       "said": 53.9,
+       "happened": 49.6
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "fall": {
+     "accuracy_pct": 51.6,
+     "calibration_gap_pts": 4.1,
+     "cases": 257018,
+     "brier": 0.2512,
+     "plain_guess_pct": 51.2,
+     "year_error_pts": 10.2,
+     "by_year": {
+      "2022": {
+       "said": 45.7,
+       "happened": 54.0
+      },
+      "2023": {
+       "said": 46.6,
+       "happened": 28.2
+      },
+      "2024": {
+       "said": 45.0,
+       "happened": 53.2
+      },
+      "2025": {
+       "said": 44.1,
+       "happened": 56.1
+      },
+      "2026": {
+       "said": 46.0,
+       "happened": 50.3
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "beat": {
+     "accuracy_pct": 54.1,
+     "calibration_gap_pts": 2.7,
+     "cases": 257018,
+     "brier": 0.2481,
+     "plain_guess_pct": 54.0,
+     "year_error_pts": 7.1,
+     "by_year": {
+      "2022": {
+       "said": 45.2,
+       "happened": 42.6
+      },
+      "2023": {
+       "said": 45.0,
+       "happened": 58.2
+      },
+      "2024": {
+       "said": 46.8,
+       "happened": 42.2
+      },
+      "2025": {
+       "said": 46.9,
+       "happened": 37.9
+      },
+      "2026": {
+       "said": 45.6,
+       "happened": 51.6
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "xs": {
+     "accuracy_pct": 53.6,
+     "calibration_gap_pts": 0.7,
+     "cases": 257018,
+     "brier": 0.2483,
+     "plain_guess_pct": 50.0,
+     "year_error_pts": 0.0,
+     "by_year": {
+      "2022": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2023": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2024": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2025": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2026": {
+       "said": 50.0,
+       "happened": 50.0
+      }
+     },
+     "method": "definition B (rule 58)"
+    }
+   },
+   "spec_hash": "d7f49fc14b33a3c2",
+   "role": "xs60",
+   "primary": true,
+   "label": "xs",
+   "horizon": 60,
+   "split": "",
+   "base_rate_pct": 49.9
+  },
+  "6172499df9ec0a67": {
+   "cases": 228801,
+   "independent_cases": 7512,
+   "signal_dates": [
+    "2022-01-07",
+    "2026-04-13"
+   ],
+   "measure": {
+    "cases": 228801,
+    "base_pct": 50.0,
+    "top_fifth_pct": 56.6,
+    "same_day_pts": 6.61,
+    "same_day_ci": [
+     5.17,
+     7.98
+    ],
+    "extra_return_pct": 2.77,
+    "extra_return_ci": [
+     1.36,
+     4.09
+    ],
+    "logloss_gain_pct": 0.39,
+    "accuracy_pct": 54.1,
+    "by_year_pts": {
+     "2022": 6.5,
+     "2023": 5.4,
+     "2024": 7.6,
+     "2025": 8.4,
+     "2026": 1.4
+    },
+    "too_good": false,
+    "guess_accuracy_pct": 50.0,
+    "calibration_gap_pts": 1.8
+   },
+   "rank_ic": {
+    "ic": 0.1025,
+    "ic_t": 1.83,
+    "ic_positive_years": 5,
+    "years": 5,
+    "top_minus_bottom_pct": 5.61,
+    "ic_by_year": {
+     "2022": 0.106,
+     "2023": 0.061,
+     "2024": 0.123,
+     "2025": 0.143,
+     "2026": 0.018
+    }
+   },
+   "ic_interval": [
+    0.0742,
+    0.1303
+   ],
+   "auc": 0.5534,
+   "fifths_pct": [
+    43.7,
+    47.0,
+    49.0,
+    53.5,
+    56.6
+   ],
+   "mark4": {
+    "years": {
+     "dev_2015": {
+      "logloss_gain_pct": -0.03,
+      "same_day_pts": 5.14,
+      "mark1": false,
+      "mark3": true
+     },
+     "dev_2016": {
+      "logloss_gain_pct": -4.22,
+      "same_day_pts": 3.27,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2017": {
+      "logloss_gain_pct": -0.93,
+      "same_day_pts": 6.79,
+      "mark1": false,
+      "mark3": true
+     },
+     "dev_2018": {
+      "logloss_gain_pct": -0.16,
+      "same_day_pts": 8.72,
+      "mark1": false,
+      "mark3": true
+     },
+     "dev_2019": {
+      "logloss_gain_pct": 2.27,
+      "same_day_pts": 16.49,
+      "mark1": true,
+      "mark3": true
+     },
+     "dev_2020": {
+      "logloss_gain_pct": -3.63,
+      "same_day_pts": -4.44,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2021": {
+      "logloss_gain_pct": -1.51,
+      "same_day_pts": 4.98,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2022": {
+      "logloss_gain_pct": 0.72,
+      "same_day_pts": 6.49,
+      "mark1": true,
+      "mark3": true
+     },
+     "exam_2023": {
+      "logloss_gain_pct": -0.35,
+      "same_day_pts": 5.41,
+      "mark1": false,
+      "mark3": true
+     },
+     "exam_2024": {
+      "logloss_gain_pct": 0.87,
+      "same_day_pts": 7.58,
+      "mark1": true,
+      "mark3": true
+     },
+     "exam_2025": {
+      "logloss_gain_pct": 0.83,
+      "same_day_pts": 8.37,
+      "mark1": true,
+      "mark3": true
+     },
+     "exam_2026": {
+      "logloss_gain_pct": -1.54,
+      "same_day_pts": 1.45,
+      "mark1": false,
+      "mark3": false
+     }
+    },
+    "conditions": {
+     "down_high_vol": {
+      "logloss_gain_pct": 0.23,
+      "same_day_pts": 4.98,
+      "mark1": false,
+      "mark3": false
+     },
+     "down_low_vol": {
+      "logloss_gain_pct": -0.37,
+      "same_day_pts": 4.57,
+      "mark1": false,
+      "mark3": false
+     },
+     "up_high_vol": {
+      "logloss_gain_pct": 1.61,
+      "same_day_pts": 9.72,
+      "mark1": true,
+      "mark3": true
+     },
+     "up_low_vol": {
+      "logloss_gain_pct": 0.47,
+      "same_day_pts": 7.2,
+      "mark1": false,
+      "mark3": true
+     }
+    },
+    "year_share_held": 0.33,
+    "conditions_held": 1
+   },
+   "mark5": {
+    "ic_t": 1.83,
+    "bar": 2.5,
+    "candidates_examined": 8,
+    "development_tries": 231
+   },
+   "edge": {
+    "edge_pp": 1.37,
+    "by_condition": {
+     "bearish": {
+      "right_pct": 54.8,
+      "guess_pct": 55.0,
+      "edge_pp": -0.2,
+      "cases": 52383
+     },
+     "bullish": {
+      "right_pct": 54.5,
+      "guess_pct": 53.4,
+      "edge_pp": 1.1,
+      "cases": 92341
+     },
+     "sideways": {
+      "right_pct": 53.3,
+      "guess_pct": 50.6,
+      "edge_pp": 2.7,
+      "cases": 84077
+     }
+    }
+   },
+   "marks": {
+    "1_logloss": false,
+    "2_order": true,
+    "3_top_fifth": true,
+    "4_years_conditions": false,
+    "5_tries": false,
+    "6_leakage": true
+   },
+   "all_marks_pass": false,
+   "exam_label": "low",
+   "label_note": "shown capped at Low until the live trial ends without a fail (rule 43)",
+   "shown_lines": {
+    "rise": {
+     "accuracy_pct": 55.4,
+     "calibration_gap_pts": 15.6,
+     "cases": 228801,
+     "brier": 0.2695,
+     "plain_guess_pct": 55.4,
+     "year_error_pts": 19.8,
+     "by_year": {
+      "2022": {
+       "said": 69.3,
+       "happened": 58.0
+      },
+      "2023": {
+       "said": 69.3,
+       "happened": 83.3
+      },
+      "2024": {
+       "said": 70.3,
+       "happened": 43.8
+      },
+      "2025": {
+       "said": 71.3,
+       "happened": 43.1
+      },
+      "2026": {
+       "said": 71.2,
+       "happened": 52.3
+      }
+     },
+     "method": "long-run level + score tenth (rule 60)"
+    },
+    "fall": {
+     "accuracy_pct": 55.4,
+     "calibration_gap_pts": 15.6,
+     "cases": 228801,
+     "brier": 0.2694,
+     "plain_guess_pct": 55.4,
+     "year_error_pts": 19.7,
+     "by_year": {
+      "2022": {
+       "said": 30.7,
+       "happened": 41.9
+      },
+      "2023": {
+       "said": 30.7,
+       "happened": 16.7
+      },
+      "2024": {
+       "said": 29.7,
+       "happened": 56.2
+      },
+      "2025": {
+       "said": 28.7,
+       "happened": 56.9
+      },
+      "2026": {
+       "said": 28.8,
+       "happened": 47.6
+      }
+     },
+     "method": "long-run level + score tenth (rule 60)"
+    },
+    "beat": {
+     "accuracy_pct": 52.5,
+     "calibration_gap_pts": 4.0,
+     "cases": 228801,
+     "brier": 0.2504,
+     "plain_guess_pct": 52.4,
+     "year_error_pts": 10.0,
+     "by_year": {
+      "2022": {
+       "said": 45.2,
+       "happened": 48.3
+      },
+      "2023": {
+       "said": 45.4,
+       "happened": 64.8
+      },
+      "2024": {
+       "said": 47.4,
+       "happened": 38.2
+      },
+      "2025": {
+       "said": 49.5,
+       "happened": 39.9
+      },
+      "2026": {
+       "said": 47.0,
+       "happened": 55.6
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "xs": {
+     "accuracy_pct": 54.1,
+     "calibration_gap_pts": 0.9,
+     "cases": 228801,
+     "brier": 0.2479,
+     "plain_guess_pct": 50.0,
+     "year_error_pts": 0.0,
+     "by_year": {
+      "2022": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2023": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2024": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2025": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2026": {
+       "said": 50.0,
+       "happened": 50.0
+      }
+     },
+     "method": "definition B (rule 58)"
+    }
+   },
+   "spec_hash": "6172499df9ec0a67",
+   "role": "xs170",
+   "primary": true,
+   "label": "xs",
+   "horizon": 170,
+   "split": "",
+   "base_rate_pct": 49.9
+  },
+  "da69e340a06ad6c8": {
+   "cases": 268829,
+   "independent_cases": 89503,
+   "signal_dates": [
+    "2022-01-07",
+    "2026-11-26"
+   ],
+   "measure": {
+    "cases": 268829,
+    "base_pct": 43.6,
+    "top_fifth_pct": 47.9,
+    "same_day_pts": 4.15,
+    "same_day_ci": [
+     2.9,
+     5.47
+    ],
+    "extra_return_pct": 0.48,
+    "extra_return_ci": [
+     0.27,
+     0.71
+    ],
+    "logloss_gain_pct": 0.06,
+    "accuracy_pct": 56.4,
+    "by_year_pts": {
+     "2022": 1.9,
+     "2023": 4.3,
+     "2024": 4.5,
+     "2025": 4.8,
+     "2026": 5.5
+    },
+    "too_good": false,
+    "guess_accuracy_pct": 56.4,
+    "calibration_gap_pts": 1.8
+   },
+   "rank_ic": {
+    "ic": 0.0683,
+    "ic_t": 7.54,
+    "ic_positive_years": 5,
+    "years": 5,
+    "top_minus_bottom_pct": 1.21,
+    "ic_by_year": {
+     "2022": 0.048,
+     "2023": 0.064,
+     "2024": 0.068,
+     "2025": 0.077,
+     "2026": 0.086
+    }
+   },
+   "ic_interval": [
+    0.0513,
+    0.0878
+   ],
+   "auc": 0.5364,
+   "fifths_pct": [
+    38.5,
+    41.9,
+    44.0,
+    45.6,
+    47.9
+   ],
+   "mark4": {
+    "years": {
+     "dev_2015": {
+      "logloss_gain_pct": -1.55,
+      "same_day_pts": 3.22,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2016": {
+      "logloss_gain_pct": 1.18,
+      "same_day_pts": 4.73,
+      "mark1": true,
+      "mark3": false
+     },
+     "dev_2017": {
+      "logloss_gain_pct": 0.92,
+      "same_day_pts": 2.15,
+      "mark1": true,
+      "mark3": false
+     },
+     "dev_2018": {
+      "logloss_gain_pct": -0.15,
+      "same_day_pts": 4.32,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2019": {
+      "logloss_gain_pct": 0.51,
+      "same_day_pts": 4.83,
+      "mark1": true,
+      "mark3": false
+     },
+     "dev_2020": {
+      "logloss_gain_pct": -3.25,
+      "same_day_pts": 4.86,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2021": {
+      "logloss_gain_pct": -3.75,
+      "same_day_pts": 3.53,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2022": {
+      "logloss_gain_pct": 0.64,
+      "same_day_pts": 1.88,
+      "mark1": true,
+      "mark3": false
+     },
+     "exam_2023": {
+      "logloss_gain_pct": -1.66,
+      "same_day_pts": 4.29,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2024": {
+      "logloss_gain_pct": 0.02,
+      "same_day_pts": 4.45,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2025": {
+      "logloss_gain_pct": 1.5,
+      "same_day_pts": 4.77,
+      "mark1": true,
+      "mark3": false
+     },
+     "exam_2026": {
+      "logloss_gain_pct": -0.31,
+      "same_day_pts": 5.46,
+      "mark1": false,
+      "mark3": true
+     }
+    },
+    "conditions": {
+     "down_high_vol": {
+      "logloss_gain_pct": 0.48,
+      "same_day_pts": 1.76,
+      "mark1": false,
+      "mark3": false
+     },
+     "down_low_vol": {
+      "logloss_gain_pct": 0.27,
+      "same_day_pts": 4.51,
+      "mark1": false,
+      "mark3": false
+     },
+     "up_high_vol": {
+      "logloss_gain_pct": -0.64,
+      "same_day_pts": 1.12,
+      "mark1": false,
+      "mark3": false
+     },
+     "up_low_vol": {
+      "logloss_gain_pct": 0.02,
+      "same_day_pts": 5.53,
+      "mark1": false,
+      "mark3": true
+     }
+    },
+    "year_share_held": 0.0,
+    "conditions_held": 0
+   },
+   "mark5": {
+    "ic_t": 7.54,
+    "bar": 2.5,
+    "candidates_examined": 8,
+    "development_tries": 231
+   },
+   "edge": {
+    "edge_pp": 0.0,
+    "by_condition": {
+     "bearish": {
+      "right_pct": 58.2,
+      "guess_pct": 57.5,
+      "edge_pp": 0.8,
+      "cases": 83919
+     },
+     "bullish": {
+      "right_pct": 54.3,
+      "guess_pct": 54.6,
+      "edge_pp": -0.4,
+      "cases": 82547
+     },
+     "sideways": {
+      "right_pct": 56.6,
+      "guess_pct": 56.9,
+      "edge_pp": -0.3,
+      "cases": 102363
+     }
+    }
+   },
+   "beat_excess_top_fifth_pct": {
+    "mean": 0.41,
+    "ci": [
+     -0.34,
+     1.03
+    ]
+   },
+   "beat_excess_all_pct": -0.11,
+   "beat_excess_positive": false,
+   "marks": {
+    "1_logloss": false,
+    "2_order": true,
+    "3_top_fifth": false,
+    "4_years_conditions": false,
+    "5_tries": true,
+    "6_leakage": true
+   },
+   "all_marks_pass": false,
+   "exam_label": "low",
+   "label_note": "shown capped at Low until the live trial ends without a fail (rule 43)",
+   "shown_lines": {
+    "rise": {
+     "accuracy_pct": 51.4,
+     "calibration_gap_pts": 2.7,
+     "cases": 268829,
+     "brier": 0.25,
+     "plain_guess_pct": 51.3,
+     "year_error_pts": 5.4,
+     "by_year": {
+      "2022": {
+       "said": 51.6,
+       "happened": 47.6
+      },
+      "2023": {
+       "said": 51.0,
+       "happened": 58.5
+      },
+      "2024": {
+       "said": 51.8,
+       "happened": 48.8
+      },
+      "2025": {
+       "said": 51.9,
+       "happened": 43.7
+      },
+      "2026": {
+       "said": 50.6,
+       "happened": 46.2
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "fall": {
+     "accuracy_pct": 51.3,
+     "calibration_gap_pts": 2.8,
+     "cases": 268829,
+     "brier": 0.2501,
+     "plain_guess_pct": 51.2,
+     "year_error_pts": 5.5,
+     "by_year": {
+      "2022": {
+       "said": 48.2,
+       "happened": 52.2
+      },
+      "2023": {
+       "said": 48.8,
+       "happened": 41.3
+      },
+      "2024": {
+       "said": 48.0,
+       "happened": 51.1
+      },
+      "2025": {
+       "said": 47.9,
+       "happened": 56.2
+      },
+      "2026": {
+       "said": 49.3,
+       "happened": 53.7
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "beat": {
+     "accuracy_pct": 56.4,
+     "calibration_gap_pts": 1.4,
+     "cases": 268829,
+     "brier": 0.2452,
+     "plain_guess_pct": 56.4,
+     "year_error_pts": 2.8,
+     "by_year": {
+      "2022": {
+       "said": 43.8,
+       "happened": 43.4
+      },
+      "2023": {
+       "said": 43.7,
+       "happened": 49.1
+      },
+      "2024": {
+       "said": 44.5,
+       "happened": 44.4
+      },
+      "2025": {
+       "said": 44.7,
+       "happened": 37.6
+      },
+      "2026": {
+       "said": 43.6,
+       "happened": 44.5
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "xs": {
+     "accuracy_pct": 52.6,
+     "calibration_gap_pts": 0.3,
+     "cases": 268829,
+     "brier": 0.249,
+     "plain_guess_pct": 50.0,
+     "year_error_pts": 0.0,
+     "by_year": {
+      "2022": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2023": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2024": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2025": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2026": {
+       "said": 50.0,
+       "happened": 50.0
+      }
+     },
+     "method": "definition B (rule 58)"
+    }
+   },
+   "spec_hash": "da69e340a06ad6c8",
+   "role": "beat15",
+   "primary": true,
+   "label": "beat",
+   "horizon": 15,
+   "split": "",
+   "base_rate_pct": 44.1
+  },
+  "82c8598b4bd8163e": {
+   "cases": 257018,
+   "independent_cases": 21904,
+   "signal_dates": [
+    "2022-01-07",
+    "2026-09-21"
+   ],
+   "measure": {
+    "cases": 257018,
+    "base_pct": 46.0,
+    "top_fifth_pct": 50.6,
+    "same_day_pts": 4.51,
+    "same_day_ci": [
+     2.88,
+     6.46
+    ],
+    "extra_return_pct": 1.31,
+    "extra_return_ci": [
+     0.69,
+     2.07
+    ],
+    "logloss_gain_pct": -1.29,
+    "accuracy_pct": 54.1,
+    "by_year_pts": {
+     "2022": 2.4,
+     "2023": 3.4,
+     "2024": 5.4,
+     "2025": 7.4,
+     "2026": 3.8
+    },
+    "too_good": false,
+    "guess_accuracy_pct": 54.0,
+    "calibration_gap_pts": 4.7
+   },
+   "rank_ic": {
+    "ic": 0.087,
+    "ic_t": 5.04,
+    "ic_positive_years": 5,
+    "years": 5,
+    "top_minus_bottom_pct": 3.21,
+    "ic_by_year": {
+     "2022": 0.055,
+     "2023": 0.056,
+     "2024": 0.112,
+     "2025": 0.13,
+     "2026": 0.078
+    }
+   },
+   "ic_interval": [
+    0.0632,
+    0.1145
+   ],
+   "auc": 0.5227,
+   "fifths_pct": [
+    40.9,
+    43.5,
+    46.2,
+    48.5,
+    50.6
+   ],
+   "mark4": {
+    "years": {
+     "dev_2015": {
+      "logloss_gain_pct": 1.21,
+      "same_day_pts": 6.25,
+      "mark1": true,
+      "mark3": true
+     },
+     "dev_2016": {
+      "logloss_gain_pct": -2.8,
+      "same_day_pts": -0.42,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2017": {
+      "logloss_gain_pct": 0.54,
+      "same_day_pts": 3.69,
+      "mark1": true,
+      "mark3": false
+     },
+     "dev_2018": {
+      "logloss_gain_pct": -5.81,
+      "same_day_pts": 3.88,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2019": {
+      "logloss_gain_pct": -1.7,
+      "same_day_pts": 9.22,
+      "mark1": false,
+      "mark3": true
+     },
+     "dev_2020": {
+      "logloss_gain_pct": -0.37,
+      "same_day_pts": 3.91,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2021": {
+      "logloss_gain_pct": 0.56,
+      "same_day_pts": 3.45,
+      "mark1": true,
+      "mark3": false
+     },
+     "exam_2022": {
+      "logloss_gain_pct": -0.62,
+      "same_day_pts": 2.36,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2023": {
+      "logloss_gain_pct": -5.93,
+      "same_day_pts": 3.35,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2024": {
+      "logloss_gain_pct": 1.13,
+      "same_day_pts": 5.37,
+      "mark1": true,
+      "mark3": true
+     },
+     "exam_2025": {
+      "logloss_gain_pct": 2.68,
+      "same_day_pts": 7.4,
+      "mark1": true,
+      "mark3": true
+     },
+     "exam_2026": {
+      "logloss_gain_pct": -5.0,
+      "same_day_pts": 3.8,
+      "mark1": false,
+      "mark3": false
+     }
+    },
+    "conditions": {
+     "down_high_vol": {
+      "logloss_gain_pct": -0.29,
+      "same_day_pts": 2.4,
+      "mark1": false,
+      "mark3": false
+     },
+     "down_low_vol": {
+      "logloss_gain_pct": -2.61,
+      "same_day_pts": 2.13,
+      "mark1": false,
+      "mark3": false
+     },
+     "up_high_vol": {
+      "logloss_gain_pct": -1.07,
+      "same_day_pts": 5.06,
+      "mark1": false,
+      "mark3": true
+     },
+     "up_low_vol": {
+      "logloss_gain_pct": -0.99,
+      "same_day_pts": 6.19,
+      "mark1": false,
+      "mark3": true
+     }
+    },
+    "year_share_held": 0.25,
+    "conditions_held": 0
+   },
+   "mark5": {
+    "ic_t": 5.04,
+    "bar": 2.5,
+    "candidates_examined": 8,
+    "development_tries": 231
+   },
+   "edge": {
+    "edge_pp": 0.06,
+    "by_condition": {
+     "bearish": {
+      "right_pct": 54.2,
+      "guess_pct": 53.4,
+      "edge_pp": 0.8,
+      "cases": 70662
+     },
+     "bullish": {
+      "right_pct": 52.6,
+      "guess_pct": 52.4,
+      "edge_pp": 0.2,
+      "cases": 88566
+     },
+     "sideways": {
+      "right_pct": 55.4,
+      "guess_pct": 56.0,
+      "edge_pp": -0.6,
+      "cases": 97790
+     }
+    }
+   },
+   "beat_excess_top_fifth_pct": {
+    "mean": 3.16,
+    "ci": [
+     1.04,
+     5.03
+    ]
+   },
+   "beat_excess_all_pct": 1.69,
+   "beat_excess_positive": true,
+   "marks": {
+    "1_logloss": false,
+    "2_order": true,
+    "3_top_fifth": false,
+    "4_years_conditions": false,
+    "5_tries": true,
+    "6_leakage": true
+   },
+   "all_marks_pass": false,
+   "exam_label": "low",
+   "label_note": "shown capped at Low until the live trial ends without a fail (rule 43)",
+   "shown_lines": {
+    "rise": {
+     "accuracy_pct": 52.1,
+     "calibration_gap_pts": 4.1,
+     "cases": 257018,
+     "brier": 0.2514,
+     "plain_guess_pct": 51.2,
+     "year_error_pts": 10.2,
+     "by_year": {
+      "2022": {
+       "said": 54.2,
+       "happened": 45.9
+      },
+      "2023": {
+       "said": 53.4,
+       "happened": 71.7
+      },
+      "2024": {
+       "said": 54.9,
+       "happened": 46.8
+      },
+      "2025": {
+       "said": 55.8,
+       "happened": 43.8
+      },
+      "2026": {
+       "said": 53.9,
+       "happened": 49.6
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "fall": {
+     "accuracy_pct": 52.1,
+     "calibration_gap_pts": 4.1,
+     "cases": 257018,
+     "brier": 0.2514,
+     "plain_guess_pct": 51.2,
+     "year_error_pts": 10.2,
+     "by_year": {
+      "2022": {
+       "said": 45.7,
+       "happened": 54.0
+      },
+      "2023": {
+       "said": 46.6,
+       "happened": 28.2
+      },
+      "2024": {
+       "said": 45.0,
+       "happened": 53.2
+      },
+      "2025": {
+       "said": 44.1,
+       "happened": 56.1
+      },
+      "2026": {
+       "said": 46.0,
+       "happened": 50.3
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "beat": {
+     "accuracy_pct": 53.5,
+     "calibration_gap_pts": 1.6,
+     "cases": 257018,
+     "brier": 0.2481,
+     "plain_guess_pct": 54.0,
+     "year_error_pts": 7.1,
+     "by_year": {
+      "2022": {
+       "said": 45.2,
+       "happened": 42.6
+      },
+      "2023": {
+       "said": 45.0,
+       "happened": 58.2
+      },
+      "2024": {
+       "said": 46.8,
+       "happened": 42.2
+      },
+      "2025": {
+       "said": 46.9,
+       "happened": 37.9
+      },
+      "2026": {
+       "said": 45.6,
+       "happened": 51.6
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "xs": {
+     "accuracy_pct": 53.5,
+     "calibration_gap_pts": 0.6,
+     "cases": 257018,
+     "brier": 0.2485,
+     "plain_guess_pct": 50.0,
+     "year_error_pts": 0.0,
+     "by_year": {
+      "2022": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2023": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2024": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2025": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2026": {
+       "said": 50.0,
+       "happened": 50.0
+      }
+     },
+     "method": "definition B (rule 58)"
+    }
+   },
+   "spec_hash": "82c8598b4bd8163e",
+   "role": "beat60",
+   "primary": true,
+   "label": "beat",
+   "horizon": 60,
+   "split": "",
+   "base_rate_pct": 45.5
+  },
+  "52e1857e7e6794cc": {
+   "cases": 228801,
+   "independent_cases": 7512,
+   "signal_dates": [
+    "2022-01-07",
+    "2026-04-13"
+   ],
+   "measure": {
+    "cases": 228801,
+    "base_pct": 47.6,
+    "top_fifth_pct": 53.4,
+    "same_day_pts": 5.71,
+    "same_day_ci": [
+     4.47,
+     7.07
+    ],
+    "extra_return_pct": 2.11,
+    "extra_return_ci": [
+     0.9,
+     3.38
+    ],
+    "logloss_gain_pct": -4.05,
+    "accuracy_pct": 52.3,
+    "by_year_pts": {
+     "2022": 4.7,
+     "2023": 5.7,
+     "2024": 4.9,
+     "2025": 8.3,
+     "2026": 3.0
+    },
+    "too_good": false,
+    "guess_accuracy_pct": 52.4,
+    "calibration_gap_pts": 9.1
+   },
+   "rank_ic": {
+    "ic": 0.0929,
+    "ic_t": 1.89,
+    "ic_positive_years": 5,
+    "years": 5,
+    "top_minus_bottom_pct": 4.84,
+    "ic_by_year": {
+     "2022": 0.079,
+     "2023": 0.08,
+     "2024": 0.098,
+     "2025": 0.135,
+     "2026": 0.019
+    }
+   },
+   "ic_interval": [
+    0.0676,
+    0.12
+   ],
+   "auc": 0.5027,
+   "fifths_pct": [
+    42.5,
+    44.8,
+    46.9,
+    50.2,
+    53.4
+   ],
+   "mark4": {
+    "years": {
+     "dev_2015": {
+      "logloss_gain_pct": 1.85,
+      "same_day_pts": 8.77,
+      "mark1": true,
+      "mark3": true
+     },
+     "dev_2016": {
+      "logloss_gain_pct": -3.85,
+      "same_day_pts": 2.33,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2017": {
+      "logloss_gain_pct": -1.47,
+      "same_day_pts": 5.0,
+      "mark1": false,
+      "mark3": true
+     },
+     "dev_2018": {
+      "logloss_gain_pct": -10.05,
+      "same_day_pts": 3.92,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2019": {
+      "logloss_gain_pct": -3.22,
+      "same_day_pts": 11.06,
+      "mark1": false,
+      "mark3": true
+     },
+     "dev_2020": {
+      "logloss_gain_pct": 2.94,
+      "same_day_pts": -4.18,
+      "mark1": true,
+      "mark3": false
+     },
+     "dev_2021": {
+      "logloss_gain_pct": 5.94,
+      "same_day_pts": 7.74,
+      "mark1": true,
+      "mark3": true
+     },
+     "exam_2022": {
+      "logloss_gain_pct": -0.76,
+      "same_day_pts": 4.72,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2023": {
+      "logloss_gain_pct": -9.41,
+      "same_day_pts": 5.66,
+      "mark1": false,
+      "mark3": true
+     },
+     "exam_2024": {
+      "logloss_gain_pct": -0.42,
+      "same_day_pts": 4.89,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2025": {
+      "logloss_gain_pct": -2.23,
+      "same_day_pts": 8.3,
+      "mark1": false,
+      "mark3": true
+     },
+     "exam_2026": {
+      "logloss_gain_pct": -15.14,
+      "same_day_pts": 3.0,
+      "mark1": false,
+      "mark3": false
+     }
+    },
+    "conditions": {
+     "down_high_vol": {
+      "logloss_gain_pct": -0.33,
+      "same_day_pts": 3.78,
+      "mark1": false,
+      "mark3": false
+     },
+     "down_low_vol": {
+      "logloss_gain_pct": -6.87,
+      "same_day_pts": 4.57,
+      "mark1": false,
+      "mark3": false
+     },
+     "up_high_vol": {
+      "logloss_gain_pct": 1.82,
+      "same_day_pts": 6.63,
+      "mark1": true,
+      "mark3": true
+     },
+     "up_low_vol": {
+      "logloss_gain_pct": -5.07,
+      "same_day_pts": 6.53,
+      "mark1": false,
+      "mark3": true
+     }
+    },
+    "year_share_held": 0.17,
+    "conditions_held": 1
+   },
+   "mark5": {
+    "ic_t": 1.89,
+    "bar": 2.5,
+    "candidates_examined": 8,
+    "development_tries": 231
+   },
+   "edge": {
+    "edge_pp": -1.64,
+    "by_condition": {
+     "bearish": {
+      "right_pct": 57.2,
+      "guess_pct": 58.1,
+      "edge_pp": -1.0,
+      "cases": 52383
+     },
+     "bullish": {
+      "right_pct": 48.8,
+      "guess_pct": 51.8,
+      "edge_pp": -3.0,
+      "cases": 92341
+     },
+     "sideways": {
+      "right_pct": 53.0,
+      "guess_pct": 53.6,
+      "edge_pp": -0.6,
+      "cases": 84077
+     }
+    }
+   },
+   "beat_excess_top_fifth_pct": {
+    "mean": 9.88,
+    "ci": [
+     4.41,
+     15.43
+    ]
+   },
+   "beat_excess_all_pct": 7.04,
+   "beat_excess_positive": true,
+   "marks": {
+    "1_logloss": false,
+    "2_order": true,
+    "3_top_fifth": true,
+    "4_years_conditions": false,
+    "5_tries": false,
+    "6_leakage": true
+   },
+   "all_marks_pass": false,
+   "exam_label": "low",
+   "label_note": "shown capped at Low until the live trial ends without a fail (rule 43)",
+   "shown_lines": {
+    "rise": {
+     "accuracy_pct": 55.4,
+     "calibration_gap_pts": 15.8,
+     "cases": 228801,
+     "brier": 0.27,
+     "plain_guess_pct": 55.4,
+     "year_error_pts": 19.8,
+     "by_year": {
+      "2022": {
+       "said": 69.4,
+       "happened": 58.0
+      },
+      "2023": {
+       "said": 69.3,
+       "happened": 83.3
+      },
+      "2024": {
+       "said": 70.3,
+       "happened": 43.8
+      },
+      "2025": {
+       "said": 71.3,
+       "happened": 43.1
+      },
+      "2026": {
+       "said": 71.2,
+       "happened": 52.3
+      }
+     },
+     "method": "long-run level + score tenth (rule 60)"
+    },
+    "fall": {
+     "accuracy_pct": 55.4,
+     "calibration_gap_pts": 15.9,
+     "cases": 228801,
+     "brier": 0.2699,
+     "plain_guess_pct": 55.4,
+     "year_error_pts": 19.8,
+     "by_year": {
+      "2022": {
+       "said": 30.6,
+       "happened": 41.9
+      },
+      "2023": {
+       "said": 30.7,
+       "happened": 16.7
+      },
+      "2024": {
+       "said": 29.7,
+       "happened": 56.2
+      },
+      "2025": {
+       "said": 28.7,
+       "happened": 56.9
+      },
+      "2026": {
+       "said": 28.8,
+       "happened": 47.6
+      }
+     },
+     "method": "long-run level + score tenth (rule 60)"
+    },
+    "beat": {
+     "accuracy_pct": 52.1,
+     "calibration_gap_pts": 4.4,
+     "cases": 228801,
+     "brier": 0.2507,
+     "plain_guess_pct": 52.4,
+     "year_error_pts": 10.0,
+     "by_year": {
+      "2022": {
+       "said": 45.2,
+       "happened": 48.3
+      },
+      "2023": {
+       "said": 45.4,
+       "happened": 64.8
+      },
+      "2024": {
+       "said": 47.4,
+       "happened": 38.2
+      },
+      "2025": {
+       "said": 49.5,
+       "happened": 39.9
+      },
+      "2026": {
+       "said": 47.0,
+       "happened": 55.6
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "xs": {
+     "accuracy_pct": 53.7,
+     "calibration_gap_pts": 0.9,
+     "cases": 228801,
+     "brier": 0.2484,
+     "plain_guess_pct": 50.0,
+     "year_error_pts": 0.0,
+     "by_year": {
+      "2022": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2023": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2024": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2025": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2026": {
+       "said": 50.0,
+       "happened": 50.0
+      }
+     },
+     "method": "definition B (rule 58)"
+    }
+   },
+   "spec_hash": "52e1857e7e6794cc",
+   "role": "beat170",
+   "primary": true,
+   "label": "beat",
+   "horizon": 170,
+   "split": "",
+   "base_rate_pct": 45.7
+  },
+  "b3182be90d33b10e": {
+   "cases": 268829,
+   "independent_cases": 89503,
+   "signal_dates": [
+    "2022-01-07",
+    "2026-11-26"
+   ],
+   "measure": {
+    "cases": 268829,
+    "base_pct": 50.0,
+    "top_fifth_pct": 55.5,
+    "same_day_pts": 5.36,
+    "same_day_ci": [
+     3.59,
+     7.13
+    ],
+    "extra_return_pct": 0.58,
+    "extra_return_ci": [
+     0.29,
+     0.89
+    ],
+    "logloss_gain_pct": 0.5,
+    "accuracy_pct": 53.4,
+    "by_year_pts": {
+     "2022": 3.9,
+     "2023": 3.3,
+     "2024": 6.6,
+     "2025": 6.2,
+     "2026": 6.9
+    },
+    "too_good": false,
+    "guess_accuracy_pct": 50.0,
+    "calibration_gap_pts": 0.8
+   },
+   "rank_ic": {
+    "ic": 0.091,
+    "ic_t": 8.81,
+    "ic_positive_years": 5,
+    "years": 5,
+    "top_minus_bottom_pct": 1.41,
+    "ic_by_year": {
+     "2022": 0.078,
+     "2023": 0.064,
+     "2024": 0.099,
+     "2025": 0.099,
+     "2026": 0.117
+    }
+   },
+   "ic_interval": [
+    0.0696,
+    0.115
+   ],
+   "auc": 0.5483,
+   "fifths_pct": [
+    43.4,
+    47.9,
+    50.4,
+    52.6,
+    55.5
+   ],
+   "mark4": {
+    "years": {
+     "dev_2015": {
+      "logloss_gain_pct": 0.13,
+      "same_day_pts": 4.71,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2016": {
+      "logloss_gain_pct": -0.23,
+      "same_day_pts": 4.7,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2017": {
+      "logloss_gain_pct": -0.05,
+      "same_day_pts": 3.11,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2018": {
+      "logloss_gain_pct": 0.86,
+      "same_day_pts": 6.94,
+      "mark1": true,
+      "mark3": true
+     },
+     "dev_2019": {
+      "logloss_gain_pct": 1.23,
+      "same_day_pts": 9.35,
+      "mark1": true,
+      "mark3": true
+     },
+     "dev_2020": {
+      "logloss_gain_pct": 0.26,
+      "same_day_pts": 5.4,
+      "mark1": false,
+      "mark3": true
+     },
+     "dev_2021": {
+      "logloss_gain_pct": -0.15,
+      "same_day_pts": 2.4,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2022": {
+      "logloss_gain_pct": 0.44,
+      "same_day_pts": 3.94,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2023": {
+      "logloss_gain_pct": 0.15,
+      "same_day_pts": 3.25,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2024": {
+      "logloss_gain_pct": 0.61,
+      "same_day_pts": 6.57,
+      "mark1": true,
+      "mark3": true
+     },
+     "exam_2025": {
+      "logloss_gain_pct": 0.42,
+      "same_day_pts": 6.18,
+      "mark1": false,
+      "mark3": true
+     },
+     "exam_2026": {
+      "logloss_gain_pct": 0.8,
+      "same_day_pts": 6.93,
+      "mark1": true,
+      "mark3": true
+     }
+    },
+    "conditions": {
+     "down_high_vol": {
+      "logloss_gain_pct": 0.48,
+      "same_day_pts": 4.27,
+      "mark1": false,
+      "mark3": false
+     },
+     "down_low_vol": {
+      "logloss_gain_pct": 0.4,
+      "same_day_pts": 5.65,
+      "mark1": false,
+      "mark3": true
+     },
+     "up_high_vol": {
+      "logloss_gain_pct": -0.13,
+      "same_day_pts": 2.61,
+      "mark1": false,
+      "mark3": false
+     },
+     "up_low_vol": {
+      "logloss_gain_pct": 0.73,
+      "same_day_pts": 6.28,
+      "mark1": true,
+      "mark3": true
+     }
+    },
+    "year_share_held": 0.33,
+    "conditions_held": 1
+   },
+   "mark5": {
+    "ic_t": 8.81,
+    "bar": 2.5,
+    "candidates_examined": 8,
+    "development_tries": 231
+   },
+   "edge": {
+    "edge_pp": 3.06,
+    "by_condition": {
+     "bearish": {
+      "right_pct": 54.0,
+      "guess_pct": 50.1,
+      "edge_pp": 3.9,
+      "cases": 83919
+     },
+     "bullish": {
+      "right_pct": 53.4,
+      "guess_pct": 50.5,
+      "edge_pp": 2.9,
+      "cases": 82547
+     },
+     "sideways": {
+      "right_pct": 53.0,
+      "guess_pct": 50.5,
+      "edge_pp": 2.5,
+      "cases": 102363
+     }
+    }
+   },
+   "marks": {
+    "1_logloss": true,
+    "2_order": true,
+    "3_top_fifth": true,
+    "4_years_conditions": false,
+    "5_tries": true,
+    "6_leakage": true
+   },
+   "all_marks_pass": false,
+   "exam_label": "medium",
+   "label_note": "shown capped at Low until the live trial ends without a fail (rule 43)",
+   "shown_lines": {
+    "rise": {
+     "accuracy_pct": 51.6,
+     "calibration_gap_pts": 2.8,
+     "cases": 268829,
+     "brier": 0.2497,
+     "plain_guess_pct": 51.3,
+     "year_error_pts": 5.4,
+     "by_year": {
+      "2022": {
+       "said": 51.6,
+       "happened": 47.6
+      },
+      "2023": {
+       "said": 51.0,
+       "happened": 58.5
+      },
+      "2024": {
+       "said": 51.8,
+       "happened": 48.8
+      },
+      "2025": {
+       "said": 51.9,
+       "happened": 43.7
+      },
+      "2026": {
+       "said": 50.6,
+       "happened": 46.2
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "fall": {
+     "accuracy_pct": 51.7,
+     "calibration_gap_pts": 2.9,
+     "cases": 268829,
+     "brier": 0.2498,
+     "plain_guess_pct": 51.2,
+     "year_error_pts": 5.5,
+     "by_year": {
+      "2022": {
+       "said": 48.2,
+       "happened": 52.2
+      },
+      "2023": {
+       "said": 48.8,
+       "happened": 41.3
+      },
+      "2024": {
+       "said": 48.0,
+       "happened": 51.1
+      },
+      "2025": {
+       "said": 47.9,
+       "happened": 56.2
+      },
+      "2026": {
+       "said": 49.3,
+       "happened": 53.7
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "beat": {
+     "accuracy_pct": 56.4,
+     "calibration_gap_pts": 1.3,
+     "cases": 268829,
+     "brier": 0.245,
+     "plain_guess_pct": 56.4,
+     "year_error_pts": 2.8,
+     "by_year": {
+      "2022": {
+       "said": 43.8,
+       "happened": 43.4
+      },
+      "2023": {
+       "said": 43.7,
+       "happened": 49.1
+      },
+      "2024": {
+       "said": 44.5,
+       "happened": 44.4
+      },
+      "2025": {
+       "said": 44.7,
+       "happened": 37.6
+      },
+      "2026": {
+       "said": 43.6,
+       "happened": 44.5
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "xs": {
+     "accuracy_pct": 53.5,
+     "calibration_gap_pts": 0.4,
+     "cases": 268829,
+     "brier": 0.2483,
+     "plain_guess_pct": 50.0,
+     "year_error_pts": 0.0,
+     "by_year": {
+      "2022": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2023": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2024": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2025": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2026": {
+       "said": 50.0,
+       "happened": 50.0
+      }
+     },
+     "method": "definition B (rule 58)"
+    }
+   },
+   "spec_hash": "b3182be90d33b10e",
+   "role": "xs15 per stock trend",
+   "primary": false,
+   "label": "xs",
+   "horizon": 15,
+   "split": "stock",
+   "base_rate_pct": 49.9
+  },
+  "fde05ab1ebe73b64": {
+   "cases": 257018,
+   "independent_cases": 21904,
+   "signal_dates": [
+    "2022-01-07",
+    "2026-09-21"
+   ],
+   "measure": {
+    "cases": 257018,
+    "base_pct": 50.0,
+    "top_fifth_pct": 55.6,
+    "same_day_pts": 5.47,
+    "same_day_ci": [
+     3.59,
+     7.65
+    ],
+    "extra_return_pct": 1.61,
+    "extra_return_ci": [
+     0.84,
+     2.43
+    ],
+    "logloss_gain_pct": 0.38,
+    "accuracy_pct": 53.2,
+    "by_year_pts": {
+     "2022": 3.5,
+     "2023": 2.3,
+     "2024": 7.4,
+     "2025": 9.4,
+     "2026": 4.3
+    },
+    "too_good": false,
+    "guess_accuracy_pct": 50.0,
+    "calibration_gap_pts": 1.6
+   },
+   "rank_ic": {
+    "ic": 0.0896,
+    "ic_t": 4.35,
+    "ic_positive_years": 5,
+    "years": 5,
+    "top_minus_bottom_pct": 3.26,
+    "ic_by_year": {
+     "2022": 0.073,
+     "2023": 0.021,
+     "2024": 0.114,
+     "2025": 0.161,
+     "2026": 0.072
+    }
+   },
+   "ic_interval": [
+    0.0619,
+    0.1219
+   ],
+   "auc": 0.5465,
+   "fifths_pct": [
+    44.3,
+    47.4,
+    50.3,
+    52.2,
+    55.6
+   ],
+   "mark4": {
+    "years": {
+     "dev_2015": {
+      "logloss_gain_pct": -0.26,
+      "same_day_pts": 4.66,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2016": {
+      "logloss_gain_pct": -1.67,
+      "same_day_pts": 2.08,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2017": {
+      "logloss_gain_pct": -0.1,
+      "same_day_pts": 4.67,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2018": {
+      "logloss_gain_pct": 0.53,
+      "same_day_pts": 6.13,
+      "mark1": true,
+      "mark3": true
+     },
+     "dev_2019": {
+      "logloss_gain_pct": 1.91,
+      "same_day_pts": 10.93,
+      "mark1": true,
+      "mark3": true
+     },
+     "dev_2020": {
+      "logloss_gain_pct": -0.73,
+      "same_day_pts": 4.4,
+      "mark1": false,
+      "mark3": false
+     },
+     "dev_2021": {
+      "logloss_gain_pct": -1.31,
+      "same_day_pts": 2.97,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2022": {
+      "logloss_gain_pct": 0.34,
+      "same_day_pts": 3.5,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2023": {
+      "logloss_gain_pct": -0.76,
+      "same_day_pts": 2.32,
+      "mark1": false,
+      "mark3": false
+     },
+     "exam_2024": {
+      "logloss_gain_pct": 0.68,
+      "same_day_pts": 7.38,
+      "mark1": true,
+      "mark3": true
+     },
+     "exam_2025": {
+      "logloss_gain_pct": 1.39,
+      "same_day_pts": 9.42,
+      "mark1": true,
+      "mark3": true
+     },
+     "exam_2026": {
+      "logloss_gain_pct": -0.04,
+      "same_day_pts": 4.28,
+      "mark1": false,
+      "mark3": false
+     }
+    },
+    "conditions": {
+     "down_high_vol": {
+      "logloss_gain_pct": 0.21,
+      "same_day_pts": 3.46,
+      "mark1": false,
+      "mark3": false
+     },
+     "down_low_vol": {
+      "logloss_gain_pct": 0.32,
+      "same_day_pts": 4.95,
+      "mark1": false,
+      "mark3": false
+     },
+     "up_high_vol": {
+      "logloss_gain_pct": 0.49,
+      "same_day_pts": 5.96,
+      "mark1": false,
+      "mark3": true
+     },
+     "up_low_vol": {
+      "logloss_gain_pct": 0.44,
+      "same_day_pts": 6.23,
+      "mark1": false,
+      "mark3": true
+     }
+    },
+    "year_share_held": 0.33,
+    "conditions_held": 0
+   },
+   "mark5": {
+    "ic_t": 4.35,
+    "bar": 2.5,
+    "candidates_examined": 8,
+    "development_tries": 231
+   },
+   "edge": {
+    "edge_pp": 2.19,
+    "by_condition": {
+     "bearish": {
+      "right_pct": 53.5,
+      "guess_pct": 50.5,
+      "edge_pp": 3.0,
+      "cases": 70662
+     },
+     "bullish": {
+      "right_pct": 52.9,
+      "guess_pct": 51.5,
+      "edge_pp": 1.4,
+      "cases": 88566
+     },
+     "sideways": {
+      "right_pct": 53.3,
+      "guess_pct": 51.0,
+      "edge_pp": 2.3,
+      "cases": 97790
+     }
+    }
+   },
+   "marks": {
+    "1_logloss": false,
+    "2_order": true,
+    "3_top_fifth": true,
+    "4_years_conditions": false,
+    "5_tries": true,
+    "6_leakage": true
+   },
+   "all_marks_pass": false,
+   "exam_label": "medium",
+   "label_note": "shown capped at Low until the live trial ends without a fail (rule 43)",
+   "shown_lines": {
+    "rise": {
+     "accuracy_pct": 50.7,
+     "calibration_gap_pts": 3.9,
+     "cases": 257018,
+     "brier": 0.2514,
+     "plain_guess_pct": 51.2,
+     "year_error_pts": 10.2,
+     "by_year": {
+      "2022": {
+       "said": 54.2,
+       "happened": 45.9
+      },
+      "2023": {
+       "said": 53.4,
+       "happened": 71.7
+      },
+      "2024": {
+       "said": 54.9,
+       "happened": 46.8
+      },
+      "2025": {
+       "said": 55.8,
+       "happened": 43.8
+      },
+      "2026": {
+       "said": 53.9,
+       "happened": 49.6
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "fall": {
+     "accuracy_pct": 51.5,
+     "calibration_gap_pts": 3.9,
+     "cases": 257018,
+     "brier": 0.2514,
+     "plain_guess_pct": 51.2,
+     "year_error_pts": 10.2,
+     "by_year": {
+      "2022": {
+       "said": 45.7,
+       "happened": 54.0
+      },
+      "2023": {
+       "said": 46.6,
+       "happened": 28.2
+      },
+      "2024": {
+       "said": 45.0,
+       "happened": 53.2
+      },
+      "2025": {
+       "said": 44.1,
+       "happened": 56.1
+      },
+      "2026": {
+       "said": 46.0,
+       "happened": 50.3
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "beat": {
+     "accuracy_pct": 54.1,
+     "calibration_gap_pts": 1.4,
+     "cases": 257018,
+     "brier": 0.2482,
+     "plain_guess_pct": 54.0,
+     "year_error_pts": 7.1,
+     "by_year": {
+      "2022": {
+       "said": 45.2,
+       "happened": 42.6
+      },
+      "2023": {
+       "said": 45.0,
+       "happened": 58.2
+      },
+      "2024": {
+       "said": 46.8,
+       "happened": 42.2
+      },
+      "2025": {
+       "said": 46.9,
+       "happened": 37.9
+      },
+      "2026": {
+       "said": 45.6,
+       "happened": 51.6
+      }
+     },
+     "method": "definition B (rule 58)"
+    },
+    "xs": {
+     "accuracy_pct": 53.4,
+     "calibration_gap_pts": 0.5,
+     "cases": 257018,
+     "brier": 0.2485,
+     "plain_guess_pct": 50.0,
+     "year_error_pts": 0.0,
+     "by_year": {
+      "2022": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2023": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2024": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2025": {
+       "said": 50.0,
+       "happened": 50.0
+      },
+      "2026": {
+       "said": 50.0,
+       "happened": 50.0
+      }
+     },
+     "method": "definition B (rule 58)"
+    }
+   },
+   "spec_hash": "fde05ab1ebe73b64",
+   "role": "xs60 per stock trend",
+   "primary": false,
+   "label": "xs",
+   "horizon": 60,
+   "split": "stock",
+   "base_rate_pct": 49.9
+  }
+ }
+}
