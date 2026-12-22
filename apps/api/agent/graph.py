@@ -712,6 +712,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 ents["others_not_shown"] = extra
             elif rr.get("uses_that_stock") and memory:
                 stocks = [_stock_entry(resolver, memory[0], "memory", confidence="medium")]
+            elif memory and "ranked_list" not in intents and not state.get("flags", {}).get("unresolved_phrases"):
+                # A follow-up that names no stock ("tell me about the probabilities" after "tell me about airtel") is about the
+                # stock just discussed: use it instead of asking "which stock?" (owner 2026-12-22). A new stock name always wins.
+                stocks = [_stock_entry(resolver, memory[0], "memory", confidence="medium")]
             elif "ranked_list" in intents:
                 pass                      # a ranked question needs no stock (rule 15a): the highest-scores answer
             elif state.get("prior_ask") or gave_up:

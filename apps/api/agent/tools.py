@@ -166,7 +166,10 @@ async def tool_scores(env: ToolEnv, symbol: str, **_: Any) -> ToolResult:
     data = {"scores": scores, "sector": row.get("sector"), "data_status": row.get("data_status"), "computed_at": as_of,
             "history": [{"date": ist_date(h["date"]), **{k: h.get(k) for k in ("technical_score_short", "technical_score_medium", "technical_score_long")}} for h in hist]}
     status = freshness_weekdays(env, as_of, config.STALE_SCORES_DAYS)
-    if row.get("data_status") not in (None, "SUCCESS"):
+    # Only FAILED (no current score) is old. RATE_LIMITED means the news provider's quota ran out: the technical score is
+    # today's, sentiment shows "Not available" and safety uses stored company numbers (dated on their own card), so the
+    # scores are not "older than usual" (owner 2026-12-22; matches rule 19 for ranked lists).
+    if row.get("data_status") == "FAILED":
         status = "stale"
     if under_review:
         status = "under_review"

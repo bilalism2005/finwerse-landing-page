@@ -1179,4 +1179,24 @@ if failures:
     for f in failures:
         print("  -", f)
     sys.exit(1)
+print("--- scores freshness: RATE_LIMITED (news quota out) is not 'older than usual' (owner 2026-12-22)")
+from agent.tools import ToolEnv, tool_scores  # noqa: E402
+
+
+class _StatusRepo(FakeRepository):
+    def __init__(self, status, **kw):
+        super().__init__(**kw)
+        self._status = status
+
+    def stock_score(self, symbol):
+        row = super().stock_score(symbol)
+        if isinstance(row, dict):
+            row = {**row, "data_status": self._status}
+        return row
+
+
+_clk = FakeClock()
+_got = {st: asyncio.run(tool_scores(ToolEnv(repo=_StatusRepo(st), clock=_clk), "TCS")).status for st in ("SUCCESS", "RATE_LIMITED", "FAILED")}
+check("today's scores read fresh when SUCCESS or RATE_LIMITED, and old only when FAILED",
+      _got == {"SUCCESS": "fresh", "RATE_LIMITED": "fresh", "FAILED": "stale"})
 print("ALL CHECKS PASSED")

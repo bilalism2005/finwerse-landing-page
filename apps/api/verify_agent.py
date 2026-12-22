@@ -474,6 +474,13 @@ second = run(collect(agent, user_id="u1", message="and what about its news", thr
 rec = deps.persister.records[-1]
 check("'its news' resolves TCS from entity memory; the facts are fetched again this turn", rec["stock_symbols"] == ["TCS"] and any(t["tool"] == "news" for t in rec["tools_used"]))
 check("per-turn state is reset: the second turn's facts are its own", all(f["tool"] in ("news", "twitter") for f in rec["facts"]))
+agent, deps, clock = make_agent()
+run(collect(agent, user_id="u1", message="tell me about TCS", thread_id="M2", client_message_id="a"))
+fu = run(collect(agent, user_id="u1", message="what is the price today", thread_id="M2", client_message_id="b"))
+check("a follow-up naming no stock and no 'it' is about the stock just discussed, not 'which stock?' (owner 2026-12-22)",
+      deps.persister.records[-1]["stock_symbols"] == ["TCS"] and not any(e.event == "choices" for e in fu))
+fu2 = run(collect(agent, user_id="u1", message="tell me about INFY", thread_id="M2", client_message_id="c"))
+check("a newly named stock still wins over the remembered one", deps.persister.records[-1]["stock_symbols"] == ["INFY"])
 
 # ============================================================================ tools
 print("--- tools: failures, timeouts, parallelism, review status")
