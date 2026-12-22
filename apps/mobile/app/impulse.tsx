@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAnalyzerStore, CustomTradeInput, ImpulseTrade } from '../src/store/analyzerStore';
 import { IconSymbol } from '../components/ui/IconSymbol';
+import { formatAmount, formatPrice, plural } from '../src/format/money';
 import { useThemeStore, useThemeTokens } from '../src/store/themeStore';
 import type { ThemeTokens } from '../src/theme/tokens';
 import { withAlphaHex as withAlpha } from '../src/theme/color';
@@ -33,9 +34,7 @@ function hasTimingComparison(trade: ImpulseTrade): boolean {
   return !!trade?.actual && !!trade?.counterfactual;
 }
 
-function formatRupees(value: number): string {
-  return value.toLocaleString('en-IN', { maximumFractionDigits: 0 });
-}
+// Rupees: the app-wide formatter (src/format/money.ts). Costs and profits are whole rupees, prices keep paise.
 
 const SKELETON_TRADE_ROWS = [0, 1, 2];
 
@@ -340,10 +339,10 @@ export default function ImpulseScreen() {
                 Total Avoidable Impulse Cost
               </Text>
               <Text style={[styles.summaryValue, totalCost > 0 ? styles.summaryValueNegative : styles.summaryValueNeutral]}>
-                {totalCost > 0 ? '-' : ''}₹{formatRupees(totalCost)}
+                {totalCost > 0 ? '-' : ''}{formatAmount(Math.abs(totalCost))}
               </Text>
               <Text style={styles.summaryCount}>
-                {impulseTrades.length} trade{impulseTrades.length === 1 ? '' : '(s)'} analyzed
+                {plural(impulseTrades.length, 'trade', 'trades')} analyzed
               </Text>
               <Text style={styles.summaryDesc}>
                 Difference between actual execution and data-backed technical score timing.
@@ -370,12 +369,12 @@ export default function ImpulseScreen() {
                       <View style={styles.cardHeader}>
                         <View>
                           <Text style={styles.symbol}>{trade.stock_symbol}</Text>
-                          <Text style={styles.qtyText}>{trade.quantity} Shares</Text>
+                          <Text style={styles.qtyText}>{plural(trade.quantity, 'share', 'shares')}</Text>
                         </View>
                         <View style={styles.costBadge}>
                           <Text style={styles.costBadgeLabel}>Avoidable Cost</Text>
                           <Text style={styles.rupeeCost}>
-                            {trade.rupee_cost > 0 ? '-' : ''}₹{formatRupees(trade.rupee_cost)}
+                            {trade.rupee_cost > 0 ? '-' : ''}{formatAmount(Math.abs(trade.rupee_cost))}
                           </Text>
                         </View>
                       </View>
@@ -388,11 +387,11 @@ export default function ImpulseScreen() {
                               {trade.actual.buy_date} → {trade.actual.sell_date}
                             </Text>
                             <Text style={styles.sidePrice}>
-                              ₹{trade.actual.buy_price} → ₹{trade.actual.sell_price}
+                              {formatPrice(trade.actual.buy_price)} → {formatPrice(trade.actual.sell_price)}
                             </Text>
                             <Text style={trade.actual.profit >= 0 ? styles.outcomeProfit : styles.outcomeLoss}>
-                              {trade.actual.profit >= 0 ? '+₹' : '-₹'}
-                              {formatRupees(Math.abs(trade.actual.profit))}
+                              {trade.actual.profit >= 0 ? '+' : '-'}
+                              {formatAmount(Math.abs(trade.actual.profit))}
                             </Text>
                           </View>
                           <View style={styles.divider} />
@@ -402,13 +401,13 @@ export default function ImpulseScreen() {
                               {trade.counterfactual.buy_date} → {trade.counterfactual.sell_date}
                             </Text>
                             <Text style={styles.sidePrice}>
-                              ₹{trade.counterfactual.buy_price} → ₹{trade.counterfactual.sell_price}
+                              {formatPrice(trade.counterfactual.buy_price)} → {formatPrice(trade.counterfactual.sell_price)}
                             </Text>
                             <Text
                               style={trade.counterfactual.profit >= 0 ? styles.outcomeProfit : styles.outcomeLoss}
                             >
-                              {trade.counterfactual.profit >= 0 ? '+₹' : '-₹'}
-                              {formatRupees(Math.abs(trade.counterfactual.profit))}
+                              {trade.counterfactual.profit >= 0 ? '+' : '-'}
+                              {formatAmount(Math.abs(trade.counterfactual.profit))}
                             </Text>
                           </View>
                         </View>

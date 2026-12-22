@@ -1,3 +1,4 @@
+import { formatPrice } from '../format/money.ts';
 // Pure logic for the Ask AI answer experience v3 (spec/api.md -> "Answer experience v3",
 // spec/agent.md 15.3-15.5, spec/ui.md -> "Ask AI answer experience v3"). No React, no native imports,
 // so it runs under plain Node in the chat tests. Everything here is defensive: the wire is untrusted,
@@ -111,12 +112,7 @@ export function formatScore(score: unknown): string {
 
 /** "1,420.50" with Indian digit grouping, prefixed with the rupee sign. */
 export function formatRupees(n: unknown): string {
-  if (typeof n !== 'number' || !Number.isFinite(n)) return '';
-  const [whole, dec] = Math.abs(n).toFixed(2).split('.');
-  const last3 = whole.slice(-3);
-  const rest = whole.slice(0, -3);
-  const grouped = rest ? `${rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',')},${last3}` : last3;
-  return `${n < 0 ? '-' : ''}\u20B9${grouped}.${dec}`;
+  return formatPrice(n);   // the app-wide formatter (src/format/money.ts)
 }
 
 export function formatPercent(n: unknown): string {

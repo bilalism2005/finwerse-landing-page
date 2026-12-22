@@ -104,13 +104,13 @@ export default function HealthScreen() {
           <Text style={styles.holdingSymbol}>{item.stock_symbol}</Text>
           <View style={[styles.scoreBadge, { backgroundColor: band ? getBadgeBackground(tokens, band, mode) : tokens.secondarySurface, ...(band ? getBadgeBorder(tokens, band, mode) : null), ...(band ? badgeInset(getBadgeBorder(tokens, band, mode), 12, 4) : null) }]}>
             <Text style={[styles.scoreBadgeText, { color: band ? BAND_COLOR[band] : tokens.textTertiary }]}>
-              {item.overall_score !== null ? Math.round(item.overall_score) : 'N/A'}
+              {item.overall_score !== null ? Math.round(item.overall_score) : 'Not available'}
             </Text>
           </View>
         </View>
         <Text style={styles.holdingMeta}>
-          Weight: {(item.weight * 100).toFixed(1)}%  ·  Tech: {item.technical_score ?? 'N/A'}  ·  Safety:{' '}
-          {item.safety_score ?? 'N/A'}
+          Weight: {(item.weight * 100).toFixed(1)}%  ·  Tech: {item.technical_score ?? 'Not available'}  ·  Safety:{' '}
+          {item.safety_score ?? 'Not available'}
         </Text>
       </View>
     );

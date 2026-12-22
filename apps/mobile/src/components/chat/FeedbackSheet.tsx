@@ -1,4 +1,5 @@
 import { KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { SheetEnter } from '../../../components/ui/SheetEnter';
 import { useState } from 'react';
 import type { ChatStyles } from './chatStyles';
 import type { ThemeTokens } from '../../theme/tokens';
@@ -13,10 +14,10 @@ export function FeedbackSheet({
   const [code, setCode] = useState<string | undefined>();
   const [text, setText] = useState('');
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       {/* The modal covers the whole screen, so no offset is needed to keep the note field above the keyboard. */}
       <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-        <View style={styles.sheet} accessibilityViewIsModal>
+        <SheetEnter style={styles.sheet} accessibilityViewIsModal>
           <Text style={styles.cardTitle} accessibilityRole="header">What went wrong?</Text>
           {FEEDBACK_REASONS.map((r) => (
             <Pressable
@@ -52,7 +53,7 @@ export function FeedbackSheet({
               <Text style={styles.primaryText}>Send</Text>
             </Pressable>
           </View>
-        </View>
+        </SheetEnter>
       </KeyboardAvoidingView>
     </Modal>
   );

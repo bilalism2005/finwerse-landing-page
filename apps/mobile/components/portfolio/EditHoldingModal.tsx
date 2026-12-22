@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { SheetEnter } from '@/components/ui/SheetEnter';
 import {
   ActivityIndicator,
   Alert,
@@ -109,9 +110,9 @@ export function EditHoldingModal({ visible, holding, onClose, tokens, onSubmit }
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={handleDismissAttempt}>
+    <Modal visible={visible} animationType="fade" transparent onRequestClose={handleDismissAttempt}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalOverlay}>
-        <View style={styles.modalContent}>
+        <SheetEnter style={styles.modalContent}>
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>Edit Position — {holding?.stock_symbol}</Text>
             <Pressable
@@ -188,7 +189,7 @@ export function EditHoldingModal({ visible, holding, onClose, tokens, onSubmit }
               )}
             </Pressable>
           </ScrollView>
-        </View>
+        </SheetEnter>
       </KeyboardAvoidingView>
     </Modal>
   );

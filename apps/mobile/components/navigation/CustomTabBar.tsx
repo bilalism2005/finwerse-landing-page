@@ -5,7 +5,7 @@
 // old bottom-tabs `Tabs` gave "for free" (keyboard-hide, safe-area inset) per the
 // Behavior-parity requirements in spec/ui.md.
 import { useEffect, useState } from 'react';
-import { Keyboard, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, Keyboard, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SymbolView } from 'expo-symbols';
 import { IconSymbol } from '../ui/IconSymbol';
@@ -38,23 +38,14 @@ const TAB_ICONS: Record<TabRouteName, (color: string) => JSX.Element> = {
   more: (color) => <IconSymbol size={28} name="ellipsis" color={color} />,
 };
 
-function hexToRgb(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '');
-  const value = parseInt(clean, 16);
-  return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
-}
-
-// Linear-interpolates between two hex colors by t (0..1) — used to drive the tab icons' tint
-// in sync with drag progress (spec/ui.md's "Visual / motion requirement" — the active tint must
-// visibly interpolate mid-drag, not just snap at the end).
-function mixColor(from: string, to: string, t: number): string {
-  const clampedT = Math.max(0, Math.min(1, t));
-  const [r1, g1, b1] = hexToRgb(from);
-  const [r2, g2, b2] = hexToRgb(to);
-  const r = Math.round(r1 + (r2 - r1) * clampedT);
-  const g = Math.round(g1 + (g2 - g1) * clampedT);
-  const b = Math.round(b1 + (b2 - b1) * clampedT);
-  return `rgb(${r}, ${g}, ${b})`;
+// The active tint follows the finger mid-drag (spec/ui.md "Visual / motion requirement") by cross-fading a grey and an
+// accent copy of each icon with an opacity interpolated straight from the pager's `position`. Before 2026-12-22 the bar
+// called setState on every drag frame to mix the colour, re-rendering the whole bar 60+ times a second (UI audit A1).
+function activeAmount(position: any, index: number, isFocused: boolean) {
+  if (position && typeof position.interpolate === 'function') {
+    return position.interpolate({ inputRange: [index - 1, index, index + 1], outputRange: [0, 1, 0], extrapolate: 'clamp' });
+  }
+  return isFocused ? 1 : 0;
 }
 
 // `MaterialTopTabBarProps` (expo-router/js-top-tabs) types this any-ish on purpose — the real
@@ -68,7 +59,6 @@ export function CustomTabBar({ state, navigation, position }: any) {
   const styles = createStyles(tokens);
   const insets = useSafeAreaInsets();
   const [keyboardVisible, setKeyboardVisible] = useState(false);
-  const [dragPosition, setDragPosition] = useState(state.index);
 
   // Parity requirement 1 (spec/ui.md): today's tabBarHideOnKeyboard: true hides the tab bar
   // while the keyboard is open (relevant on Ask AI's composer). material-top-tabs has no
@@ -82,18 +72,6 @@ export function CustomTabBar({ state, navigation, position }: any) {
     };
   }, []);
 
-  useEffect(() => {
-    if (!position || typeof position.addListener !== 'function') return;
-    const id = position.addListener(({ value }: { value: number }) => setDragPosition(value));
-    return () => position.removeListener(id);
-  }, [position]);
-
-  // Keeps the resting tint correct immediately after a tap-driven switch (or on first mount),
-  // without waiting for a drag event.
-  useEffect(() => {
-    setDragPosition(state.index);
-  }, [state.index]);
-
   if (keyboardVisible) {
     return null;
   }
@@ -102,8 +80,7 @@ export function CustomTabBar({ state, navigation, position }: any) {
     <View style={[styles.container, { paddingBottom: Math.max(insets.bottom, 8) }]}>
       {state.routes.map((route: { key: string; name: string }, index: number) => {
         const isFocused = state.index === index;
-        const distance = Math.max(0, 1 - Math.abs(dragPosition - index));
-        const color = mixColor(tokens.textTertiary, tokens.accent, distance);
+        const active = activeAmount(position, index, isFocused);
         const renderIcon = TAB_ICONS[route.name as TabRouteName];
 
         const onPress = () => {
@@ -127,12 +104,19 @@ export function CustomTabBar({ state, navigation, position }: any) {
                 bundled Pressable types resolve ReactNode from a different copy than this file's
                 ambient JSX namespace, producing a spurious structural mismatch (not a real
                 type error) unrelated to this feature. */}
-            {renderIcon ? (renderIcon(color) as any) : null}
+            {renderIcon ? (
+              <View>
+                {renderIcon(tokens.textTertiary) as any}
+                <Animated.View style={[StyleSheet.absoluteFill, styles.iconLayer, { opacity: active }]}>
+                  {renderIcon(tokens.accent) as any}
+                </Animated.View>
+              </View>
+            ) : null}
             {/* Selected state was color-only (design audit, 2026-08-27) -- same glyph, no
                 shape change, nothing for a color-blind user to key off. Dot fades in sync
                 with the same `distance` value already driving the icon tint, so it tracks
                 mid-drag instead of snapping. */}
-            <View style={[styles.selectedDot, { opacity: distance, backgroundColor: tokens.accent }]} />
+            <Animated.View style={[styles.selectedDot, { opacity: active, backgroundColor: tokens.accent }]} />
           </Pressable>
         );
       })}
@@ -154,6 +138,10 @@ function createStyles(tokens: ThemeTokens) {
       justifyContent: 'center',
       paddingTop: 8,
       paddingBottom: 4,
+    },
+    iconLayer: {
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     selectedDot: {
       width: 4,

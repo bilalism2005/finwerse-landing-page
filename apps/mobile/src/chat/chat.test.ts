@@ -586,3 +586,17 @@ test('chat list stays at the newest message unless the reader scrolled up (bug 2
   assert.equal(shouldStick({ pinned: true }), true);
   assert.equal(shouldStick({ pinned: false }), false);
 });
+
+test('one money formatter: Indian grouping, paise on prices, whole rupees on totals, plurals (UI audit 2026-12-22)', async () => {
+  const { formatPrice, formatAmount, formatCount, plural } = await import('../format/money.ts');
+  assert.equal(formatPrice(1235.5), '\u20B91,235.50');
+  assert.equal(formatPrice(1234567.891), '\u20B912,34,567.89');
+  assert.equal(formatAmount(1235500.4), '\u20B912,35,500');
+  assert.equal(formatAmount(-1200), '-\u20B91,200');
+  assert.equal(formatAmount(-0.2), '\u20B90');
+  assert.equal(formatCount(12500), '12,500');
+  assert.equal(formatPrice(null), '');
+  assert.equal(plural(1, 'trade', 'trades'), '1 trade');
+  assert.equal(plural(2, 'trade', 'trades'), '2 trades');
+  assert.equal(plural(12500, 'share', 'shares'), '12,500 shares');
+});

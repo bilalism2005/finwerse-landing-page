@@ -4,7 +4,7 @@ import type { PortfolioHolding } from '@/src/store/portfolioStore';
 import type { ThemeTokens } from '@/src/theme/tokens';
 import { useThemeStore } from '@/src/store/themeStore';
 import { badgeInset, getBadgeBackground, getBadgeBorder } from '@/src/theme/score-band';
-import { withAlpha, formatRupees } from './shared';
+import { withAlpha, formatRupees, formatPrice, formatCount } from './shared';
 
 interface HoldingCardProps {
   item: PortfolioHolding;
@@ -46,9 +46,9 @@ function HoldingCardImpl({ item, tokens, onSell, onEdit, onDelete }: HoldingCard
         <View style={styles.metricsRow}>
           <Text style={styles.metricsLine}>
             <Text style={styles.metricLabelInline}>Qty </Text>
-            <Text style={styles.metricValueInline}>{item.quantity}</Text>
+            <Text style={styles.metricValueInline}>{formatCount(item.quantity)}</Text>
             <Text style={styles.metricLabelInline}>  ·  Avg </Text>
-            <Text style={styles.metricValueInline}>{formatRupees(item.avg_price)}</Text>
+            <Text style={styles.metricValueInline}>{formatPrice(item.avg_price)}</Text>
             <Text style={styles.metricLabelInline}>  ·  Invested </Text>
             <Text style={styles.metricValueInline}>{formatRupees(totalInvested)}</Text>
           </Text>
@@ -57,16 +57,16 @@ function HoldingCardImpl({ item, tokens, onSell, onEdit, onDelete }: HoldingCard
         <View style={styles.metricsRow}>
           <Text style={styles.metricsLine}>
             <Text style={styles.metricLabelInline}>Sold Qty </Text>
-            <Text style={styles.metricValueInline}>{soldQty}</Text>
+            <Text style={styles.metricValueInline}>{formatCount(soldQty)}</Text>
             <Text style={styles.metricLabelInline}>  ·  Price </Text>
             <Text style={styles.metricValueInline}>
-              {item.sold_price != null ? formatRupees(item.sold_price) : '—'}
+              {item.sold_price != null ? formatPrice(item.sold_price) : '—'}
             </Text>
             <Text style={styles.metricLabelInline}>  ·  P&L </Text>
             {pnl !== null ? (
               <Text style={[styles.metricValueInline, { color: pnl >= 0 ? tokens.positive : tokens.negative }]}>
                 {pnl >= 0 ? '+' : ''}
-                {formatRupees(pnl)} ({pnlPct !== null ? `${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}%` : '0%'})
+                {formatRupees(pnl)}{pnlPct !== null ? ` (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}%)` : ''}
               </Text>
             ) : (
               <Text style={styles.metricValueInline}>—</Text>
@@ -78,7 +78,7 @@ function HoldingCardImpl({ item, tokens, onSell, onEdit, onDelete }: HoldingCard
       <View style={styles.cardMetaRow}>
         <View style={styles.periodTag}>
           <Text style={styles.periodTagText}>
-            {(item.intended_holding_period || 'medium').toUpperCase()}
+            {item.intended_holding_period ? item.intended_holding_period.toUpperCase() : 'PERIOD NOT SET'}
           </Text>
         </View>
       </View>
@@ -87,7 +87,7 @@ function HoldingCardImpl({ item, tokens, onSell, onEdit, onDelete }: HoldingCard
 
       <View style={styles.dateRow}>
         <Text style={styles.dateText}>
-          Bought: {item.purchase_date || 'Today'}{!isHeld && item.sold_date ? ` • Sold: ${item.sold_date}` : ''}
+          Bought: {item.purchase_date || 'date not set'}{!isHeld && item.sold_date ? ` • Sold: ${item.sold_date}` : ''}
         </Text>
       </View>
 

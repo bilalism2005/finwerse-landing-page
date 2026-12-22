@@ -68,6 +68,7 @@ export default function ArticleDetailScreen() {
             accessibilityRole="button"
             accessibilityLabel="Go back"
             onPress={() => router.back()}
+            hitSlop={6}
             style={({ pressed }) => [styles.headerIconButton, pressed && styles.headerIconButtonPressed]}
           >
             <IconSymbol name="chevron.left" size={20} color={tokens.textPrimary} />

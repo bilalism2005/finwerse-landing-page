@@ -61,3 +61,18 @@ animation respects Reduce Motion while keeping the swipe; screen pushes use the 
 2. **Score changes teleport:** switching Short / Medium / Long on Stock and Health swaps the number instantly. A 150 ms fade, with no movement, would show that the value changed.
 3. **The new score cards** (coming next) should use one gentle entrance for the whole card, not per-number.
 4. Pull-to-refresh exists only on News; Home and Portfolio would use the same native control.
+
+## Fixed (2026-12-22, owner: "fix all")
+- #1 watchlist star hidden on Stock detail until it is saved somewhere.
+- #2, #6, #7, #10, #12 one formatter for the whole app, `apps/mobile/src/format/money.ts`: Indian grouping by hand (no
+  `toLocaleString`), paise on per-share prices (₹1,235.50), whole rupees on totals and profits (₹12,35,500), grouped
+  counts (12,500), plurals ("1 trade", "2 trades", "1 share"). Portfolio, Sell pop-up, Impulse and chat all use it.
+- #3 "Bought: date not set"; #4 "PERIOD NOT SET"; #11 no made-up "(0%)".
+- #8 alerts: "RELIANCE's Short-term Technical score went above 40." / "When the Short-term Technical score goes above 40".
+- #9 "Not available" on Health, same as elsewhere.
+- #13 `hitSlop={6}` on the 38-point back buttons (Stock, Article, Alerts).
+- #14 a missing overall score shows "The score for this stock is not available yet." instead of "0 / 100".
+- A1 tab bar: icon tint and dot cross-fade from the pager's position with an animated opacity; no React re-render per drag frame.
+- A2 Add / Sell / Edit holding and chat feedback pop-ups: the backdrop fades, only the panel slides up
+  (`components/ui/SheetEnter.tsx`, 280 ms iOS sheet curve, off under Reduce Motion).
+- Not done: A3 (one press style, part of the motion pass), A4 (old chat dots, only while it is the fallback), A6 (needs an iPhone).

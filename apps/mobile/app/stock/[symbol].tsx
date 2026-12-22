@@ -69,7 +69,6 @@ export default function StockDetailScreen() {
   const [data, setData] = useState<StockScoreDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [isFavorited, setIsFavorited] = useState(false);
 
   useEffect(() => {
     fetchScore(timeframe);
@@ -105,23 +104,13 @@ export default function StockDetailScreen() {
           accessibilityRole="button"
           accessibilityLabel="Go back"
           onPress={() => router.back()}
+          hitSlop={6}
           style={({ pressed }) => [styles.headerIconButton, pressed && styles.headerIconButtonPressed]}
         >
           <IconSymbol name="chevron.left" size={20} color={tokens.textPrimary} />
         </Pressable>
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={isFavorited ? 'Remove from watchlist' : 'Add to watchlist'}
-          onPress={() => setIsFavorited((prev) => !prev)}
-          style={({ pressed }) => [styles.headerIconButton, pressed && styles.headerIconButtonPressed]}
-        >
-          <IconSymbol
-            name={isFavorited ? 'star.fill' : 'star'}
-            size={20}
-            color={isFavorited ? tokens.accent : tokens.textSecondary}
-          />
-        </Pressable>
+        {/* Watchlist star hidden until it is saved somewhere (UI audit 2026-12-22 #1): a control that forgets is worse than none. */}
       </View>
 
       <View style={styles.headerTitleBlock}>
@@ -176,9 +165,9 @@ export default function StockDetailScreen() {
             })}
           </View>
         </>
-      ) : error || !data ? (
+      ) : error || !data || !Number.isFinite(Number(data.overall)) || data.overall === null ? (
         <Pressable style={styles.errorBox} onPress={() => fetchScore(timeframe)}>
-          <Text style={styles.errorText}>{error || 'Stock score unavailable'}</Text>
+          <Text style={styles.errorText}>{error || 'The score for this stock is not available yet.'}</Text>
           <Text style={styles.retryText}>Tap to Retry</Text>
         </Pressable>
       ) : (

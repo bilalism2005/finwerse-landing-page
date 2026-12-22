@@ -40,6 +40,17 @@ function groupKeyFor(alert: Alert): string {
   return 'Universe-wide';
 }
 
+// Plain sentence for an alert (UI audit 2026-12-22 #8): "RELIANCE's Short-term Technical score went above 40."
+const ALERT_PERIOD: Record<string, string> = { short: 'Short-term', medium: 'Medium-term', long: 'Long-term' };
+const ALERT_SCORE: Record<string, string> = { overall: 'Overall', technical: 'Technical', safety: 'Safety', sentiment: 'Sentiment' };
+function alertSentence(alert: { timeframe?: string; score_type?: string; direction?: string; threshold_value?: number | string },
+                       symbol: string | null | undefined, triggered: boolean): string {
+  const what = `${ALERT_PERIOD[alert.timeframe ?? ''] ?? 'Short-term'} ${ALERT_SCORE[alert.score_type ?? ''] ?? 'Overall'} score`;
+  const dir = alert.direction === 'below' ? 'below' : 'above';
+  if (triggered) return `${symbol ? `${symbol}'s ` : ''}${what} went ${dir} ${alert.threshold_value}.`;
+  return `When the ${what} goes ${dir} ${alert.threshold_value}`;
+}
+
 export default function AlertsScreen() {
   const tokens = useThemeTokens();
   const styles = useMemo(() => createStyles(tokens), [tokens]);
@@ -246,7 +257,8 @@ export default function AlertsScreen() {
           accessibilityRole="button"
           accessibilityLabel={showForm ? 'Close new alert form' : 'New alert'}
           onPress={() => setShowForm((prev) => !prev)}
-          style={({ pressed }) => [styles.headerIconButton, pressed && styles.headerIconButtonPressed]}
+          hitSlop={6}
+            style={({ pressed }) => [styles.headerIconButton, pressed && styles.headerIconButtonPressed]}
         >
           <IconSymbol
             name={showForm ? 'xmark.circle.fill' : 'plus.circle.fill'}
@@ -301,8 +313,7 @@ export default function AlertsScreen() {
                     </Pressable>
                   </View>
                   <Text style={styles.alertDesc}>
-                    {alert.triggered_symbol} crossed {alert.direction} {alert.threshold_value} on{' '}
-                    {alert.timeframe} {alert.score_type}.
+                    {alertSentence(alert, alert.triggered_symbol, true)}
                   </Text>
                 </View>
               ))}
@@ -322,7 +333,7 @@ export default function AlertsScreen() {
                         style={[styles.alertRow, index !== groupAlerts.length - 1 && styles.alertRowDivider]}
                       >
                         <Text style={styles.alertDesc}>
-                          {alert.timeframe} {alert.score_type} is {alert.direction} {alert.threshold_value}
+                          {alertSentence(alert, null, false)}
                         </Text>
                         <Pressable
                           accessibilityRole="button"

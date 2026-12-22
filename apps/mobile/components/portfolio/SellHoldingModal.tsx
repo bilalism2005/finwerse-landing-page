@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { SheetEnter } from '@/components/ui/SheetEnter';
 import {
   ActivityIndicator,
   Alert,
@@ -14,7 +15,7 @@ import {
 } from 'react-native';
 import type { PortfolioHolding, PortfolioHoldingSell } from '@/src/store/portfolioStore';
 import type { ThemeTokens } from '@/src/theme/tokens';
-import { todayISO } from './shared';
+import { todayISO, formatPrice, plural } from './shared';
 
 interface SellHoldingModalProps {
   visible: boolean;
@@ -120,7 +121,7 @@ export function SellHoldingModal({ visible, holding, onClose, tokens, onSubmit }
     setError(null);
     Alert.alert(
       'Confirm sale?',
-      `Sell ${qtyNum} share${qtyNum === 1 ? '' : 's'} of ${holding.stock_symbol} at ₹${priceNum}?`,
+      `Sell ${plural(qtyNum, 'share', 'shares')} of ${holding.stock_symbol} at ${formatPrice(priceNum)}?`,
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Confirm', onPress: () => submitSale(qtyNum, priceNum) },
@@ -129,9 +130,9 @@ export function SellHoldingModal({ visible, holding, onClose, tokens, onSubmit }
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={handleDismissAttempt}>
+    <Modal visible={visible} animationType="fade" transparent onRequestClose={handleDismissAttempt}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalOverlay}>
-        <View style={styles.modalContent}>
+        <SheetEnter style={styles.modalContent}>
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>Record Sale — {holding?.stock_symbol}</Text>
             <Pressable
@@ -153,7 +154,7 @@ export function SellHoldingModal({ visible, holding, onClose, tokens, onSubmit }
                 Held Quantity: <Text style={styles.infoBannerValue}>{holding?.quantity}</Text>
               </Text>
               <Text style={styles.infoBannerText}>
-                Avg Buy: <Text style={styles.infoBannerValue}>₹{holding?.avg_price}</Text>
+                Avg Buy: <Text style={styles.infoBannerValue}>{formatPrice(holding?.avg_price)}</Text>
               </Text>
             </View>
 
@@ -227,7 +228,7 @@ export function SellHoldingModal({ visible, holding, onClose, tokens, onSubmit }
               )}
             </Pressable>
           </ScrollView>
-        </View>
+        </SheetEnter>
       </KeyboardAvoidingView>
     </Modal>
   );
