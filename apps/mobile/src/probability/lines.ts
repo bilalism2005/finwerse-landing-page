@@ -188,11 +188,11 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
       caption: `at least this much in ${conf} of 100 cases`, avg: null, higherIsBetter: false,
       accuracy: acc(row.mv_dn_came_true, row.mv_dn_lowest_year, row.mv_dn_highest_year),
       a11y: sentence('fell', row.mv_dn_pct, row.mv_dn_came_true, row.mv_dn_lowest_year, row.mv_dn_highest_year) });
-    // Owner 2026-12-23: show only ONE of the two rows. Which one = which direction is more likely at all: the went-up
-    // model's chance of ending higher vs the went-down model's chance of ending lower (rule 69: up_model, down_model).
-    // A tie, or no direction numbers, shows the rise. The row itself is unchanged.
+    // Owner 2026-12-23: show only ONE of the two rows, chosen by the stock's rank among the day's stocks (the beats-most
+    // model, which is what separates good stocks from bad ones): the top half shows the rise row, the bottom half the
+    // fall row. No rank stored shows the rise. The row itself is unchanged.
     const up = stats[stats.length - 2], dn = stats[stats.length - 1];
-    const lossMoreLikely = row.up_model != null && row.down_model != null && row.down_model > row.up_model;
+    const lossMoreLikely = row.score_rank != null && row.rank_total != null && row.score_rank > row.rank_total / 2;
     stats.splice(stats.length - 2, 2, lossMoreLikely ? dn : up);
   } else if (row.tup_n != null && row.tdn_n != null && row.touch_pct) {
     const x = `${Math.round(row.touch_pct * 100)}%`;
