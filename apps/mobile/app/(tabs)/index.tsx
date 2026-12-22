@@ -275,7 +275,9 @@ export default function HomeScreen() {
         <TextInput
           ref={searchInputRef}
           style={styles.searchInput}
-          placeholder="Search by name or ticker, e.g. Reliance"
+          placeholder="Search stocks, e.g. Reliance"
+          numberOfLines={1}
+          multiline={false}
           placeholderTextColor={tokens.textTertiary}
           value={searchQuery}
           onChangeText={setSearchQuery}
