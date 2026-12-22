@@ -15,10 +15,24 @@ from training import config
 
 
 def main(out_path: str) -> int:
+    data = read_market(config.LOCK_DATE)
+    latest = max(d[-1] for d, _ in data["stocks"].values())
+    if latest >= np.datetime64(config.LOCK_DATE):
+        raise SystemExit("refusing to write: data at or after the lock date was read")
+    with open(out_path, "wb") as fh:
+        pickle.dump({"stocks": data["stocks"], "nifty": data["nifty"], "lock_date": config.LOCK_DATE.isoformat(),
+                     "programme": config.PROGRAMME_VERSION}, fh)
+    print(f"stocks {len(data['stocks'])} rows {sum(len(d) for d, _ in data['stocks'].values())} nifty {len(data['nifty'])} latest {latest}")
+    return 0
+
+
+def read_market(until) -> dict:
+    """Read candles and the Nifty 50 for dates before `until` (READ ONLY). The development export passes the lock date;
+    only the final-exam export (training/exam.py, owner-approved) passes a later date."""
     load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
     from database import SessionLocal
     from services import price_adjustment as pa
-    lock = config.LOCK_DATE.isoformat()
+    lock = until.isoformat()
     db = SessionLocal()
     try:
         db.execute(text("SET TRANSACTION READ ONLY"))
@@ -54,13 +68,7 @@ def main(out_path: str) -> int:
     finally:
         db.rollback()
         db.close()
-    latest = max(d[-1] for d, _ in stocks.values())
-    if latest >= np.datetime64(config.LOCK_DATE):
-        raise SystemExit("refusing to write: data at or after the lock date was read")
-    with open(out_path, "wb") as fh:
-        pickle.dump({"stocks": stocks, "nifty": nifty, "lock_date": lock, "programme": config.PROGRAMME_VERSION}, fh)
-    print(f"stocks {len(stocks)} rows {sum(len(d) for d, _ in stocks.values())} nifty {len(nifty)} latest {latest}")
-    return 0
+    return {"stocks": stocks, "nifty": nifty}
 
 
 if __name__ == "__main__":

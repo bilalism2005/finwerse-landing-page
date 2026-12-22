@@ -175,6 +175,58 @@ check("the track record produced chances for 2019", (tr_a["year"] == 2019).any()
 check("the 2019 track-record chance does not change when 2019's own outcomes change",
       np.allclose(tr_a.loc[tr_a["year"] == 2019, "p_tr"], tr_b.loc[tr_b["year"] == 2019, "p_tr"]))
 
+# ---- 9. the final exam: refuses unknown, altered or already examined candidates and runs without approval; its shown
+#         lines use only outcomes known before each exam year
+import json  # noqa: E402
+import pickle  # noqa: E402
+from training import exam  # noqa: E402
+with tempfile.TemporaryDirectory() as tmp:
+    art = os.path.join(tmp, "artifacts")
+    os.makedirs(art)
+    reg = os.path.join(tmp, "registry.jsonl")
+    spec = {"features": feats, "label": "rise", "horizon": 15, "model": "trees", "split": "", "lock_date": "2019-01-01"}
+    h = exam.spec_hash(spec)
+    with open(os.path.join(art, f"{h}.pkl"), "wb") as fh:
+        pickle.dump({"spec": spec, "models": {"all": None}}, fh)
+    with open(reg, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"spec_hash": h, "status": "frozen_candidate", "spec": spec}) + "\n")
+
+    def refused(fn):
+        try:
+            fn()
+            return False
+        except SystemExit:
+            return True
+    check("a frozen, intact candidate loads", exam.load_frozen(h, reg, art)[0] == spec)
+    check("an unfrozen candidate is refused", refused(lambda: exam.load_frozen("0" * 16, reg, art)))
+    bad = {**spec, "horizon": 60}
+    with open(os.path.join(art, "f" * 16 + ".pkl"), "wb") as fh:
+        pickle.dump({"spec": bad, "models": {}}, fh)
+    with open(reg, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"spec_hash": "f" * 16, "status": "frozen_candidate", "spec": bad}) + "\n")
+    check("a model file that does not match its frozen hash is refused", refused(lambda: exam.load_frozen("f" * 16, reg, art)))
+    led = Ledger(os.path.join(tmp, "ledger.jsonl"))
+    tid = led.start({"check": "final_exam", "exam_of": h})
+    check("an exam started but never finished is refused unless resumed after a crash",
+          refused(lambda: exam.examine(cases, None, None, "2019-01-01", "2020-01-01", {h: (spec, None)}, led, reg, "test")))
+    led.result(tid, {"done": True})
+    check("a second exam of the same candidate is refused (ledger)",
+          refused(lambda: exam.examine(cases, None, None, "2019-01-01", "2020-01-01", {h: (spec, None)}, led, reg, "test", resume=True)))
+    with open(reg, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"spec_hash": h, "status": "final_exam"}) + "\n")
+    check("an examined candidate is refused (registry)", refused(lambda: exam.load_frozen(h, reg, art)))
+    check("the exam run is refused without the owner's approval", refused(lambda: exam.main(["run", os.path.join(tmp, "x.pkl")])))
+    check("the exam export is refused without the owner's approval", refused(lambda: exam.main(["export", os.path.join(tmp, "x.pkl")])))
+tl = tt.merge(cases[["sym_id", "date", "exit15"]].rename(columns={"exit15": "exit"}), on=["sym_id", "date"])
+for c in ("out_fall", "out_beat", "out_xs"):
+    tl[c] = tl["out_rise"]
+la = exam.shown_lines(tl, [2019], 15, None)
+spy2 = tl.copy()
+spy2.loc[spy2["year"] == 2019, "out_rise"] = 1.0
+lb = exam.shown_lines(spy2, [2019], 15, None)
+check("the exam's shown line for 2019 does not change when 2019's own outcomes change",
+      la["rise"]["by_year"][2019]["said"] == lb["rise"]["by_year"][2019]["said"])
+
 print()
 if failures:
     print(f"{len(failures)} CHECK(S) FAILED: {failures}")
