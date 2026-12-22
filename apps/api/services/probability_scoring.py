@@ -178,14 +178,17 @@ def collect_cases(market_reader, today: date):
             state["on"] = state["nifty"].index.max()
         on = state["on"]
         fresh = {s: v for s, v in chunk.items() if pd.Timestamp(v[0][-1]) == on}
-        parts.extend(stock_rows(fresh, state["nifty"], pd.DatetimeIndex([on]), first_id=seen[0]))
+        rows = stock_rows(fresh, state["nifty"], pd.DatetimeIndex([on]), first_id=seen[0])
+        if rows:                                   # one table per chunk, not one per stock: far less memory
+            parts.append(pd.concat(rows, ignore_index=True))
         seen[0] += len(chunk)
         for s in fresh:
             vols[s] = usual_vol(*fresh[s])
 
     market_reader(today + timedelta(days=1), on_chunk=take)
-    if len(parts) < MIN_STOCKS:
-        raise RuntimeError(f"only {len(parts)} stocks have a candle on {state.get('on')}")
+    n = sum(len(p) for p in parts)
+    if n < MIN_STOCKS:
+        raise RuntimeError(f"only {n} stocks have a candle on {state.get('on')}")
     return rank_features(finish_cases(parts, state["nifty"])), vols, state["on"]
 
 

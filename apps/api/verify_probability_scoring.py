@@ -98,8 +98,14 @@ here = os.path.dirname(os.path.abspath(__file__))
 for script in ("run_daily_batch.py", "run_batch_prices_technical.py"):
     with open(os.path.join(here, "scripts", script), encoding="utf-8") as fh:
         src = fh.read()
-    check(f"{script} runs the probability stage and fails the run visibly if it fails",
-          "run_probability_stage(db)" in src and "PROBABILITY_SCORES_FAILED" in src)
+    tail = src[src.rindex("hand_over("):] if "hand_over(" in src else ""
+    check(f"{script} hands over to the probability stage as its LAST step (fresh process, after alerts and filings)",
+          "from scripts.run_probability_stage import hand_over" in src and "run_probability_stage(db)" not in src
+          and tail.count("\n") <= 6)
+with open(os.path.join(here, "scripts", "run_probability_stage.py"), encoding="utf-8") as fh:
+    st = fh.read()
+check("the stage script replaces the batch process (execv) and keeps the batch's exit code, failing visibly on its own failure",
+      "os.execv(" in st and "--prior-exit" in st and "PROBABILITY_SCORES_FAILED" in st)
 
 # ---- A3. the live check: summary and report (outcome columns never overwrite the stored numbers)
 from services import probability_check as pc  # noqa: E402

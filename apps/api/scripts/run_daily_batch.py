@@ -41,6 +41,7 @@ def run():
     db = SessionLocal()
     adjustment = None
     stages_failed = []
+    crashed = False
     try:
         processor = BatchProcessor(db)
         # Price adjustment: NSE sync, then the run context (spec/capabilities/price-adjustment.md rule 23).
@@ -59,11 +60,7 @@ def run():
         adjustment.finish()
         # LAST in the loop and before alerts.
         snapshot = run_score_snapshot_stage(db, run_date, new_batch_run_id(), processor=processor)
-        # Probability scores (spec/capabilities/probability-scores.md rule 63): after the candles are stored. Never raises.
-        from services.probability_scoring import run_probability_stage
-        probability = run_probability_stage(db)
-        stages_failed = [name for name, outcome in (("NIFTY_SYNC_FAILED", nifty), ("SCORE_SNAPSHOT_FAILED", snapshot),
-                                                    ("PROBABILITY_SCORES_FAILED", probability))
+        stages_failed = [name for name, outcome in (("NIFTY_SYNC_FAILED", nifty), ("SCORE_SNAPSHOT_FAILED", snapshot))
                          if outcome.failed]
         
         # 3. Run Alerts Processor immediately after scores are updated
@@ -79,7 +76,7 @@ def run():
         
     except Exception as e:
         logger.error(f"Failed to run batch processor: {e}")
-        sys.exit(1)
+        crashed = True
     finally:
         # Garbage collect triggered alerts older than 30 days
         try:
@@ -93,14 +90,20 @@ def run():
             
         db.close()
     
-    if adjustment is not None and adjustment.sync_failed:
+    code = 1 if crashed else 0
+    if not crashed and adjustment is not None and adjustment.sync_failed:
         # Everything above scored from the stored actions; fail the cron visibly (rule 24).
         logger.error("Batch finished but CORPORATE_ACTIONS_SYNC_FAILED; exiting non-zero.")
-        sys.exit(1)
-    if stages_failed:
+        code = 1
+    if not crashed and stages_failed:
         logger.error(f"Batch finished but {', '.join(stages_failed)}; exiting non-zero.")
-        sys.exit(1)
-    logger.info("Batch job complete.")
+        code = 1
+    if not crashed:
+        logger.info("Batch job complete.")
+    # LAST of all (rule 63): the probability scores in a fresh process, after alerts and filings, so they can never
+    # stop those steps and the batch's memory is released first (2026-12-22: in-process it was killed at 512 MB).
+    from scripts.run_probability_stage import hand_over
+    hand_over(code)
 
 if __name__ == "__main__":
     run()
