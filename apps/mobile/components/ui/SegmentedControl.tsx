@@ -6,6 +6,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
 import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import type { ThemeTokens } from '../../src/theme/tokens';
+import { hapticSelection } from '../../src/haptics';
 
 export const EASE_IN_OUT = Easing.bezier(0.77, 0, 0.175, 1);
 const PAD = 4;
@@ -54,7 +55,7 @@ export function SegmentedControl<V extends string>({
         return (
           <Pressable
             key={o.value}
-            onPress={() => { if (!selected) onChange(o.value); }}
+            onPress={() => { if (!selected) { hapticSelection(); onChange(o.value); } }}
             accessibilityRole="tab"
             accessibilityState={{ selected }}
             accessibilityLabel={o.label}

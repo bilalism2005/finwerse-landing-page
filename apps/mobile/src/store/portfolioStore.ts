@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { hapticLight, hapticSuccess, withHaptics } from '../haptics';
 import { currentUserId, readCache, writeCache } from '../cache/cache';
 import { getSupabase } from '@finwerse/shared';
 import { apiClient } from '../api/client';
@@ -301,3 +302,8 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
     }
   },
 }));
+
+// A light vibration when a holding is recorded, sold, edited or deleted (UI pass 2026-12-22; no-op on old builds).
+withHaptics(usePortfolioStore, {
+  addHolding: hapticSuccess, sellHolding: hapticSuccess, updateHolding: hapticLight, deleteHolding: hapticLight,
+});

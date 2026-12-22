@@ -868,6 +868,7 @@ Built from Emil Kowalski's animate-expo / improve-animations rules (`research/mo
 - Private entries are keyed by user id and every saved copy is wiped on Sign Out.
 - Alerts, Market News, Portfolio News, Impulse Analyzer and Ask AI (the last chat and chat list) open on their saved copy too (per user, wiped on Sign Out); Ask AI refreshes the shown chat quietly, never replacing a chat the user has since changed.
 - "Has it changed?": the API fingerprints its read answers (ETag, `services/etag.py`); the app keeps the last answer per address in memory and an unchanged answer comes back as an empty 304.
+- **Haptics** (`apps/mobile/src/haptics.ts`, `expo-haptics`, needs an app build made on or after 2026-12-22; older builds load the same update and simply do nothing): a selection tick when a segmented switch changes; success when a holding is added or sold, or an alert saved; light when a holding is edited or deleted, or an alert deleted. Only after the action succeeded; never on scroll; always with a visible change.
 - Press feedback (`PressableScale`) on list rows, Portfolio card actions, More, Alerts, Login, News and Impulse buttons; the Portfolio All / Held / Sold filter uses the sliding switch; the Health gauge arc draws in on first load (600 ms) and glides on a timeframe change (300 ms).
 
 ## Error States

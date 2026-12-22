@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { hapticLight, hapticSuccess, withHaptics } from '../haptics';
 import { currentUserId, loadWithCache } from '../cache/cache';
 import apiClient from '../api/client';
 
@@ -66,3 +67,6 @@ export const useAlertsStore = create<AlertsState>((set) => ({
     }
   },
 }));
+
+// A light vibration when an alert is saved or deleted (UI pass 2026-12-22; no-op on old builds).
+withHaptics(useAlertsStore, { createAlert: hapticSuccess, deleteAlert: hapticLight });
