@@ -8,6 +8,7 @@ Labels (owner decisions 2026-12-22), measured from the close of D, h trading day
                         (daily volatility of the last 63 sessions x sqrt(h), known at D)
   ret   = the return after costs (money figures only)
 """
+import re
 from typing import Dict, Iterable, Tuple
 
 import numpy as np
@@ -125,11 +126,16 @@ def build_cases(stocks: Dict[str, Tuple], nifty: pd.Series, calendar: pd.Datetim
     return cases
 
 
-def meta_columns() -> set:
+META_PREFIXES = LABELS + ("usual", "ret", "raw", "exit", "cond", "condn")
+META_PATTERN = re.compile(r"^(" + "|".join(sorted(META_PREFIXES, key=len, reverse=True)) + r")\d+$")
+
+
+def meta_columns(columns=()) -> set:
+    """Identity, labels and outcomes: never inputs. Matches the labels of ANY horizon (p3 adds horizons later)."""
     m = {"symbol", "sym_id", "date", "turnover", "tier"}
     for hz in config.HORIZONS:
-        m |= {f"{x}{hz}" for x in LABELS + ("usual", "ret", "raw", "exit", "cond", "condn")}
-    return m
+        m |= {f"{x}{hz}" for x in META_PREFIXES}
+    return m | {c for c in columns if META_PATTERN.match(c)}
 
 
 def rank_features(cases: pd.DataFrame) -> pd.DataFrame:
@@ -144,7 +150,8 @@ def rank_features(cases: pd.DataFrame) -> pd.DataFrame:
 def feature_columns(cases: pd.DataFrame, families: Iterable[str] = ()) -> list:
     from .features import family_of
     fam = set(families)
-    return [c for c in cases.columns if c not in meta_columns() and (not fam or family_of(c) in fam)]
+    meta = meta_columns(cases.columns)
+    return [c for c in cases.columns if c not in meta and (not fam or family_of(c) in fam)]
 
 
 def signal_calendar(nifty: pd.Series) -> pd.DatetimeIndex:

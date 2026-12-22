@@ -36,6 +36,12 @@ def main(argv=None) -> int:
     cases = pd.read_pickle(a.cache + ".cases.pkl")
     if cases["date"].max() >= pd.Timestamp(config.LOCK_DATE):
         raise SystemExit("refusing: the cases include the locked years")
+    if f"{a.label}{a.horizon}" not in cases:                      # p3: a horizon outside the built set is added here
+        from training.cases import add_horizon
+        with open(a.cache, "rb") as fh:
+            data = pickle.load(fh)
+        nifty = pd.Series({pd.Timestamp(d): v for d, v in data["nifty"]}).sort_index()
+        cases = add_horizon(cases, data["stocks"], nifty, a.horizon, copy=False)
     fams = [f for f in a.families.split(",") if f]
     feats = feature_columns(cases, fams)
     y_col = f"{a.label}{a.horizon}"

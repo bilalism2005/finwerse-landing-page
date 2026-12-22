@@ -1,0 +1,389 @@
+{
+ "10": {
+  "cases": 456965,
+  "usual_move_median_pct": 7.7,
+  "beat_nifty_by_beat_fifth": [
+   39.0,
+   41.5,
+   43.0,
+   44.5,
+   46.5
+  ],
+  "beat_nifty_by_main_fifth": [
+   38.2,
+   41.4,
+   43.2,
+   44.6,
+   47.1
+  ],
+  "beat_nifty_all": 42.9,
+  "beats_most_by_fifth": [
+   43.3,
+   47.8,
+   50.5,
+   52.6,
+   55.7
+  ],
+  "went_up_by_fifth": [
+   44.6,
+   48.2,
+   49.9,
+   51.3,
+   53.8
+  ],
+  "off_by": {
+   "beat_nifty_fifth": 0.8,
+   "beats_most_fifth": 0.5,
+   "went_up_fifth": 1.7
+  },
+  "rose_a_lot": {
+   "3pct": {
+    "of_risers_by_fifth": [
+     69.3,
+     67.7,
+     66.7,
+     65.1,
+     63.2
+    ],
+    "of_all_by_fifth": [
+     30.9,
+     32.6,
+     33.2,
+     33.4,
+     34.0
+    ],
+    "off_by_of_all": 2.7
+   },
+   "5pct": {
+    "of_risers_by_fifth": [
+     54.0,
+     51.3,
+     49.9,
+     47.5,
+     45.0
+    ],
+    "of_all_by_fifth": [
+     24.1,
+     24.8,
+     24.9,
+     24.4,
+     24.2
+    ],
+    "off_by_of_all": 2.6
+   },
+   "10pct": {
+    "of_risers_by_fifth": [
+     28.7,
+     24.9,
+     23.1,
+     21.3,
+     19.0
+    ],
+    "of_all_by_fifth": [
+     12.8,
+     12.0,
+     11.5,
+     10.9,
+     10.2
+    ],
+    "off_by_of_all": 1.4
+   },
+   "usual_move": {
+    "of_risers_by_fifth": [
+     30.6,
+     32.6,
+     33.3,
+     33.7,
+     34.6
+    ],
+    "of_all_by_fifth": [
+     13.6,
+     15.7,
+     16.6,
+     17.3,
+     18.6
+    ],
+    "fell_usual_of_all_by_fifth": [
+     12.1,
+     12.6,
+     12.5,
+     12.2,
+     11.8
+    ],
+    "off_by_of_all": 1.1
+   }
+  },
+  "median_gain_of_risers_by_fifth_pct": [
+   5.6,
+   5.2,
+   5.0,
+   4.7,
+   4.4
+  ],
+  "median_loss_of_fallers_by_fifth_pct": [
+   -5.2,
+   -4.6,
+   -4.2,
+   -3.9,
+   -3.5
+  ]
+ },
+ "30": {
+  "cases": 451683,
+  "usual_move_median_pct": 13.3,
+  "beat_nifty_by_beat_fifth": [
+   40.1,
+   43.3,
+   44.4,
+   46.2,
+   49.2
+  ],
+  "beat_nifty_by_main_fifth": [
+   39.7,
+   43.0,
+   44.9,
+   46.3,
+   49.4
+  ],
+  "beat_nifty_all": 44.7,
+  "beats_most_by_fifth": [
+   43.6,
+   48.0,
+   50.5,
+   52.2,
+   55.5
+  ],
+  "went_up_by_fifth": [
+   46.5,
+   50.1,
+   52.2,
+   53.5,
+   55.9
+  ],
+  "off_by": {
+   "beat_nifty_fifth": 2.3,
+   "beats_most_fifth": 0.8,
+   "went_up_fifth": 3.8
+  },
+  "rose_a_lot": {
+   "5pct": {
+    "of_risers_by_fifth": [
+     72.2,
+     70.6,
+     70.3,
+     69.3,
+     70.3
+    ],
+    "of_all_by_fifth": [
+     33.6,
+     35.3,
+     36.7,
+     37.1,
+     39.3
+    ],
+    "off_by_of_all": 4.9
+   },
+   "10pct": {
+    "of_risers_by_fifth": [
+     50.6,
+     47.7,
+     46.7,
+     45.6,
+     46.5
+    ],
+    "of_all_by_fifth": [
+     23.5,
+     23.9,
+     24.4,
+     24.4,
+     26.0
+    ],
+    "off_by_of_all": 4.9
+   },
+   "20pct": {
+    "of_risers_by_fifth": [
+     24.6,
+     21.3,
+     19.7,
+     18.6,
+     19.1
+    ],
+    "of_all_by_fifth": [
+     11.5,
+     10.7,
+     10.3,
+     10.0,
+     10.7
+    ],
+    "off_by_of_all": 2.6
+   },
+   "usual_move": {
+    "of_risers_by_fifth": [
+     32.5,
+     35.7,
+     36.9,
+     37.3,
+     38.9
+    ],
+    "of_all_by_fifth": [
+     15.1,
+     17.9,
+     19.3,
+     20.0,
+     21.7
+    ],
+    "fell_usual_of_all_by_fifth": [
+     11.3,
+     12.3,
+     12.0,
+     11.5,
+     10.8
+    ],
+    "off_by_of_all": 2.5
+   }
+  },
+  "median_gain_of_risers_by_fifth_pct": [
+   10.2,
+   9.4,
+   9.2,
+   8.9,
+   9.2
+  ],
+  "median_loss_of_fallers_by_fifth_pct": [
+   -8.9,
+   -7.8,
+   -7.3,
+   -7.0,
+   -6.7
+  ]
+ },
+ "126": {
+  "cases": 426972,
+  "usual_move_median_pct": 27.4,
+  "beat_nifty_by_beat_fifth": [
+   42.3,
+   44.6,
+   46.1,
+   48.1,
+   50.7
+  ],
+  "beat_nifty_by_main_fifth": [
+   42.0,
+   44.8,
+   45.8,
+   47.6,
+   51.6
+  ],
+  "beat_nifty_all": 46.4,
+  "beats_most_by_fifth": [
+   44.8,
+   48.2,
+   49.5,
+   51.5,
+   55.8
+  ],
+  "went_up_by_fifth": [
+   50.5,
+   53.7,
+   54.9,
+   56.5,
+   60.2
+  ],
+  "off_by": {
+   "beat_nifty_fifth": 6.6,
+   "beats_most_fifth": 1.0,
+   "went_up_fifth": 11.8
+  },
+  "rose_a_lot": {
+   "10pct": {
+    "of_risers_by_fifth": [
+     76.5,
+     75.3,
+     74.6,
+     74.6,
+     75.3
+    ],
+    "of_all_by_fifth": [
+     38.6,
+     40.4,
+     40.9,
+     42.2,
+     45.3
+    ],
+    "off_by_of_all": 13.0
+   },
+   "20pct": {
+    "of_risers_by_fifth": [
+     57.9,
+     55.1,
+     54.4,
+     53.9,
+     54.4
+    ],
+    "of_all_by_fifth": [
+     29.2,
+     29.6,
+     29.9,
+     30.5,
+     32.7
+    ],
+    "off_by_of_all": 12.2
+   },
+   "40pct": {
+    "of_risers_by_fifth": [
+     32.4,
+     29.4,
+     28.1,
+     27.5,
+     26.8
+    ],
+    "of_all_by_fifth": [
+     16.3,
+     15.8,
+     15.4,
+     15.5,
+     16.1
+    ],
+    "off_by_of_all": 7.9
+   },
+   "usual_move": {
+    "of_risers_by_fifth": [
+     40.5,
+     43.4,
+     44.6,
+     45.0,
+     46.7
+    ],
+    "of_all_by_fifth": [
+     20.5,
+     23.3,
+     24.5,
+     25.4,
+     28.1
+    ],
+    "fell_usual_of_all_by_fifth": [
+     9.4,
+     9.9,
+     9.7,
+     9.0,
+     8.0
+    ],
+    "off_by_of_all": 8.0
+   }
+  },
+  "median_gain_of_risers_by_fifth_pct": [
+   25.0,
+   23.1,
+   22.6,
+   22.3,
+   22.4
+  ],
+  "median_loss_of_fallers_by_fifth_pct": [
+   -17.4,
+   -15.6,
+   -14.9,
+   -14.2,
+   -13.6
+  ]
+ }
+}

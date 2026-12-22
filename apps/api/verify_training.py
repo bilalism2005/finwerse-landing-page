@@ -181,7 +181,9 @@ base = cases.drop(columns=[c for c in cases.columns if c.endswith("15") and not 
 again = add_horizon(base, stocks, nifty, 15)
 same = all(np.allclose(np.nan_to_num(again[c].astype(float)), np.nan_to_num(cases[c].astype(float)))
            for c in ("rise15", "fall15", "beat15", "ret15", "raw15", "xs15"))
-check("labels added later for a horizon equal those built with the cases", same and (again["exit15"].fillna(pd.Timestamp(0)) == cases["exit15"].fillna(pd.Timestamp(0))).all())
+more = add_horizon(cases, stocks, nifty, 10)
+check("adding a horizon's labels later never turns them into inputs (the input list is unchanged)", feature_columns(more) == feats)
+check("labels added later for a horizon equal those built with the cases",same and (again["exit15"].fillna(pd.Timestamp(0)) == cases["exit15"].fillna(pd.Timestamp(0))).all())
 
 # ---- 9. the final exam: refuses unknown, altered or already examined candidates and runs without approval; its shown
 #         lines use only outcomes known before each exam year
