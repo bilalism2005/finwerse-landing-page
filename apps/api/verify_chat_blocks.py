@@ -713,6 +713,14 @@ def sc_chips():
 orig_cc = A.client_chips
 mutated("the stored intent leaked to the client", lambda: setattr(A, "client_chips", lambda cs: list(cs)), lambda: setattr(A, "client_chips", orig_cc), sc_chips)
 
+# footer date = the answer's main data, not the oldest card (owner 2026-12-22, "Data as of 24 Aug" on a December answer)
+from agent.answer import answer_as_of  # noqa: E402
+_b = [{"type": "score_strip", "as_of": "2026-12-21"}, {"type": "price_card", "as_of": "2026-12-22"},
+      {"type": "fact_list", "as_of": "2026-11-30"}, {"type": "news_list", "as_of": "2026-08-24"}]
+check("the footer shows the scores' date, not an old news or company-figures card", answer_as_of(_b) == "2026-12-21")
+check("a news-only answer shows its newest news date", answer_as_of([{"type": "news_list", "as_of": "2026-08-24"}, {"type": "news_list", "as_of": "2026-12-01"}]) == "2026-12-01")
+check("no dated card: no footer date", answer_as_of([{"type": "fact_list"}]) is None)
+
 print()
 if failures:
     print(f"{len(failures)} FAILED:")

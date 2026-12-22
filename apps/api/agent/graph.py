@@ -1338,10 +1338,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             if explain:
                 break
         chips = answer_mod.build_chips(wf, ctx, kept, depth, [i for i in state.get("intents", [])], _ranked_periods(state), explain, can_alert=deps.actions is not None)
-        dates = sorted(b["as_of"] for b in kept if b.get("as_of"))
+        as_of = answer_mod.answer_as_of(kept)
         # A decision answer that already opens with "Ask AI cannot advise whether to act on a stock." does not repeat it as the generic line (owner, 2026-12-21).
         advice = answer_mod.ADVICE_LINE if (answer_mod.WORKFLOWS[wf]["advice"] and not summary.lstrip().startswith(answer_mod.DECISION_SENTENCE)) else ""
-        ans = answer_mod.Answer(summary, advice, kept, answer_mod.meaning_text(items), limits, chips, wf, depth, dates[0] if dates else None)
+        ans = answer_mod.Answer(summary, advice, kept, answer_mod.meaning_text(items), limits, chips, wf, depth, as_of)
         return {"answer": {"summary": ans.summary, "advice": ans.advice, "blocks": ans.blocks, "meaning": ans.meaning, "limits": ans.limits, "chips": ans.chips,
                            "workflow": wf, "depth": depth, "data_as_of": ans.data_as_of}, "blocks": kept, "blocks_dropped": dropped}
 

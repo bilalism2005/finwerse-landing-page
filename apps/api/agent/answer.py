@@ -486,6 +486,20 @@ def client_chips(chips: Sequence[Dict[str, Any]]) -> List[Dict[str, str]]:
     return [{"id": c["id"], "label": c["label"], "kind": c["kind"]} for c in chips]
 
 
+# The "Data as of" footer (owner 2026-12-22): the date of the answer's MAIN data (scores, prices, holdings, ranked
+# lists), not the oldest card. A news card from August used to make a whole answer read "Data as of 24 Aug" though
+# its scores were from that day. Other cards (news, company figures) keep their own date on the card.
+MAIN_BLOCK_TYPES = ("score_strip", "driver_list", "ranked_list", "compare_grid", "holdings_list", "trade_card", "price_card")
+
+
+def answer_as_of(blocks: List[Dict[str, Any]]) -> Optional[str]:
+    main = sorted(b["as_of"] for b in blocks if b.get("as_of") and b.get("type") in MAIN_BLOCK_TYPES)
+    if main:
+        return main[0]
+    rest = sorted(b["as_of"] for b in blocks if b.get("as_of"))
+    return rest[-1] if rest else None
+
+
 # --------------------------------------------------------------------------------------------- assembling
 @dataclass
 class Answer:
