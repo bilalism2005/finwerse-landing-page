@@ -106,6 +106,36 @@ so certainty is lower than at 15 and 60 days. At Long, one model for all wins; t
   53%) but its level is off by about 29 points, because whole years move together over 8 months. At Long the
   "went up X in 100" line should not be shown, or only marked as rough.
 
+### 6a. Making the Long "went up X in 100" line better (owner 2026-12-22)
+
+Why it was off: over 8 months the share of stocks that rose swung from 18% (signals in early 2018) to 97% (mid 2020).
+Inside a year the score tenth moves it 10-25 points; the market moves the whole year by up to 60. So the line is now
+built in parts, the way market-risk models are (`apps/api/training/long_line.py`): the market's next-170-day move
+from the Nifty 50's own history since 1990 (6,888 days, read-only export before the lock date,
+`training/export_nifty_long.py`), how the typical stock follows the market, and the stock's score tenth. Test years
+2016-2021, each built only from windows that finished before the year began.
+
+| Method | Says the right direction | Off by (points) | Error per year | Brier |
+|---|---|---|---|---|
+| B: similar score, all earlier years (rule 58) | 38.3% | 20.3 | 28.1 | 0.277 |
+| Market spread from Nifty since 1990 + tenth | 55.3% | 14.4 | 22.6 | 0.258 |
+| Same, moved by market state (1-year trend) | 52.9% | 12.5 | 22.4 | 0.256 |
+| Same, moved by drawdown / trend+swings / all | 50-52% | 13.0-17.5 | 22.3-23.5 | 0.256-0.263 |
+| Plus the typical stock's wander, per-tenth strength | 54-56% | 12.4-14.7 | 22.4-22.7 | 0.255-0.258 |
+| **Long-run level (Nifty's own share of rising 8-month windows since 1990) + tenth** | **56.4%** | **10.8** | **20.5** | 0.257 |
+| Ceiling: knows the Nifty's real move | 63.7% | 9.2 | 12.3 | 0.209 |
+| Most common outcome (plain guess) | 57.1% | | | |
+
+- The long-run level halves the error (20.3 to 10.8) and almost reaches the ceiling that knows the Nifty's real move.
+  The top tenth said 76.5 in 100 and 76.4 happened.
+- What is left is the market's own 8-month direction. No market-state input tested (trend, distance from the high,
+  swings) predicted it, which matches what is known about index timing over months. 2018-19 is the worst case: the
+  Nifty rose while most smaller stocks fell, so even the ceiling misses those years.
+- A good-year/bad-year range (10th-90th) holds the real share 79% of the time, as it should, but is about 76 points
+  wide (16 to 98 in 100 for a middle stock): honest and useless, so not proposed.
+- Recommendation: at Long, the shown line uses the long-run level and says it is "over many years"; it is still
+  about 20 points off in any single year and is marked as rough. Short and Medium keep definition B.
+
 ## Frozen candidates (registry, 2026-12-22)
 
 Beats most stocks at 15 and 60 days and beat the Nifty at 15 and 60 days: all inputs, one model for all stocks; plus the
