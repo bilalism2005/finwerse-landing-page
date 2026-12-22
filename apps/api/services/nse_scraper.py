@@ -12,8 +12,11 @@ logger = logging.getLogger(__name__)
 class NSEFilingsScraper:
     def __init__(self, db: Session):
         self.db = db
-        self.base_url = "https://www.nseindia.com"
-        self.api_url = "https://www.nseindia.com/api/corporate-announcements?index=equities"
+        # NSE moved its site to nseindia.in (2026-12; nseindia.com answers 301 to it). Certificate checked
+        # 2026-12-22: O=National Stock Exchange of India Ltd., issued by DigiCert. Redirects are followed so a
+        # further move does not silently stop the sync again (it fetched nothing from at least 17 Dec to 22 Dec).
+        self.base_url = "https://www.nseindia.in"
+        self.api_url = "https://www.nseindia.in/api/corporate-announcements?index=equities"
         
         ua = UserAgent()
         self.headers = {
@@ -22,7 +25,7 @@ class NSEFilingsScraper:
             "Accept-Language": "en-US,en;q=0.9",
             "Connection": "keep-alive"
         }
-        self.client = httpx.Client(headers=self.headers, timeout=30.0)
+        self.client = httpx.Client(headers=self.headers, timeout=30.0, follow_redirects=True)
         
         # Initialize text splitter. No embedding model here -- retrieval
         # (tool_nse_filings_rag in services/tools.py) is recency-based, not
@@ -100,7 +103,7 @@ class NSEFilingsScraper:
                 
             # Ensure URL is absolute
             if not attachment_url.startswith("http"):
-                attachment_url = f"https://www.nseindia.com{attachment_url}"
+                attachment_url = f"{self.base_url}{attachment_url}"
                 
             # Deduplication: Check if we already processed this filing URL
             existing = self.db.query(models.CorporateFiling.id).filter(
