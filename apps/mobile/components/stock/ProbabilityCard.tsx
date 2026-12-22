@@ -1,46 +1,123 @@
-// The new probability scores on the stock screen (spec/capabilities/probability-scores.md rule 62), shown under the
-// existing scores during the live trial (owner 2026-12-22: keep every current score, add this as an extra card).
-// Wording comes from src/probability/lines.ts (tested). Cached like the rest of the screen: instant on reopen.
+// The new probability scores on the stock screen (spec/capabilities/probability-scores.md rules 62 and 65), shown under
+// the existing scores during the live trial (owner 2026-12-22: keep every current score, add this as an extra card).
+// Visual layout (owner 2026-12-22: "too much text; understood in 3-5 seconds"): a big rank with a where-it-sits bar,
+// three short stats each with one big number, a bar and the average stock's mark, two small chips and a one-line
+// footer. Every element keeps its full plain-language sentence as its accessibility label (platform rule 4).
+// Data and words come from src/probability/lines.ts (tested). Cached like the rest of the screen: instant on reopen.
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
 import { getStockProbability } from '../../src/api/stockService';
 import { useCached, MINUTE } from '../../src/cache/cache';
-import { cardFor } from '../../src/probability/lines';
+import { visualFor } from '../../src/probability/lines';
+import type { VisualStat } from '../../src/probability/lines';
 import { formatAsOf } from '../../src/chat/format';
+import { formatCount } from '../../src/format/money';
 import type { ThemeTokens } from '../../src/theme/tokens';
+import { AnimatedBar } from '../ui/AnimatedBar';
 
 export function ProbabilityCard({ symbol, timeframe, tokens }: { symbol: string; timeframe: 'short' | 'medium' | 'long'; tokens: ThemeTokens }) {
   const q = useCached(`prob:${symbol.toUpperCase()}`, () => getStockProbability(symbol), 30 * MINUTE);
   const row = q.data?.timeframes.find((t) => t.timeframe === timeframe);
   if (!row) return null;                       // no rows yet for this stock, or still loading: the card is simply not shown
-  const card = cardFor(row);
-  const asOf = q.data?.score_date ? formatAsOf(q.data.score_date) : null;
+  const v = visualFor(row, q.data?.score_date ? formatAsOf(q.data.score_date) : null);
   const s = styles(tokens);
   return (
     <Animated.View key={timeframe} entering={FadeIn.duration(150).reduceMotion(ReduceMotion.System)} style={s.card}>
-      <Text style={s.badge}>NEW · LIVE TRIAL</Text>
-      <Text style={s.heading} accessibilityRole="header">{card.heading}</Text>
-      <Text style={s.place}>{card.place}</Text>
-      {card.lines.map((l) => (
-        <View key={l.title} style={s.line}>
-          <Text style={s.title}>{l.title}</Text>
-          {l.detail ? <Text style={s.detail}>{l.detail}</Text> : null}
+      <View style={s.headRow}>
+        <Text style={s.badge}>NEW · LIVE TRIAL</Text>
+        <Text style={s.period} accessibilityRole="header">{v.period}</Text>
+      </View>
+
+      {v.rank ? (
+        <View accessible accessibilityLabel={v.rank.a11y} style={s.rankBlock}>
+          <View style={s.rankRow}>
+            <Text style={s.rankNum}>#{formatCount(v.rank.rank)}</Text>
+            <Text style={s.rankOf}>of {formatCount(v.rank.total)}</Text>
+            <View style={s.groupPill}><Text style={s.groupText}>{v.rank.group}</Text></View>
+          </View>
+          <View style={s.rankTrack}>
+            <View style={[s.rankDot, { left: `${Math.round(v.rank.position * 1000) / 10}%` }]} />
+          </View>
+          <View style={s.rankEnds}>
+            <Text style={s.endText}>Lowest</Text>
+            <Text style={s.endText}>Highest</Text>
+          </View>
         </View>
-      ))}
-      <Text style={s.note}>{card.note}{asOf ? ` As of ${asOf}.` : ''}</Text>
+      ) : null}
+
+      <Text style={s.caption}>Out of 100 similar past cases</Text>
+      {v.stats.map((st) => <StatRow key={st.key} st={st} s={s} t={tokens} />)}
+
+      {v.chips.length ? (
+        <View style={s.chips}>
+          {v.chips.map((c) => (
+            <View key={c.key} style={s.chip} accessible accessibilityLabel={c.a11y}>
+              <Text style={s.chipLabel}>{c.dir === 'up' ? '▲ ' : c.dir === 'down' ? '▼ ' : ''}{c.label}</Text>
+              <Text style={s.chipValue}>{c.value}{c.avg ? <Text style={s.chipAvg}>  avg {c.avg}</Text> : null}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      <Text style={s.foot}>{v.foot}</Text>
     </Animated.View>
+  );
+}
+
+function StatRow({ st, s, t }: { st: VisualStat; s: ReturnType<typeof styles>; t: ThemeTokens }) {
+  const diff = st.avg != null ? st.value - st.avg : 0;
+  const good = st.higherIsBetter ? diff >= 2 : diff <= -2;
+  const bad = st.higherIsBetter ? diff <= -2 : diff >= 2;
+  const color = good ? t.positive : bad ? t.negative : t.textPrimary;
+  return (
+    <View style={s.stat} accessible accessibilityLabel={st.a11y}>
+      <View style={s.statTop}>
+        <Text style={s.statLabel}>{st.label}</Text>
+        <Text style={[s.statValue, { color }]}>{st.value}</Text>
+      </View>
+      <View style={s.track}>
+        <AnimatedBar percent={st.value} fillStyle={[s.fill, { backgroundColor: color === t.textPrimary ? t.accent : color }]} />
+        {st.avg != null ? <View style={[s.avgTick, { left: `${st.avg}%` }]} /> : null}
+      </View>
+      {st.avg != null ? (
+        <Text style={s.statAvg}>
+          {diff === 0 ? 'Same as average stock' : `${diff > 0 ? '+' : ''}${diff} vs average stock (${st.avg})`}
+        </Text>
+      ) : null}
+    </View>
   );
 }
 
 function styles(t: ThemeTokens) {
   return StyleSheet.create({
-    card: { marginTop: 24, padding: 16, borderRadius: 16, backgroundColor: t.elevatedSurface, gap: 4 },
+    card: { marginTop: 24, padding: 16, borderRadius: 16, backgroundColor: t.elevatedSurface, gap: 12 },
+    headRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     badge: { fontSize: 11, fontWeight: '700', letterSpacing: 0.6, color: t.accent },
-    heading: { fontSize: 16, fontWeight: '700', color: t.textPrimary, marginTop: 2 },
-    place: { fontSize: 13, color: t.textSecondary, marginBottom: 6 },
-    line: { paddingVertical: 10, borderTopWidth: 1, borderTopColor: t.dividerSubtle },
-    title: { fontSize: 15, fontWeight: '600', color: t.textPrimary },
-    detail: { fontSize: 13, lineHeight: 18, color: t.textSecondary, marginTop: 3 },
-    note: { fontSize: 12, lineHeight: 17, color: t.textTertiary, marginTop: 8 },
+    period: { fontSize: 13, fontWeight: '600', color: t.textSecondary },
+    rankBlock: { gap: 8 },
+    rankRow: { flexDirection: 'row', alignItems: 'baseline', gap: 6 },
+    rankNum: { fontSize: 34, fontWeight: '800', color: t.textPrimary, fontVariant: ['tabular-nums'] },
+    rankOf: { fontSize: 15, color: t.textSecondary, flex: 1 },
+    groupPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: t.secondarySurface, alignSelf: 'center' },
+    groupText: { fontSize: 13, fontWeight: '700', color: t.accent },
+    rankTrack: { height: 6, borderRadius: 3, backgroundColor: t.secondarySurface, justifyContent: 'center' },
+    rankDot: { position: 'absolute', width: 14, height: 14, marginLeft: -7, borderRadius: 7, backgroundColor: t.accent, borderWidth: 2, borderColor: t.elevatedSurface },
+    rankEnds: { flexDirection: 'row', justifyContent: 'space-between' },
+    endText: { fontSize: 11, color: t.textTertiary },
+    caption: { fontSize: 12, fontWeight: '600', color: t.textTertiary, letterSpacing: 0.3, marginTop: 4 },
+    stat: { gap: 6 },
+    statTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
+    statLabel: { fontSize: 15, fontWeight: '600', color: t.textPrimary },
+    statValue: { fontSize: 22, fontWeight: '800', fontVariant: ['tabular-nums'] },
+    track: { height: 8, borderRadius: 4, backgroundColor: t.secondarySurface, overflow: 'visible' },
+    fill: { height: 8, borderRadius: 4 },
+    avgTick: { position: 'absolute', top: -3, width: 2, height: 14, marginLeft: -1, borderRadius: 1, backgroundColor: t.textPrimary, opacity: 0.7 },
+    statAvg: { fontSize: 12, color: t.textSecondary },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    chip: { flexGrow: 1, flexBasis: '45%', padding: 10, borderRadius: 12, backgroundColor: t.secondarySurface, gap: 2 },
+    chipLabel: { fontSize: 12, color: t.textSecondary },
+    chipValue: { fontSize: 17, fontWeight: '700', color: t.textPrimary },
+    chipAvg: { fontSize: 12, fontWeight: '400', color: t.textTertiary },
+    foot: { fontSize: 11, color: t.textTertiary },
   });
 }

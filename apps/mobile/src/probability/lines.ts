@@ -110,3 +110,64 @@ export function cardFor(row: ProbabilityRow): Card {
     note: notes.join(' '),
   };
 }
+
+// ---- Visual card (owner 2026-12-22: "too much text; understood in 3-5 seconds; best visual"). Short labels on
+// screen, the full plain-language sentence kept as the accessibility label of every element.
+export interface VisualStat { key: string; label: string; value: number; avg: number | null; higherIsBetter: boolean; a11y: string }
+export interface VisualChip { key: string; dir: 'up' | 'down' | 'none'; label: string; value: string; avg: string | null; a11y: string }
+export interface VisualCard {
+  period: string;
+  rank: { rank: number; total: number; group: string; position: number; a11y: string } | null;
+  stats: VisualStat[];
+  chips: VisualChip[];
+  foot: string;
+}
+
+const SHORT_PERIOD: Record<ProbabilityRow['timeframe'], string> = { short: 'Next 2 weeks', medium: 'Next 1.5 months', long: 'Next 6 months' };
+
+function shortGroup(g: number): string {
+  const n = groupName(g).replace(/^the /, '');
+  return n.charAt(0).toUpperCase() + n.slice(1).replace('the middle', 'middle');
+}
+
+export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard {
+  const period = PERIOD_WORDS[row.timeframe];
+  const stats: VisualStat[] = [];
+  const chips: VisualChip[] = [];
+  if (row.went_up != null) {
+    const up = row.went_up >= 50;
+    const value = up ? row.went_up : 100 - row.went_up;
+    const avgV = row.went_up_avg != null ? (up ? row.went_up_avg : 100 - row.went_up_avg) : null;
+    stats.push({ key: 'updown', label: up ? 'Went up' : 'Went down', value, avg: avgV, higherIsBetter: up,
+      a11y: `${up ? 'Went up' : 'Went down'} ${value} times in 100 similar past cases over ${period}${avgV != null ? `; average stock ${avgV}` : ''}.` });
+  }
+  stats.push({ key: 'most', label: 'Beat most stocks', value: row.beats_most, avg: row.beats_most_avg ?? null, higherIsBetter: true,
+    a11y: `Did better than most stocks ${row.beats_most} times in 100 similar past cases${row.beats_most_avg != null ? `; average stock ${row.beats_most_avg}` : ''}.` });
+  if (row.beat_nifty != null) {
+    stats.push({ key: 'nifty', label: 'Beat Nifty 50', value: row.beat_nifty, avg: row.beat_nifty_avg, higherIsBetter: true,
+      a11y: `Beat the Nifty 50 ${row.beat_nifty} times in 100 similar past cases${row.beat_nifty_avg != null ? `; average stock ${row.beat_nifty_avg}` : ''}.` });
+  } else if (row.nifty_group != null || row.nifty_fifth) {
+    const where = row.nifty_group != null ? shortGroup(row.nifty_group) : fifthName(row.nifty_fifth).replace(/^the /, '');
+    chips.push({ key: 'nifty', dir: 'none', label: 'Vs Nifty 50', value: where, avg: null, a11y: `Against the Nifty 50 it ranks in ${where.toLowerCase()} of stocks.` });
+  }
+  if (row.went_up != null && row.went_up >= 50 && row.went_up_big != null && row.usual_move_pct != null) {
+    chips.push({ key: 'big', dir: 'up', label: `Rose over ${pct(row.usual_move_pct)}`, value: `${row.went_up_big}/100`,
+      avg: row.went_up_big_avg != null ? `${row.went_up_big_avg}` : null,
+      a11y: `Went up by more than ${pct(row.usual_move_pct)}, its usual move, ${row.went_up_big} times in 100${row.went_up_big_avg != null ? `; average stock ${row.went_up_big_avg}` : ''}.` });
+  }
+  if (row.usual_loss_pct != null) {
+    chips.push({ key: 'loss', dir: 'down', label: 'Usual loss', value: pct(row.usual_loss_pct),
+      avg: row.usual_loss_avg_pct != null ? pct(row.usual_loss_avg_pct) : null,
+      a11y: `When it fell, the usual loss was about ${pct(row.usual_loss_pct)}${row.usual_loss_avg_pct != null ? `; average stock ${pct(row.usual_loss_avg_pct)}` : ''}.` });
+  }
+  let rank: VisualCard['rank'] = null;
+  if (row.score_rank != null && row.rank_total != null && row.rank_total > 0) {
+    const group = row.score_group != null ? shortGroup(row.score_group) : fifthName(row.score_fifth).replace(/^the /, '');
+    rank = { rank: row.score_rank, total: row.rank_total, group,
+      position: row.rank_total > 1 ? 1 - (row.score_rank - 1) / (row.rank_total - 1) : 1,
+      a11y: `Ranked ${ordinal(row.score_rank)} of ${formatCount(row.rank_total)} stocks today, ${group.toLowerCase()}.` };
+  }
+  const foot = ['Live trial', 'Low confidence', row.limited_history ? 'Limited history' : '', 'Not a recommendation', asOf ?? '']
+    .filter(Boolean).join(' · ');
+  return { period: SHORT_PERIOD[row.timeframe], rank, stats, chips, foot };
+}

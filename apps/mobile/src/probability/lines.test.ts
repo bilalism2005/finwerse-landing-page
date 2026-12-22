@@ -76,3 +76,31 @@ test('rule 65: bottom group shows the fall line with its baseline and no "fell m
   const all = [c.heading, c.place, c.note, ...c.lines.flatMap((l) => [l.title, l.detail ?? ''])].join(' ');
   assert.ok(!BANNED.test(all), all);
 });
+
+import { visualFor } from './lines.ts';
+
+test('visual card: big rank, three short stats with averages, two chips, one-line footer', () => {
+  const v = visualFor(grouped, '22 Dec 2026');
+  assert.equal(v.period, 'Next 2 weeks');
+  assert.deepEqual([v.rank!.rank, v.rank!.total, v.rank!.group], [37, 2014, 'Top 2%']);
+  assert.ok(v.rank!.position > 0.98 && v.rank!.position <= 1);
+  assert.deepEqual(v.stats.map((s) => [s.label, s.value, s.avg]), [['Went up', 55, 50], ['Beat most stocks', 58, 50], ['Beat Nifty 50', 48, 43]]);
+  assert.deepEqual(v.chips.map((c) => c.key), ['big', 'loss']);
+  assert.equal(v.foot, 'Live trial · Low confidence · Not a recommendation · 22 Dec 2026');
+  for (const s of v.stats) assert.ok(s.a11y.length > 20);
+});
+
+test('visual card: falling side flips to "Went down" (higher is worse) and shows no big-rise chip', () => {
+  const v = visualFor({ ...grouped, went_up: 39, score_rank: 2001, score_group: 0, usual_loss_pct: 6.6 });
+  assert.deepEqual([v.stats[0].label, v.stats[0].value, v.stats[0].avg, v.stats[0].higherIsBetter], ['Went down', 61, 50, false]);
+  assert.deepEqual(v.chips.map((c) => c.key), ['loss']);
+  assert.equal(v.rank!.group, 'Bottom 1%');
+});
+
+test('visual card: Long has one stat and the Nifty place as a chip; no advice words anywhere', () => {
+  const v = visualFor({ ...grouped, timeframe: 'long', beat_nifty: null, beat_nifty_avg: null, went_up: null, went_up_big: null, usual_move_pct: null, usual_loss_pct: null, nifty_group: 6 });
+  assert.deepEqual(v.stats.map((s) => s.key), ['most']);
+  assert.deepEqual(v.chips.map((c) => [c.label, c.value]), [['Vs Nifty 50', 'Middle']]);
+  const all = [v.period, v.foot, v.rank!.a11y, ...v.stats.flatMap((s) => [s.label, s.a11y]), ...v.chips.flatMap((c) => [c.label, c.value, c.a11y])].join(' ');
+  assert.ok(!BANNED.test(all), all);
+});
