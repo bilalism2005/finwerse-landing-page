@@ -160,6 +160,9 @@ export interface VisualCard {
   foot: string;
 }
 
+// Two chances within this many points count as "similar" (owner 2026-12-23: then the rank decides).
+export const SIMILAR_PTS = 3;
+
 const SHORT_PERIOD: Record<ProbabilityRow['timeframe'], string> = { short: 'Next 2 weeks', medium: 'Next 1.5 months', long: 'Next 6 months' };
 
 function shortGroup(g: number): string {
@@ -188,11 +191,13 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
       caption: `at least this much in ${conf} of 100 cases`, avg: null, higherIsBetter: false,
       accuracy: acc(row.mv_dn_came_true, row.mv_dn_lowest_year, row.mv_dn_highest_year),
       a11y: sentence('fell', row.mv_dn_pct, row.mv_dn_came_true, row.mv_dn_lowest_year, row.mv_dn_highest_year) });
-    // Owner 2026-12-23: show only ONE of the two rows, chosen by the stock's rank among the day's stocks (the beats-most
-    // model, which is what separates good stocks from bad ones): the top half shows the rise row, the bottom half the
-    // fall row. No rank stored shows the rise. The row itself is unchanged.
+    // Owner 2026-12-23: show only ONE of the two rows. Compare the two chances the rows show (their past accuracy):
+    // if one is clearly higher (by more than SIMILAR_PTS) it is shown; if they are similar, the stock's rank decides
+    // (top half of the day's stocks shows the rise, bottom half the fall). No rank or no chance stored shows the rise.
     const up = stats[stats.length - 2], dn = stats[stats.length - 1];
-    const lossMoreLikely = row.score_rank != null && row.rank_total != null && row.score_rank > row.rank_total / 2;
+    const upC = up.accuracy?.cameTrue, dnC = dn.accuracy?.cameTrue;
+    const lowerHalf = row.score_rank != null && row.rank_total != null && row.score_rank > row.rank_total / 2;
+    const lossMoreLikely = upC != null && dnC != null && Math.abs(upC - dnC) > SIMILAR_PTS ? dnC > upC : lowerHalf;
     stats.splice(stats.length - 2, 2, lossMoreLikely ? dn : up);
   } else if (row.tup_n != null && row.tdn_n != null && row.touch_pct) {
     const x = `${Math.round(row.touch_pct * 100)}%`;

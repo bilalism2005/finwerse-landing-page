@@ -138,11 +138,14 @@ test('rule 71: the biggest rise / fall reached in 60 of 100 cases replaces the t
   assert.ok(!BANNED.test(all), all);
 });
 
-test('owner 2026-12-23: only ONE move row, chosen by rank: top half shows the rise, bottom half the fall', () => {
-  const base2 = { ...grouped, timeframe: 'medium' as const, rank_total: 2014, mv_conf: 60, mv_up_pct: 5.0, mv_up_came_true: 58, mv_up_lowest_year: 38,
-    mv_up_highest_year: 72, mv_dn_pct: 4.8, mv_dn_came_true: 65, mv_dn_lowest_year: 38, mv_dn_highest_year: 78 };
-  const moves = (v: ReturnType<typeof visualFor>) => v.stats.filter((s) => s.key.startsWith('move')).map((s) => [s.label, s.valueText, s.accuracy?.cameTrue]);
-  assert.deepEqual(moves(visualFor({ ...base2, score_rank: 296 })), [['Rose at some point', '+5%', 58]]);
-  assert.deepEqual(moves(visualFor({ ...base2, score_rank: 1007 })), [['Rose at some point', '+5%', 58]]);    // exactly the middle shows the rise
-  assert.deepEqual(moves(visualFor({ ...base2, score_rank: 1500 })), [['Fell at some point', '−4.8%', 65]]);
+test('owner 2026-12-23: one move row: the clearly higher chance wins; if similar (within 3), the rank decides', () => {
+  const b = { ...grouped, timeframe: 'medium' as const, rank_total: 2014, mv_conf: 60, mv_up_pct: 5.0, mv_dn_pct: 4.8,
+    mv_up_lowest_year: 38, mv_up_highest_year: 72, mv_dn_lowest_year: 38, mv_dn_highest_year: 78 };
+  const shown = (r: Partial<ProbabilityRow>) => visualFor({ ...b, ...r }).stats.filter((s) => s.key.startsWith('move')).map((s) => s.key);
+  assert.deepEqual(shown({ score_rank: 100, mv_up_came_true: 64, mv_dn_came_true: 58 }), ['move_up']);    // 1: top half, profit higher
+  assert.deepEqual(shown({ score_rank: 100, mv_up_came_true: 58, mv_dn_came_true: 60 }), ['move_up']);    // 2: top half, similar
+  assert.deepEqual(shown({ score_rank: 1900, mv_up_came_true: 58, mv_dn_came_true: 65 }), ['move_dn']);   // 3: bottom half, loss higher
+  assert.deepEqual(shown({ score_rank: 1900, mv_up_came_true: 59, mv_dn_came_true: 58 }), ['move_dn']);   // 4: bottom half, similar
+  assert.deepEqual(shown({ score_rank: 100, mv_up_came_true: 58, mv_dn_came_true: 65 }), ['move_dn']);    // top half, loss clearly higher
+  assert.deepEqual(shown({ score_rank: 1900, mv_up_came_true: 66, mv_dn_came_true: 58 }), ['move_up']);   // bottom half, profit clearly higher
 });
