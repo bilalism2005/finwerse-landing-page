@@ -312,7 +312,7 @@ Manual Supabase migration, additive and idempotent, RLS on with no policies, not
 ```sql
 CREATE TABLE IF NOT EXISTS model_artifacts (
     model_id      text PRIMARY KEY,
-    label         text NOT NULL CHECK (label IN ('xs','beat','rise','fall','tup','tdn')),   -- rise/fall (rule 69) and tup/tdn (rule 70) added 2026-12-22
+    label         text NOT NULL CHECK (label IN ('xs','beat','rise','fall','tup','tdn','mup','mdn')),   -- rise/fall (69), tup/tdn (70), mup/mdn (71)
     horizon_days  integer NOT NULL,
     timeframe     text NOT NULL CHECK (timeframe IN ('short','medium','long')),
     spec          jsonb NOT NULL,
@@ -361,6 +361,9 @@ CREATE TABLE IF NOT EXISTS stock_probability_daily (
     -- rule 70 (2026-12-22, migration probability_touch_models, additive)
     touch_pct double precision, tup_n smallint, tup_came_true smallint, tup_lowest_year smallint, tup_highest_year smallint,
     tdn_n smallint, tdn_came_true smallint, tdn_lowest_year smallint, tdn_highest_year smallint,
+    -- rule 71 (2026-12-23, migration probability_move_models, additive)
+    mv_conf smallint, mv_up_pct double precision, mv_up_came_true smallint, mv_up_lowest_year smallint, mv_up_highest_year smallint,
+    mv_dn_pct double precision, mv_dn_came_true smallint, mv_dn_lowest_year smallint, mv_dn_highest_year smallint,
     PRIMARY KEY (stock_symbol, score_date, timeframe),
     CONSTRAINT stock_probability_daily_fifth_chk CHECK (score_fifth BETWEEN 1 AND 5 AND nifty_fifth BETWEEN 1 AND 5)
 );

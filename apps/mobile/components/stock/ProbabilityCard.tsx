@@ -74,13 +74,14 @@ function StatRow({ st, s, t }: { st: VisualStat; s: ReturnType<typeof styles>; t
     <View style={s.stat} accessible accessibilityLabel={st.a11y}>
       <View style={s.statTop}>
         <Text style={s.statLabel}>{st.label}</Text>
-        <Text style={[s.statValue, { color }]}>{st.value}</Text>
+        <Text style={[s.statValue, { color: st.valueText ? t.textPrimary : color }]}>{st.valueText ?? st.value}</Text>
       </View>
       <View style={s.track}>
-        <AnimatedBar percent={st.value} fillStyle={[s.fill, { backgroundColor: color === t.textPrimary ? t.accent : color }]} />
+        <AnimatedBar percent={st.barPct ?? st.value} fillStyle={[s.fill, { backgroundColor: st.valueText ? (st.higherIsBetter ? t.positive : t.negative) : color === t.textPrimary ? t.accent : color }]} />
         {st.avg != null ? <View style={[s.avgTick, { left: `${st.avg}%` }]} /> : null}
-        {st.accuracy ? <View style={[s.avgTick, { left: `${st.accuracy.cameTrue}%` }]} /> : null}
+        {st.accuracy && !st.valueText ? <View style={[s.avgTick, { left: `${st.accuracy.cameTrue}%` }]} /> : null}
       </View>
+      {st.caption ? <Text style={s.statAvg}>{st.caption}</Text> : null}
       {st.accuracy ? (
         <Text style={s.statAvg}>
           Past accuracy: came true {st.accuracy.cameTrue} in 100

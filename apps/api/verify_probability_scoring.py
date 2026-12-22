@@ -58,13 +58,13 @@ check("matching bytes load", ps.safe_unpickle(blob, hashlib.sha256(blob).hexdige
 pinned = ps.load_pinned()
 check("the pinned file names Short 10, Medium 30, Long 126 trading days",
       [pinned["timeframes"][t]["horizon_days"] for t in ps.TIMEFRAMES] == [10, 30, 126])
-check("rules 69-70: the pinned file names went-up, went-down and rose/fell-X% models for every timeframe (version p3-3)",
-      pinned["version"] == "p3-3" and all({"rise", "fall", "tup", "tdn", "touch_pct"} <= set(pinned["timeframes"][t]) for t in ps.TIMEFRAMES)
+check("rules 69-70: the pinned file names went-up, went-down and rose/fell-X% models for every timeframe (version p3-4, with the move models)",
+      pinned["version"] == "p3-4" and all({"rise", "fall", "tup", "tdn", "touch_pct", "mup", "mdn", "move_conf"} <= set(pinned["timeframes"][t]) for t in ps.TIMEFRAMES)
       and [pinned["timeframes"][t]["touch_pct"] for t in ps.TIMEFRAMES] == [0.05, 0.10, 0.20])
 import copy as _copy0  # noqa: E402
 pinned = _copy0.deepcopy(pinned)            # the checks below use the beats-most / beat-Nifty pair only
 for _tf in pinned["timeframes"].values():
-    for _k in ("rise", "fall", "tup", "tdn", "touch_pct"):
+    for _k in ("rise", "fall", "tup", "tdn", "touch_pct", "mup", "mdn", "move_conf"):
         _tf.pop(_k, None)
 
 
@@ -168,6 +168,33 @@ check("rule 70: rose / fell X% at some point for every stock and timeframe, each
       all(r["tup_n"] == 68 and r["tdn_n"] == 25 for r in trows)
       and (r0["touch_pct"], r0["tup_came_true"], r0["tup_lowest_year"], r0["tup_highest_year"], r0["tdn_came_true"], r0["tdn_lowest_year"]) == (0.10, 71, 55, 80, 27, 18))
 check("without pinned touch models the touch columns stay empty", all(r["tup_n"] is None and r["touch_pct"] is None for r in drows))
+
+
+class Reg:
+    def __init__(self, v):
+        self.v = v
+
+    def predict(self, X):
+        return np.full(len(X), self.v)
+
+
+pin4 = _copy.deepcopy(pin3)
+for tfn, tf in pin4["timeframes"].items():
+    tf["mup"] = {"model_id": f"mu_{tfn}", "sha256": "x"}
+    tf["mdn"] = {"model_id": f"md_{tfn}", "sha256": "x"}
+    tf["move_conf"] = 60
+MT = {"by_size": [{"size_from": 5, "size_to": 8, "share_pct": 45.9, "came_true": 57.8, "lowest_year": 38.4, "highest_year": 72.4},
+                  {"size_from": 8, "size_to": 12, "share_pct": 40.4, "came_true": 52.7, "lowest_year": 31.1, "highest_year": 83.0}]}
+m4 = dict(m3)
+for tfn in pin4["timeframes"]:
+    m4[f"mu_{tfn}"] = {"model": Reg(0.079), "spec": {"features": feats}, "line_table": MT}
+    m4[f"md_{tfn}"] = {"model": Reg(-0.092), "spec": {"features": feats}, "line_table": MT}
+mrows = ps.build_rows(cases, m4, pin4, pd.Timestamp("2026-12-21").date(), groups={})
+q0 = mrows[0]
+check("rule 71: the rise / fall reached in 60 of 100 cases, as sizes in %, with the track record of their size band",
+      (q0["mv_conf"], q0["mv_up_pct"], q0["mv_up_came_true"], q0["mv_up_lowest_year"], q0["mv_dn_pct"], q0["mv_dn_came_true"], q0["mv_dn_highest_year"])
+      == (60, 7.9, 58, 38, 9.2, 53, 83) and all(r["mv_up_pct"] == 7.9 for r in mrows))
+check("without pinned move models the move columns stay empty", all(r["mv_up_pct"] is None for r in trows))
 
 # ---- A2a. newer stocks (owner 2026-12-22): scored, flagged limited history, without moving the established stocks
 rng = np.random.default_rng(3)

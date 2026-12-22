@@ -50,6 +50,16 @@ export interface ProbabilityRow {
   tdn_came_true?: number | null;
   tdn_lowest_year?: number | null;
   tdn_highest_year?: number | null;
+  // Rule 71 (2026-12-23): the biggest rise / fall reached at some point in mv_conf (60) of 100 similar past cases.
+  mv_conf?: number | null;
+  mv_up_pct?: number | null;
+  mv_up_came_true?: number | null;
+  mv_up_lowest_year?: number | null;
+  mv_up_highest_year?: number | null;
+  mv_dn_pct?: number | null;
+  mv_dn_came_true?: number | null;
+  mv_dn_lowest_year?: number | null;
+  mv_dn_highest_year?: number | null;
 }
 
 export interface CardLine { title: string; detail?: string }
@@ -136,6 +146,10 @@ export interface VisualStat {
   key: string; label: string; value: number; avg: number | null; higherIsBetter: boolean; a11y: string;
   // the direct model's row (rule 69): its past accuracy instead of the average-stock comparison
   accuracy?: { cameTrue: number; lowestYear: number | null; highestYear: number | null } | null;
+  // a move-size row (rule 71): the big number is a size in %, the bar is scaled to the period's largest usual size
+  valueText?: string;
+  barPct?: number;
+  caption?: string;
 }
 export interface VisualChip { key: string; dir: 'up' | 'down' | 'none'; label: string; value: string; avg: string | null; a11y: string }
 export interface VisualCard {
@@ -157,7 +171,24 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
   const period = PERIOD_WORDS[row.timeframe];
   const stats: VisualStat[] = [];
   const chips: VisualChip[] = [];
-  if (row.tup_n != null && row.tdn_n != null && row.touch_pct) {
+  if (row.mv_up_pct != null && row.mv_dn_pct != null) {
+    const conf = row.mv_conf ?? 60;
+    const scale = { short: 10, medium: 20, long: 40 }[row.timeframe];        // bar full at this move size (%)
+    const acc = (c: number | null | undefined, lo: number | null | undefined, hi: number | null | undefined) =>
+      c != null ? { cameTrue: c, lowestYear: lo ?? null, highestYear: hi ?? null } : null;
+    const yrs = (lo: number | null | undefined, hi: number | null | undefined) => (lo != null && hi != null ? ` In single years it was ${lo} to ${hi}.` : '');
+    const sentence = (dir: 'rose' | 'fell', x: number, c: number | null | undefined, lo: number | null | undefined, hi: number | null | undefined) =>
+      `In ${conf} of 100 similar past cases the price ${dir} at least ${pct(x)} at some point in ${period}.`
+      + (c != null ? ` When the model said this before, it came true ${c} times in 100.${yrs(lo, hi)}` : '');
+    stats.push({ key: 'move_up', label: 'Rose at some point', value: conf, valueText: `+${pct(row.mv_up_pct)}`, barPct: (100 * row.mv_up_pct) / scale,
+      caption: `at least this much in ${conf} of 100 cases`, avg: null, higherIsBetter: true,
+      accuracy: acc(row.mv_up_came_true, row.mv_up_lowest_year, row.mv_up_highest_year),
+      a11y: sentence('rose', row.mv_up_pct, row.mv_up_came_true, row.mv_up_lowest_year, row.mv_up_highest_year) });
+    stats.push({ key: 'move_dn', label: 'Fell at some point', value: conf, valueText: `−${pct(row.mv_dn_pct)}`, barPct: (100 * row.mv_dn_pct) / scale,
+      caption: `at least this much in ${conf} of 100 cases`, avg: null, higherIsBetter: false,
+      accuracy: acc(row.mv_dn_came_true, row.mv_dn_lowest_year, row.mv_dn_highest_year),
+      a11y: sentence('fell', row.mv_dn_pct, row.mv_dn_came_true, row.mv_dn_lowest_year, row.mv_dn_highest_year) });
+  } else if (row.tup_n != null && row.tdn_n != null && row.touch_pct) {
     const x = `${Math.round(row.touch_pct * 100)}%`;
     const acc = (c: number | null | undefined, lo: number | null | undefined, hi: number | null | undefined) =>
       c != null ? { cameTrue: c, lowestYear: lo ?? null, highestYear: hi ?? null } : null;
@@ -195,7 +226,7 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
     const where = row.nifty_group != null ? shortGroup(row.nifty_group) : fifthName(row.nifty_fifth).replace(/^the /, '');
     chips.push({ key: 'nifty', dir: 'none', label: 'Vs Nifty 50', value: where, avg: null, a11y: `Against the Nifty 50 it ranks in ${where.toLowerCase()} of stocks.` });
   }
-  if (row.tup_n == null && row.went_up != null && row.went_up >= 50 && row.went_up_big != null && row.usual_move_pct != null) {
+  if (row.tup_n == null && row.mv_up_pct == null && row.went_up != null && row.went_up >= 50 && row.went_up_big != null && row.usual_move_pct != null) {
     chips.push({ key: 'big', dir: 'up', label: `Rose over ${pct(row.usual_move_pct)}`, value: `${row.went_up_big}/100`,
       avg: row.went_up_big_avg != null ? `${row.went_up_big_avg}` : null,
       a11y: `Went up by more than ${pct(row.usual_move_pct)}, its usual move, ${row.went_up_big} times in 100${row.went_up_big_avg != null ? `; average stock ${row.went_up_big_avg}` : ''}.` });

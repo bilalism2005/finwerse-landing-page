@@ -655,6 +655,16 @@ class StockProbabilityDaily(Base):
     tdn_came_true = Column(SmallInteger, nullable=True)
     tdn_lowest_year = Column(SmallInteger, nullable=True)
     tdn_highest_year = Column(SmallInteger, nullable=True)
+    # Rule 71 (2026-12-23): the biggest rise / fall reached at some point in 60 of 100 similar past cases, with track records.
+    mv_conf = Column(SmallInteger, nullable=True)
+    mv_up_pct = Column(Float, nullable=True)
+    mv_up_came_true = Column(SmallInteger, nullable=True)
+    mv_up_lowest_year = Column(SmallInteger, nullable=True)
+    mv_up_highest_year = Column(SmallInteger, nullable=True)
+    mv_dn_pct = Column(Float, nullable=True)
+    mv_dn_came_true = Column(SmallInteger, nullable=True)
+    mv_dn_lowest_year = Column(SmallInteger, nullable=True)
+    mv_dn_highest_year = Column(SmallInteger, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (

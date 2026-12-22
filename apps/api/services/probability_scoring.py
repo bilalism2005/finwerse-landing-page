@@ -36,7 +36,7 @@ MIN_STOCKS = 500                  # fewer stocks with today's candle = a stale d
 # (1-month change, 63-day swings, the usual move) is missing, so those are still left out.
 LIMITED_MIN_SESSIONS = 60
 TIMEFRAMES = ("short", "medium", "long")
-ROLES = ("main", "beat", "rise", "fall", "tup", "tdn")      # tup/tdn: rose / fell X% at some point (rule 70)
+ROLES = ("main", "beat", "rise", "fall", "tup", "tdn", "mup", "mdn")   # tup/tdn rule 70; mup/mdn: biggest move made 60 in 100 (rule 71)
 
 
 def switch_enabled(environ=None) -> bool:
@@ -161,6 +161,24 @@ def _track(prefix: str, n: int, table: Optional[dict]) -> dict:
             f"{prefix}_highest_year": half_up(b["highest_year"]) if b and b.get("highest_year") is not None else None}
 
 
+MOVE_EMPTY = {"mv_conf": None, "mv_up_pct": None, "mv_up_came_true": None, "mv_up_lowest_year": None, "mv_up_highest_year": None,
+              "mv_dn_pct": None, "mv_dn_came_true": None, "mv_dn_lowest_year": None, "mv_dn_highest_year": None}
+
+
+def size_band(table: Optional[dict], size_pct: float) -> Optional[dict]:
+    """The track-record band (training/move_study.py, by claimed size in %) that a claimed move falls in."""
+    for b in (table or {}).get("by_size", []):
+        if b["size_from"] <= size_pct < b["size_to"]:
+            return b
+    return None
+
+
+def _move(prefix: str, size_pct: float, table: Optional[dict]) -> dict:
+    b = size_band(table, size_pct)
+    return {f"mv_{prefix}_pct": round(size_pct, 1), f"mv_{prefix}_came_true": half_up(b["came_true"]) if b else None,
+            f"mv_{prefix}_lowest_year": half_up(b["lowest_year"]) if b else None, f"mv_{prefix}_highest_year": half_up(b["highest_year"]) if b else None}
+
+
 DIR_EMPTY = {"up_model": None, "down_model": None, "dir_shown": None, "dir_n": None, "dir_came_true": None, "dir_cases": None,
              "dir_lowest_year": None, "dir_highest_year": None}
 
@@ -192,6 +210,14 @@ def build_rows(cases: pd.DataFrame, models: Dict[str, dict], pinned: dict, on: d
                     raise ValueError("the went-up and went-down models must use the same inputs as the main model")
             pr = rise_m["model"].predict_proba(X)[:, 1]
             pf = fall_m["model"].predict_proba(X)[:, 1]
+        move = "mup" in tf and "mdn" in tf
+        if move:
+            mu_m, md_m = models[tf["mup"]["model_id"]], models[tf["mdn"]["model_id"]]
+            for mm in (mu_m, md_m):
+                if mm["spec"]["features"] != feats:
+                    raise ValueError("the move models must use the same inputs as the main model")
+            xu = 100 * mu_m["model"].predict(X)            # rise reached at least this % in 60 of 100 cases
+            xd = -100 * md_m["model"].predict(X)           # fall reached at least this % in 60 of 100 cases
         touch = "tup" in tf and "tdn" in tf
         if touch:
             tu_m, td_m = models[tf["tup"]["model_id"]], models[tf["tdn"]["model_id"]]
@@ -226,6 +252,11 @@ def build_rows(cases: pd.DataFrame, models: Dict[str, dict], pinned: dict, on: d
             }
             row.update(DIR_EMPTY)
             row.update(TOUCH_EMPTY)
+            row.update(MOVE_EMPTY)
+            if move:
+                row["mv_conf"] = int(tf.get("move_conf") or 60)
+                row.update(_move("up", max(float(xu[i]), 0.0), mu_m["line_table"]))
+                row.update(_move("dn", max(float(xd[i]), 0.0), md_m["line_table"]))
             if touch:
                 row["touch_pct"] = float(tf.get("touch_pct") or 0) or None
                 row.update(_track("tup", half_up(100 * float(ptu[i])), tu_m["line_table"]))
@@ -282,13 +313,15 @@ insert into stock_probability_daily (stock_symbol, score_date, timeframe, horizo
   shadow, limited_history, model_main, model_beat, model_version, score_rank, rank_total, score_group, nifty_group,
   beats_most_avg, went_up_avg, went_up_big_avg, usual_loss_avg_pct, groups_version, up_model, down_model, dir_shown, dir_n,
   dir_came_true, dir_cases, dir_lowest_year, dir_highest_year, touch_pct, tup_n, tup_came_true, tup_lowest_year, tup_highest_year,
-  tdn_n, tdn_came_true, tdn_lowest_year, tdn_highest_year)
+  tdn_n, tdn_came_true, tdn_lowest_year, tdn_highest_year, mv_conf, mv_up_pct, mv_up_came_true, mv_up_lowest_year, mv_up_highest_year,
+  mv_dn_pct, mv_dn_came_true, mv_dn_lowest_year, mv_dn_highest_year)
 values (:stock_symbol, :score_date, :timeframe, :horizon_days, :model_score, :score_fifth, :beats_most, :nifty_fifth,
   :beat_nifty, :beat_nifty_avg, :went_up, :went_up_big, :fell_big, :usual_move_pct, :usual_loss_pct, :confidence, :shadow,
   :limited_history, :model_main, :model_beat, :model_version, :score_rank, :rank_total, :score_group, :nifty_group,
   :beats_most_avg, :went_up_avg, :went_up_big_avg, :usual_loss_avg_pct, :groups_version, :up_model, :down_model, :dir_shown,
   :dir_n, :dir_came_true, :dir_cases, :dir_lowest_year, :dir_highest_year, :touch_pct, :tup_n, :tup_came_true, :tup_lowest_year,
-  :tup_highest_year, :tdn_n, :tdn_came_true, :tdn_lowest_year, :tdn_highest_year)
+  :tup_highest_year, :tdn_n, :tdn_came_true, :tdn_lowest_year, :tdn_highest_year, :mv_conf, :mv_up_pct, :mv_up_came_true,
+  :mv_up_lowest_year, :mv_up_highest_year, :mv_dn_pct, :mv_dn_came_true, :mv_dn_lowest_year, :mv_dn_highest_year)
 on conflict (stock_symbol, score_date, timeframe) do update set
   horizon_days = excluded.horizon_days, model_score = excluded.model_score, score_fifth = excluded.score_fifth,
   beats_most = excluded.beats_most, nifty_fifth = excluded.nifty_fifth, beat_nifty = excluded.beat_nifty,
@@ -304,7 +337,10 @@ on conflict (stock_symbol, score_date, timeframe) do update set
   dir_lowest_year = excluded.dir_lowest_year, dir_highest_year = excluded.dir_highest_year, touch_pct = excluded.touch_pct,
   tup_n = excluded.tup_n, tup_came_true = excluded.tup_came_true, tup_lowest_year = excluded.tup_lowest_year,
   tup_highest_year = excluded.tup_highest_year, tdn_n = excluded.tdn_n, tdn_came_true = excluded.tdn_came_true,
-  tdn_lowest_year = excluded.tdn_lowest_year, tdn_highest_year = excluded.tdn_highest_year, created_at = now()
+  tdn_lowest_year = excluded.tdn_lowest_year, tdn_highest_year = excluded.tdn_highest_year, mv_conf = excluded.mv_conf,
+  mv_up_pct = excluded.mv_up_pct, mv_up_came_true = excluded.mv_up_came_true, mv_up_lowest_year = excluded.mv_up_lowest_year,
+  mv_up_highest_year = excluded.mv_up_highest_year, mv_dn_pct = excluded.mv_dn_pct, mv_dn_came_true = excluded.mv_dn_came_true,
+  mv_dn_lowest_year = excluded.mv_dn_lowest_year, mv_dn_highest_year = excluded.mv_dn_highest_year, created_at = now()
 """)
 
 

@@ -125,3 +125,14 @@ test('rule 70: rose / fell X% at some point replace the went up / went down row,
   const all = v.stats.map((s) => s.label + ' ' + s.a11y).join(' ');
   assert.ok(!BANNED.test(all), all);
 });
+
+test('rule 71: the biggest rise / fall reached in 60 of 100 cases replaces the touch rows, as a size with its accuracy', () => {
+  const v = visualFor({ ...grouped, timeframe: 'medium', touch_pct: 0.1, tup_n: 29, tdn_n: 28, mv_conf: 60, mv_up_pct: 7.9, mv_up_came_true: 58,
+    mv_up_lowest_year: 38, mv_up_highest_year: 72, mv_dn_pct: 7.0, mv_dn_came_true: 58, mv_dn_lowest_year: 34, mv_dn_highest_year: 79 });
+  assert.deepEqual(v.stats.slice(0, 2).map((s) => [s.label, s.valueText, s.accuracy?.cameTrue]), [['Rose at some point', '+7.9%', 58], ['Fell at some point', '−7%', 58]]);
+  assert.ok(!v.stats.some((s) => s.key === 'touch_up' || s.key === 'updown'));
+  assert.equal(v.stats[0].barPct, 39.5);
+  assert.match(v.stats[0].a11y, /In 60 of 100 similar past cases the price rose at least 7\.9% at some point in the next 1\.5 months\. When the model said this before, it came true 58 times in 100\. In single years it was 38 to 72\./);
+  const all = v.stats.map((s) => [s.label, s.caption ?? '', s.a11y].join(' ')).join(' ');
+  assert.ok(!BANNED.test(all), all);
+});

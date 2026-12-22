@@ -32,6 +32,7 @@ def main(argv=None) -> int:
     ap.add_argument("--model", default="trees")
     ap.add_argument("--split", default="")
     ap.add_argument("--note", default="")
+    ap.add_argument("--quantile", type=float, default=None, help="train a quantile regressor (mup / mdn labels, rule 71)")
     a = ap.parse_args(argv)
     cases = pd.read_pickle(a.cache + ".cases.pkl")
     if cases["date"].max() >= pd.Timestamp(config.LOCK_DATE):
@@ -54,9 +55,15 @@ def main(argv=None) -> int:
             if len(part) >= 5000:
                 models[value] = make_model(a.model).fit(part[feats], part[y_col])
     else:
-        models["all"] = make_model(a.model).fit(d[feats], d[y_col])
+        if a.quantile is not None:
+            from sklearn.ensemble import HistGradientBoostingRegressor
+            reg = HistGradientBoostingRegressor(loss="quantile", quantile=a.quantile, max_depth=3, learning_rate=0.05, max_iter=150,
+                                                min_samples_leaf=500, early_stopping=False, random_state=0)
+            models["all"] = reg.fit(d[feats], d[y_col].clip(-0.9, 3.0))
+        else:
+            models["all"] = make_model(a.model).fit(d[feats], d[y_col])
     spec = {"families": sorted(fams) or "all", "features": feats, "label": a.label, "horizon": a.horizon, "model": a.model,
-            "split": a.split, "trained_through": str(d[f"exit{a.horizon}"].max().date()), "lock_date": config.LOCK_DATE.isoformat(),
+            "split": a.split, "quantile": a.quantile, "trained_through": str(d[f"exit{a.horizon}"].max().date()), "lock_date": config.LOCK_DATE.isoformat(),
             "programme": config.PROGRAMME_VERSION, "training_cases": int(len(d))}
     h = spec_hash(spec)
     os.makedirs(ARTIFACTS, exist_ok=True)
