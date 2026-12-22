@@ -1,0 +1,674 @@
+{
+ "10": {
+  "climatology": {
+   "cases": 456965,
+   "brier": 0.25067,
+   "reliability": 0.00122,
+   "resolution": 0.00065,
+   "off_by_pts": 2.61,
+   "off_by_within_year_pts": 5.0,
+   "said_percentiles_1_10_50_90_99": [
+    48.6,
+    48.8,
+    50.6,
+    51.2,
+    52.5
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    },
+    "said_40_or_less": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    },
+    "said_65_plus": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    },
+    "said_35_or_less": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    }
+   }
+  },
+  "A": {
+   "cases": 456965,
+   "brier": 0.24971,
+   "reliability": 0.00023,
+   "resolution": 0.00052,
+   "off_by_pts": 1.25,
+   "off_by_within_year_pts": 5.0,
+   "said_percentiles_1_10_50_90_99": [
+    42.1,
+    46.4,
+    50.4,
+    54.6,
+    56.6
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 0.15,
+     "said": 60.4,
+     "happened": 52.7
+    },
+    "said_40_or_less": {
+     "share_pct": 0.23,
+     "said": 39.5,
+     "happened": 41.1
+    },
+    "said_65_plus": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    },
+    "said_35_or_less": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    }
+   }
+  },
+  "B": {
+   "cases": 456965,
+   "brier": 0.25208,
+   "reliability": 0.00365,
+   "resolution": 0.00156,
+   "off_by_pts": 4.37,
+   "off_by_within_year_pts": 8.18,
+   "said_percentiles_1_10_50_90_99": [
+    29.5,
+    40.6,
+    49.3,
+    61.1,
+    73.7
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 11.49,
+     "said": 66.2,
+     "happened": 58.7
+    },
+    "said_40_or_less": {
+     "share_pct": 8.6,
+     "said": 35.5,
+     "happened": 46.4
+    },
+    "said_65_plus": {
+     "share_pct": 5.7,
+     "said": 70.1,
+     "happened": 61.6
+    },
+    "said_35_or_less": {
+     "share_pct": 2.84,
+     "said": 30.2,
+     "happened": 45.0
+    }
+   }
+  },
+  "C": {
+   "cases": 456965,
+   "brier": 0.25131,
+   "reliability": 0.00235,
+   "resolution": 0.00119,
+   "off_by_pts": 1.72,
+   "off_by_within_year_pts": 6.58,
+   "said_percentiles_1_10_50_90_99": [
+    47.6,
+    48.6,
+    49.9,
+    53.1,
+    66.5
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 1.55,
+     "said": 84.7,
+     "happened": 57.1
+    },
+    "said_40_or_less": {
+     "share_pct": 0.12,
+     "said": 38.7,
+     "happened": 57.4
+    },
+    "said_65_plus": {
+     "share_pct": 1.33,
+     "said": 88.9,
+     "happened": 55.8
+    },
+    "said_35_or_less": {
+     "share_pct": 0.0,
+     "said": 22.2,
+     "happened": 66.7
+    }
+   }
+  },
+  "D": {
+   "cases": 456965,
+   "brier": 0.2506,
+   "reliability": 0.00221,
+   "resolution": 0.00161,
+   "off_by_pts": 2.82,
+   "off_by_within_year_pts": 6.33,
+   "said_percentiles_1_10_50_90_99": [
+    48.3,
+    48.9,
+    49.8,
+    53.0,
+    64.9
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 2.73,
+     "said": 68.5,
+     "happened": 58.9
+    },
+    "said_40_or_less": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    },
+    "said_65_plus": {
+     "share_pct": 0.75,
+     "said": 86.5,
+     "happened": 55.9
+    },
+    "said_35_or_less": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    }
+   }
+  },
+  "F": {
+   "cases": 456965,
+   "brier": 0.2506,
+   "reliability": 0.00147,
+   "resolution": 0.00084,
+   "off_by_pts": 1.74,
+   "off_by_within_year_pts": 6.06,
+   "said_percentiles_1_10_50_90_99": [
+    47.5,
+    48.7,
+    49.9,
+    53.3,
+    60.3
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 1.25,
+     "said": 74.9,
+     "happened": 57.5
+    },
+    "said_40_or_less": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    },
+    "said_65_plus": {
+     "share_pct": 0.69,
+     "said": 86.6,
+     "happened": 56.6
+    },
+    "said_35_or_less": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    }
+   }
+  }
+ },
+ "30": {
+  "climatology": {
+   "cases": 451683,
+   "brier": 0.25221,
+   "reliability": 0.00578,
+   "resolution": 0.0035,
+   "off_by_pts": 6.0,
+   "off_by_within_year_pts": 8.75,
+   "said_percentiles_1_10_50_90_99": [
+    47.3,
+    49.2,
+    52.5,
+    53.7,
+    54.5
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    },
+    "said_40_or_less": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    },
+    "said_65_plus": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    },
+    "said_35_or_less": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    }
+   }
+  },
+  "A": {
+   "cases": 451683,
+   "brier": 0.25117,
+   "reliability": 0.00175,
+   "resolution": 0.0003,
+   "off_by_pts": 3.68,
+   "off_by_within_year_pts": 8.79,
+   "said_percentiles_1_10_50_90_99": [
+    40.3,
+    47.4,
+    52.5,
+    56.8,
+    58.8
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 0.15,
+     "said": 63.1,
+     "happened": 42.6
+    },
+    "said_40_or_less": {
+     "share_pct": 0.9,
+     "said": 37.6,
+     "happened": 51.5
+    },
+    "said_65_plus": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    },
+    "said_35_or_less": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    }
+   }
+  },
+  "B": {
+   "cases": 451683,
+   "brier": 0.2536,
+   "reliability": 0.00655,
+   "resolution": 0.00269,
+   "off_by_pts": 6.68,
+   "off_by_within_year_pts": 11.35,
+   "said_percentiles_1_10_50_90_99": [
+    27.6,
+    39.0,
+    51.9,
+    67.3,
+    82.3
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 22.19,
+     "said": 68.0,
+     "happened": 58.9
+    },
+    "said_40_or_less": {
+     "share_pct": 11.81,
+     "said": 34.9,
+     "happened": 48.4
+    },
+    "said_65_plus": {
+     "share_pct": 13.13,
+     "said": 72.0,
+     "happened": 63.5
+    },
+    "said_35_or_less": {
+     "share_pct": 4.63,
+     "said": 30.5,
+     "happened": 48.1
+    }
+   }
+  },
+  "C": {
+   "cases": 451683,
+   "brier": 0.2514,
+   "reliability": 0.00524,
+   "resolution": 0.00382,
+   "off_by_pts": 6.52,
+   "off_by_within_year_pts": 10.33,
+   "said_percentiles_1_10_50_90_99": [
+    44.8,
+    48.4,
+    52.1,
+    55.7,
+    64.6
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 2.41,
+     "said": 65.0,
+     "happened": 72.4
+    },
+    "said_40_or_less": {
+     "share_pct": 0.35,
+     "said": 34.6,
+     "happened": 65.8
+    },
+    "said_65_plus": {
+     "share_pct": 0.52,
+     "said": 71.4,
+     "happened": 72.7
+    },
+    "said_35_or_less": {
+     "share_pct": 0.07,
+     "said": 22.6,
+     "happened": 83.4
+    }
+   }
+  },
+  "D": {
+   "cases": 451683,
+   "brier": 0.25152,
+   "reliability": 0.00514,
+   "resolution": 0.00364,
+   "off_by_pts": 6.45,
+   "off_by_within_year_pts": 10.47,
+   "said_percentiles_1_10_50_90_99": [
+    44.4,
+    48.3,
+    52.0,
+    55.7,
+    63.3
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 2.27,
+     "said": 64.5,
+     "happened": 72.5
+    },
+    "said_40_or_less": {
+     "share_pct": 0.45,
+     "said": 36.7,
+     "happened": 63.4
+    },
+    "said_65_plus": {
+     "share_pct": 0.45,
+     "said": 70.9,
+     "happened": 72.7
+    },
+    "said_35_or_less": {
+     "share_pct": 0.18,
+     "said": 34.9,
+     "happened": 77.1
+    }
+   }
+  },
+  "F": {
+   "cases": 451683,
+   "brier": 0.25092,
+   "reliability": 0.00535,
+   "resolution": 0.00446,
+   "off_by_pts": 6.49,
+   "off_by_within_year_pts": 10.56,
+   "said_percentiles_1_10_50_90_99": [
+    44.1,
+    48.2,
+    51.9,
+    55.9,
+    65.7
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 3.27,
+     "said": 65.3,
+     "happened": 70.5
+    },
+    "said_40_or_less": {
+     "share_pct": 0.28,
+     "said": 35.7,
+     "happened": 72.4
+    },
+    "said_65_plus": {
+     "share_pct": 1.44,
+     "said": 69.5,
+     "happened": 76.4
+    },
+    "said_35_or_less": {
+     "share_pct": 0.09,
+     "said": 27.9,
+     "happened": 83.2
+    }
+   }
+  }
+ },
+ "126": {
+  "climatology": {
+   "cases": 426972,
+   "brier": 0.25775,
+   "reliability": 0.02536,
+   "resolution": 0.01561,
+   "off_by_pts": 14.05,
+   "off_by_within_year_pts": 16.16,
+   "said_percentiles_1_10_50_90_99": [
+    45.6,
+    48.5,
+    55.9,
+    59.2,
+    60.1
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 7.58,
+     "said": 60.1,
+     "happened": 29.4
+    },
+    "said_40_or_less": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    },
+    "said_65_plus": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    },
+    "said_35_or_less": {
+     "share_pct": 0.0,
+     "said": null,
+     "happened": null
+    }
+   }
+  },
+  "A": {
+   "cases": 426972,
+   "brier": 0.25722,
+   "reliability": 0.01431,
+   "resolution": 0.00459,
+   "off_by_pts": 8.68,
+   "off_by_within_year_pts": 16.17,
+   "said_percentiles_1_10_50_90_99": [
+    34.1,
+    46.6,
+    55.1,
+    61.2,
+    65.7
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 16.1,
+     "said": 62.4,
+     "happened": 49.8
+    },
+    "said_40_or_less": {
+     "share_pct": 1.3,
+     "said": 32.2,
+     "happened": 69.8
+    },
+    "said_65_plus": {
+     "share_pct": 1.58,
+     "said": 65.9,
+     "happened": 39.6
+    },
+    "said_35_or_less": {
+     "share_pct": 1.24,
+     "said": 31.9,
+     "happened": 70.6
+    }
+   }
+  },
+  "B": {
+   "cases": 426972,
+   "brier": 0.24986,
+   "reliability": 0.00621,
+   "resolution": 0.00373,
+   "off_by_pts": 6.58,
+   "off_by_within_year_pts": 14.34,
+   "said_percentiles_1_10_50_90_99": [
+    26.8,
+    37.3,
+    52.8,
+    69.4,
+    81.1
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 30.09,
+     "said": 67.8,
+     "happened": 61.8
+    },
+    "said_40_or_less": {
+     "share_pct": 15.06,
+     "said": 34.5,
+     "happened": 49.0
+    },
+    "said_65_plus": {
+     "share_pct": 17.91,
+     "said": 71.4,
+     "happened": 65.5
+    },
+    "said_35_or_less": {
+     "share_pct": 6.85,
+     "said": 30.5,
+     "happened": 46.3
+    }
+   }
+  },
+  "C": {
+   "cases": 426972,
+   "brier": 0.26313,
+   "reliability": 0.0279,
+   "resolution": 0.01232,
+   "off_by_pts": 12.67,
+   "off_by_within_year_pts": 17.98,
+   "said_percentiles_1_10_50_90_99": [
+    27.5,
+    44.4,
+    53.4,
+    60.5,
+    64.9
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 14.57,
+     "said": 61.4,
+     "happened": 41.2
+    },
+    "said_40_or_less": {
+     "share_pct": 5.18,
+     "said": 31.1,
+     "happened": 65.9
+    },
+    "said_65_plus": {
+     "share_pct": 0.75,
+     "said": 65.7,
+     "happened": 59.4
+    },
+    "said_35_or_less": {
+     "share_pct": 4.03,
+     "said": 29.1,
+     "happened": 63.9
+    }
+   }
+  },
+  "D": {
+   "cases": 426972,
+   "brier": 0.26249,
+   "reliability": 0.02778,
+   "resolution": 0.01277,
+   "off_by_pts": 12.74,
+   "off_by_within_year_pts": 17.89,
+   "said_percentiles_1_10_50_90_99": [
+    28.0,
+    45.6,
+    53.4,
+    60.4,
+    64.3
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 13.98,
+     "said": 61.1,
+     "happened": 40.4
+    },
+    "said_40_or_less": {
+     "share_pct": 5.3,
+     "said": 32.2,
+     "happened": 64.3
+    },
+    "said_65_plus": {
+     "share_pct": 0.54,
+     "said": 66.4,
+     "happened": 63.0
+    },
+    "said_35_or_less": {
+     "share_pct": 3.85,
+     "said": 30.2,
+     "happened": 63.9
+    }
+   }
+  },
+  "F": {
+   "cases": 426972,
+   "brier": 0.26281,
+   "reliability": 0.02894,
+   "resolution": 0.01359,
+   "off_by_pts": 13.39,
+   "off_by_within_year_pts": 17.69,
+   "said_percentiles_1_10_50_90_99": [
+    26.6,
+    46.2,
+    53.2,
+    60.2,
+    67.0
+   ],
+   "tails": {
+    "said_60_plus": {
+     "share_pct": 13.21,
+     "said": 62.2,
+     "happened": 44.8
+    },
+    "said_40_or_less": {
+     "share_pct": 5.33,
+     "said": 29.8,
+     "happened": 65.2
+    },
+    "said_65_plus": {
+     "share_pct": 3.49,
+     "said": 66.5,
+     "happened": 65.2
+    },
+    "said_35_or_less": {
+     "share_pct": 4.41,
+     "said": 28.3,
+     "happened": 63.6
+    }
+   }
+  }
+ }
+}
