@@ -19,7 +19,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ARTIFACTS = os.path.join(HERE, "artifacts")
 PINNED = os.path.join(HERE, "..", "config", "probability_models.json")
 DISPLAY = os.path.join(HERE, "..", "..", "..", "research", "probability-p3", "display.json")
-VERSION = "p3-1"
+DIRECTION = os.path.join(HERE, "..", "..", "..", "research", "probability-p3", "direction.json")
+VERSION = "p3-2"     # p3-2 (owner 2026-12-22, rule 69): adds the direct went-up and went-down models per timeframe
+# The direct models (training/freeze.py --label rise|fall), filled in from the freeze output.
+DIRECT = {"short": {"rise": "980a2290dc8a09f0", "fall": "027e81188b161314"}, "medium": {"rise": "121fc26f6576a83f", "fall": "dd0f74b6cd8f0f06"},
+          "long": {"rise": "29b566177637d109", "fall": "7f9a899c556e4db3"}}
 CHOSEN = {   # owner 2026-12-22, spec rule 62
     "short": {"horizon_days": 10, "main": "28b02e345bfd9b1d", "beat": "13d7e5edd5d1a69b", "show_went_up": True, "show_beat_nifty_number": True},
     "medium": {"horizon_days": 30, "main": "519e1c07183adb55", "beat": "bf99aa36b9c00d1a", "show_went_up": True, "show_beat_nifty_number": True},
@@ -42,7 +46,15 @@ def line_tables(horizon: int) -> dict:
             "source": "research/probability-p3/display.json (out-of-sample 2016-2026)"}
     beat = {"beat_nifty_by_fifth": d["beat_nifty_by_beat_fifth"], "beat_nifty_all": d["beat_nifty_all"], "off_by": d["off_by"],
             "source": main["source"]}
-    return {"main": main, "beat": beat}
+    out = {"main": main, "beat": beat}
+    if os.path.exists(DIRECTION):
+        with open(DIRECTION, encoding="utf-8") as fh:
+            dd = json.load(fh).get(str(horizon))
+        if dd:   # the track record of the number as SHOWN (only where that direction was the more probable one)
+            src = "research/probability-p3/direction.json (out-of-sample 2016-2026)"
+            out["rise"] = {**dd["shown"]["up"], "source": src}
+            out["fall"] = {**dd["shown"]["down"], "source": src}
+    return out
 
 
 def pin() -> dict:
@@ -52,6 +64,10 @@ def pin() -> dict:
                                  "show_beat_nifty_number": c["show_beat_nifty_number"],
                                  "main": {"model_id": c["main"], "sha256": sha(c["main"])},
                                  "beat": {"model_id": c["beat"], "sha256": sha(c["beat"])}}
+        for role in ("rise", "fall"):
+            mid = DIRECT[tf][role]
+            if mid:
+                out["timeframes"][tf][role] = {"model_id": mid, "sha256": sha(mid)}
     os.makedirs(os.path.dirname(PINNED), exist_ok=True)
     with open(PINNED, "w", encoding="utf-8") as fh:
         json.dump(out, fh, indent=1)
@@ -70,7 +86,7 @@ def upload() -> int:
     try:
         for tf, c in pinned["timeframes"].items():
             tables = line_tables(c["horizon_days"])
-            for role in ("main", "beat"):
+            for role in [r for r in ("main", "beat", "rise", "fall") if r in c]:
                 mid = c[role]["model_id"]
                 with open(os.path.join(ARTIFACTS, f"{mid}.pkl"), "rb") as fh:
                     blob = fh.read()
@@ -82,7 +98,7 @@ def upload() -> int:
                             "sha": c[role]["sha256"], "lt": json.dumps(tables[role])})
         db.commit()
         n = db.execute(text("select count(*) from model_artifacts where model_id = any(:i)"),
-                       {"i": [c[r]["model_id"] for c in pinned["timeframes"].values() for r in ("main", "beat")]}).scalar()
+                       {"i": [c[r]["model_id"] for c in pinned["timeframes"].values() for r in ("main", "beat", "rise", "fall") if r in c]}).scalar()
         print(f"model_artifacts rows for the pinned models: {n}")
     finally:
         db.close()

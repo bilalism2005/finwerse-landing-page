@@ -57,13 +57,13 @@ def safe_unpickle(blob: bytes, expected_sha256: str):
 
 def load_models(session, pinned: dict) -> Dict[str, dict]:
     """{model_id: {"model": estimator, "spec": dict, "line_table": dict}} for every pinned model."""
-    ids = [m["model_id"] for tf in pinned["timeframes"].values() for m in (tf["main"], tf["beat"])]
+    ids = [tf[k]["model_id"] for tf in pinned["timeframes"].values() for k in ("main", "beat", "rise", "fall") if k in tf]
     rows = session.execute(text("select model_id, model, spec, line_table from model_artifacts where model_id = any(:ids)"),
                            {"ids": ids}).fetchall()
     found = {r[0]: r for r in rows}
     out = {}
     for tf in pinned["timeframes"].values():
-        for m in (tf["main"], tf["beat"]):
+        for m in [tf[k] for k in ("main", "beat", "rise", "fall") if k in tf]:
             r = found.get(m["model_id"])
             if r is None:
                 raise LookupError(f"model {m['model_id']} is missing from model_artifacts")
@@ -141,6 +141,18 @@ def _pick(table: list, fifth: int):
     return None if v is None else half_up(v)
 
 
+def band_of(table: Optional[dict], n: int) -> Optional[dict]:
+    """The track-record band (training/direction_study.py) that the shown number n (0-100) falls in."""
+    for b in (table or {}).get("bands", []):
+        if b["from"] <= n < b["to"] and b.get("cases"):
+            return b
+    return None
+
+
+DIR_EMPTY = {"up_model": None, "down_model": None, "dir_shown": None, "dir_n": None, "dir_came_true": None, "dir_cases": None,
+             "dir_lowest_year": None, "dir_highest_year": None}
+
+
 def build_rows(cases: pd.DataFrame, models: Dict[str, dict], pinned: dict, on: date, groups: Optional[dict] = None) -> List[dict]:
     groups = groups if groups is not None else (load_groups() or {})
     rows = []
@@ -158,6 +170,16 @@ def build_rows(cases: pd.DataFrame, models: Dict[str, dict], pinned: dict, on: d
         f_main, f_beat = np.minimum((pct * 5).astype(int), 4) + 1, np.minimum((pctb * 5).astype(int), 4) + 1
         ranks, total = rank_of(p), len(p)
         L, LB = main["line_table"], beat["line_table"]
+        # Owner 2026-12-22 (rule 69): the direct went-up and went-down models' own numbers, the more probable one shown,
+        # with the track record of that number's band. Every timeframe, every stock.
+        direct = "rise" in tf and "fall" in tf
+        if direct:
+            rise_m, fall_m = models[tf["rise"]["model_id"]], models[tf["fall"]["model_id"]]
+            for mm in (rise_m, fall_m):
+                if mm["spec"]["features"] != feats:
+                    raise ValueError("the went-up and went-down models must use the same inputs as the main model")
+            pr = rise_m["model"].predict_proba(X)[:, 1]
+            pf = fall_m["model"].predict_proba(X)[:, 1]
         G = (groups.get("horizons") or {}).get(str(hz))
         if G is not None:
             g_main, g_beat = group_of(pct, groups["edges"]), group_of(pctb, groups["edges"])
@@ -182,6 +204,16 @@ def build_rows(cases: pd.DataFrame, models: Dict[str, dict], pinned: dict, on: d
                 "confidence": "low", "shadow": True, "limited_history": bool(limited[i]),
                 "model_main": tf["main"]["model_id"], "model_beat": tf["beat"]["model_id"], "model_version": pinned["version"],
             }
+            row.update(DIR_EMPTY)
+            if direct:
+                up_n, dn_n = half_up(100 * float(pr[i])), half_up(100 * float(pf[i]))
+                shown_up = up_n >= dn_n                       # a tie shows the rise, as before
+                n_shown = up_n if shown_up else dn_n
+                b = band_of((rise_m if shown_up else fall_m)["line_table"], n_shown)
+                row.update({"up_model": up_n, "down_model": dn_n, "dir_shown": "up" if shown_up else "down", "dir_n": n_shown,
+                            "dir_came_true": half_up(b["came_true"]) if b else None, "dir_cases": b["cases"] if b else None,
+                            "dir_lowest_year": half_up(b["lowest_year"]) if b and b.get("lowest_year") is not None else None,
+                            "dir_highest_year": half_up(b["highest_year"]) if b and b.get("highest_year") is not None else None})
             if G is not None:
                 gm, gb = int(g_main[i]), int(g_beat[i])
                 row.update({
@@ -223,11 +255,13 @@ UPSERT = text("""
 insert into stock_probability_daily (stock_symbol, score_date, timeframe, horizon_days, model_score, score_fifth, beats_most,
   nifty_fifth, beat_nifty, beat_nifty_avg, went_up, went_up_big, fell_big, usual_move_pct, usual_loss_pct, confidence,
   shadow, limited_history, model_main, model_beat, model_version, score_rank, rank_total, score_group, nifty_group,
-  beats_most_avg, went_up_avg, went_up_big_avg, usual_loss_avg_pct, groups_version)
+  beats_most_avg, went_up_avg, went_up_big_avg, usual_loss_avg_pct, groups_version, up_model, down_model, dir_shown, dir_n,
+  dir_came_true, dir_cases, dir_lowest_year, dir_highest_year)
 values (:stock_symbol, :score_date, :timeframe, :horizon_days, :model_score, :score_fifth, :beats_most, :nifty_fifth,
   :beat_nifty, :beat_nifty_avg, :went_up, :went_up_big, :fell_big, :usual_move_pct, :usual_loss_pct, :confidence, :shadow,
   :limited_history, :model_main, :model_beat, :model_version, :score_rank, :rank_total, :score_group, :nifty_group,
-  :beats_most_avg, :went_up_avg, :went_up_big_avg, :usual_loss_avg_pct, :groups_version)
+  :beats_most_avg, :went_up_avg, :went_up_big_avg, :usual_loss_avg_pct, :groups_version, :up_model, :down_model, :dir_shown,
+  :dir_n, :dir_came_true, :dir_cases, :dir_lowest_year, :dir_highest_year)
 on conflict (stock_symbol, score_date, timeframe) do update set
   horizon_days = excluded.horizon_days, model_score = excluded.model_score, score_fifth = excluded.score_fifth,
   beats_most = excluded.beats_most, nifty_fifth = excluded.nifty_fifth, beat_nifty = excluded.beat_nifty,
@@ -238,7 +272,9 @@ on conflict (stock_symbol, score_date, timeframe) do update set
   score_rank = excluded.score_rank, rank_total = excluded.rank_total, score_group = excluded.score_group,
   nifty_group = excluded.nifty_group, beats_most_avg = excluded.beats_most_avg, went_up_avg = excluded.went_up_avg,
   went_up_big_avg = excluded.went_up_big_avg, usual_loss_avg_pct = excluded.usual_loss_avg_pct,
-  groups_version = excluded.groups_version, created_at = now()
+  groups_version = excluded.groups_version, up_model = excluded.up_model, down_model = excluded.down_model,
+  dir_shown = excluded.dir_shown, dir_n = excluded.dir_n, dir_came_true = excluded.dir_came_true, dir_cases = excluded.dir_cases,
+  dir_lowest_year = excluded.dir_lowest_year, dir_highest_year = excluded.dir_highest_year, created_at = now()
 """)
 
 

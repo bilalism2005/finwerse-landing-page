@@ -65,7 +65,8 @@ export function ProbabilityCard({ symbol, timeframe, tokens }: { symbol: string;
 }
 
 function StatRow({ st, s, t }: { st: VisualStat; s: ReturnType<typeof styles>; t: ThemeTokens }) {
-  const diff = st.avg != null ? st.value - st.avg : 0;
+  // The direct model's row has no average-stock mark: it is coloured by direction once the number is 60 or more.
+  const diff = st.avg != null ? st.value - st.avg : st.accuracy ? (st.value >= 60 ? (st.higherIsBetter ? 2 : -2) : 0) : 0;
   const good = st.higherIsBetter ? diff >= 2 : diff <= -2;
   const bad = st.higherIsBetter ? diff <= -2 : diff >= 2;
   const color = good ? t.positive : bad ? t.negative : t.textPrimary;
@@ -78,7 +79,14 @@ function StatRow({ st, s, t }: { st: VisualStat; s: ReturnType<typeof styles>; t
       <View style={s.track}>
         <AnimatedBar percent={st.value} fillStyle={[s.fill, { backgroundColor: color === t.textPrimary ? t.accent : color }]} />
         {st.avg != null ? <View style={[s.avgTick, { left: `${st.avg}%` }]} /> : null}
+        {st.accuracy ? <View style={[s.avgTick, { left: `${st.accuracy.cameTrue}%` }]} /> : null}
       </View>
+      {st.accuracy ? (
+        <Text style={s.statAvg}>
+          Past accuracy: came true {st.accuracy.cameTrue} in 100
+          {st.accuracy.lowestYear != null && st.accuracy.highestYear != null ? ` (years: ${st.accuracy.lowestYear}–${st.accuracy.highestYear})` : ''}
+        </Text>
+      ) : null}
       {st.avg != null ? (
         <Text style={s.statAvg}>
           {diff === 0 ? 'Same as average stock' : `${diff > 0 ? '+' : ''}${diff} vs average stock (${st.avg})`}

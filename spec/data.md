@@ -312,7 +312,7 @@ Manual Supabase migration, additive and idempotent, RLS on with no policies, not
 ```sql
 CREATE TABLE IF NOT EXISTS model_artifacts (
     model_id      text PRIMARY KEY,
-    label         text NOT NULL CHECK (label IN ('xs','beat')),
+    label         text NOT NULL CHECK (label IN ('xs','beat','rise','fall')),   -- rise/fall added 2026-12-22 (rule 69)
     horizon_days  integer NOT NULL,
     timeframe     text NOT NULL CHECK (timeframe IN ('short','medium','long')),
     spec          jsonb NOT NULL,
@@ -355,6 +355,9 @@ CREATE TABLE IF NOT EXISTS stock_probability_daily (
     went_up_big_avg smallint,
     usual_loss_avg_pct double precision,
     groups_version  text,
+    -- rule 69 (2026-12-22, migration probability_direction_models, additive)
+    up_model smallint, down_model smallint, dir_shown text CHECK (dir_shown IN ('up','down')), dir_n smallint,
+    dir_came_true smallint, dir_cases integer, dir_lowest_year smallint, dir_highest_year smallint,
     PRIMARY KEY (stock_symbol, score_date, timeframe),
     CONSTRAINT stock_probability_daily_fifth_chk CHECK (score_fifth BETWEEN 1 AND 5 AND nifty_fifth BETWEEN 1 AND 5)
 );

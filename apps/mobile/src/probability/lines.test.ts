@@ -104,3 +104,13 @@ test('visual card: Long has one stat and the Nifty place as a chip; no advice wo
   const all = [v.period, v.foot, v.rank!.a11y, ...v.stats.flatMap((s) => [s.label, s.a11y]), ...v.chips.flatMap((c) => [c.label, c.value, c.a11y])].join(' ');
   assert.ok(!BANNED.test(all), all);
 });
+
+test('rule 69: the direct model\'s more probable direction is shown with its past accuracy, for every timeframe', () => {
+  const up = visualFor({ ...grouped, dir_shown: 'up', dir_n: 72, up_model: 72, down_model: 30, dir_came_true: 67, dir_cases: 30000, dir_lowest_year: 33, dir_highest_year: 89 });
+  assert.deepEqual([up.stats[0].label, up.stats[0].value, up.stats[0].accuracy?.cameTrue], ['Went up', 72, 67]);
+  assert.match(up.stats[0].a11y, /came true 67 times in 100\. In single years it was 33 to 89\./);
+  const dn = visualFor({ ...grouped, timeframe: 'long', went_up: null, dir_shown: 'down', dir_n: 58, up_model: 44, down_model: 58, dir_came_true: 52 });
+  assert.deepEqual([dn.stats[0].label, dn.stats[0].value, dn.stats[0].higherIsBetter], ['Went down', 58, false]);
+  const all = [up, dn].flatMap((v) => v.stats.map((s) => s.a11y)).join(' ');
+  assert.ok(!BANNED.test(all), all);
+});

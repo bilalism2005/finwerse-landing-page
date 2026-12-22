@@ -31,6 +31,15 @@ export interface ProbabilityRow {
   went_up_avg?: number | null;
   went_up_big_avg?: number | null;
   usual_loss_avg_pct?: number | null;
+  // Rule 69 (2026-12-22): the direct went-up / went-down models; the more probable one is shown with its track record.
+  up_model?: number | null;
+  down_model?: number | null;
+  dir_shown?: 'up' | 'down' | null;
+  dir_n?: number | null;
+  dir_came_true?: number | null;
+  dir_cases?: number | null;
+  dir_lowest_year?: number | null;
+  dir_highest_year?: number | null;
 }
 
 export interface CardLine { title: string; detail?: string }
@@ -113,7 +122,11 @@ export function cardFor(row: ProbabilityRow): Card {
 
 // ---- Visual card (owner 2026-12-22: "too much text; understood in 3-5 seconds; best visual"). Short labels on
 // screen, the full plain-language sentence kept as the accessibility label of every element.
-export interface VisualStat { key: string; label: string; value: number; avg: number | null; higherIsBetter: boolean; a11y: string }
+export interface VisualStat {
+  key: string; label: string; value: number; avg: number | null; higherIsBetter: boolean; a11y: string;
+  // the direct model's row (rule 69): its past accuracy instead of the average-stock comparison
+  accuracy?: { cameTrue: number; lowestYear: number | null; highestYear: number | null } | null;
+}
 export interface VisualChip { key: string; dir: 'up' | 'down' | 'none'; label: string; value: string; avg: string | null; a11y: string }
 export interface VisualCard {
   period: string;
@@ -134,7 +147,16 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
   const period = PERIOD_WORDS[row.timeframe];
   const stats: VisualStat[] = [];
   const chips: VisualChip[] = [];
-  if (row.went_up != null) {
+  if (row.dir_n != null && row.dir_shown) {
+    const up = row.dir_shown === 'up';
+    const label = up ? 'Went up' : 'Went down';
+    const acc = row.dir_came_true != null
+      ? { cameTrue: row.dir_came_true, lowestYear: row.dir_lowest_year ?? null, highestYear: row.dir_highest_year ?? null } : null;
+    const yrs = acc && acc.lowestYear != null && acc.highestYear != null ? ` In single years it was ${acc.lowestYear} to ${acc.highestYear}.` : '';
+    stats.push({ key: 'updown', label, value: row.dir_n, avg: null, higherIsBetter: up, accuracy: acc,
+      a11y: `In similar past situations it ${up ? 'went up' : 'went down'} ${row.dir_n} times in 100 over ${period}.`
+        + (acc ? ` When the model said this before, it came true ${acc.cameTrue} times in 100.${yrs}` : '') });
+  } else if (row.went_up != null) {
     const up = row.went_up >= 50;
     const value = up ? row.went_up : 100 - row.went_up;
     const avgV = row.went_up_avg != null ? (up ? row.went_up_avg : 100 - row.went_up_avg) : null;

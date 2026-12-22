@@ -636,6 +636,15 @@ class StockProbabilityDaily(Base):
     went_up_big_avg = Column(SmallInteger, nullable=True)
     usual_loss_avg_pct = Column(Float, nullable=True)
     groups_version = Column(Text, nullable=True)
+    # Rule 69 (2026-12-22): the direct went-up / went-down models, the more probable shown, with its band's track record.
+    up_model = Column(SmallInteger, nullable=True)
+    down_model = Column(SmallInteger, nullable=True)
+    dir_shown = Column(Text, nullable=True)
+    dir_n = Column(SmallInteger, nullable=True)
+    dir_came_true = Column(SmallInteger, nullable=True)
+    dir_cases = Column(Integer, nullable=True)
+    dir_lowest_year = Column(SmallInteger, nullable=True)
+    dir_highest_year = Column(SmallInteger, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (

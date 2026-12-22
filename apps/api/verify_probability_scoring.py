@@ -58,6 +58,13 @@ check("matching bytes load", ps.safe_unpickle(blob, hashlib.sha256(blob).hexdige
 pinned = ps.load_pinned()
 check("the pinned file names Short 10, Medium 30, Long 126 trading days",
       [pinned["timeframes"][t]["horizon_days"] for t in ps.TIMEFRAMES] == [10, 30, 126])
+check("rule 69: the pinned file names a went-up and a went-down model for every timeframe (version p3-2)",
+      pinned["version"] == "p3-2" and all({"rise", "fall"} <= set(pinned["timeframes"][t]) for t in ps.TIMEFRAMES))
+import copy as _copy0  # noqa: E402
+pinned = _copy0.deepcopy(pinned)            # the checks below use the beats-most / beat-Nifty pair only
+for _tf in pinned["timeframes"].values():
+    _tf.pop("rise", None)
+    _tf.pop("fall", None)
 
 
 class Const:
@@ -111,6 +118,38 @@ check("group of a rank share matches training/group_study.py", list(ps.group_of(
 check("the fell-more-than-usual number is no longer stored (no spread)", all(r["fell_big"] is None for r in grows))
 check("Long rows keep no went-up and no beat-Nifty number with groups too",
       all(r["went_up"] is None and r["beat_nifty"] is None and r["went_up_avg"] is None and r["score_group"] is not None for r in gby["long"]))
+
+# ---- A1c. rule 69 (owner 2026-12-22): the direct went-up / went-down models, the more probable shown, with its track record
+class Fixed:
+    def __init__(self, p):
+        self.p = np.asarray(p, float)
+
+    def predict_proba(self, X):
+        return np.c_[1 - self.p[:len(X)], self.p[:len(X)]]
+
+
+import copy as _copy  # noqa: E402
+pin2 = _copy.deepcopy(pinned)
+for tfn, tf in pin2["timeframes"].items():
+    tf["rise"] = {"model_id": f"r_{tfn}", "sha256": "x"}
+    tf["fall"] = {"model_id": f"f_{tfn}", "sha256": "x"}
+TR = {"bands": [{"from": 0, "to": 50, "cases": 0}, {"from": 50, "to": 70, "cases": 9000, "came_true": 54.6, "lowest_year": 40.2, "highest_year": 66.0},
+                {"from": 70, "to": 101, "cases": 3000, "came_true": 67.2, "lowest_year": 33.0, "highest_year": 89.4}], "all": 51.0}
+TF = {"bands": [{"from": 0, "to": 50, "cases": 0}, {"from": 50, "to": 101, "cases": 5000, "came_true": 51.5, "lowest_year": 45.0, "highest_year": 60.0}], "all": 48.0}
+m2 = dict(models)
+rise_p = np.r_[np.full(25, 0.75), np.full(25, 0.40)]
+fall_p = np.r_[np.full(25, 0.24), np.full(25, 0.58)]
+for tfn in pin2["timeframes"]:
+    m2[f"r_{tfn}"] = {"model": Fixed(rise_p), "spec": {"features": feats}, "line_table": TR}
+    m2[f"f_{tfn}"] = {"model": Fixed(fall_p), "spec": {"features": feats}, "line_table": TF}
+drows = ps.build_rows(cases, m2, pin2, pd.Timestamp("2026-12-21").date(), groups={})
+d0 = [r for r in drows if r["timeframe"] == "long"]
+check("every timeframe (Long too) gets the direct numbers", all(r["dir_n"] is not None for r in drows))
+check("the more probable direction is shown: up 75 (track record 67, years 33-89) / down 58 (track record 52, years 45-60)",
+      (d0[0]["dir_shown"], d0[0]["dir_n"], d0[0]["dir_came_true"], d0[0]["dir_lowest_year"], d0[0]["dir_highest_year"], d0[0]["up_model"], d0[0]["down_model"]) == ("up", 75, 67, 33, 89, 75, 24)
+      and (d0[-1]["dir_shown"], d0[-1]["dir_n"], d0[-1]["dir_came_true"]) == ("down", 58, 52))
+check("without pinned direct models the new columns stay empty", all(r["dir_n"] is None and r["up_model"] is None for r in rows))
+check("band lookup: a band with no cases gives no track record", ps.band_of(TR, 30) is None and ps.band_of(TR, 70)["came_true"] == 67.2)
 
 # ---- A2a. newer stocks (owner 2026-12-22): scored, flagged limited history, without moving the established stocks
 rng = np.random.default_rng(3)
