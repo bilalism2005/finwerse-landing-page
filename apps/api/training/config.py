@@ -2,16 +2,18 @@
 Changing a value here is a new programme version: it is recorded in every ledger row."""
 from datetime import date
 
-PROGRAMME_VERSION = "p2-harness-2"      # v2 (2026-12-22): relative label, ranked features, 7 test years, IC, track record
+PROGRAMME_VERSION = "p3-horizons-1"     # p3 (2026-12-22, owner): after the exam, develop on all years to today; pick each
+                                      # bucket's horizon and line method by how close the shown numbers come true
 
-# The most recent years are the one-time final exam (rule 12). Nothing at or after this date is exported or read
-# by anything but the exam script, which does not exist yet and needs the owner's approval to run.
-LOCK_DATE = date(2022, 1, 1)
+# Development reads nothing at or after LOCK_DATE (the export, walk-forward and freeze refuse it).
+EXAM1_LOCK_DATE = date(2022, 1, 1)    # the first final exam (spent 2026-12-22, research/probability-final-exam.md)
+LOCK_DATE = date(2026, 12, 22)        # p3: development uses everything before this; the days after it are the live trial
 HISTORY_FROM = date(2009, 1, 1)
 NIFTY_FROM = date(2008, 1, 1)
 
 HORIZONS = (15, 60, 170)             # trading days: Short, Medium, Long (~8 months, middle of the 4-12 month bucket; owner 2026-12-22)
-TEST_YEARS = (2015, 2016, 2017, 2018, 2019, 2020, 2021)   # development walk-forward test years (v2: 7, was 3)
+TEST_YEARS = tuple(range(2015, 2027))   # walk-forward test years (p3: 12, 2015-2026; v2: 7)
+HORIZON_CANDIDATES = {"short": (5, 10, 15, 21), "medium": (30, 42, 60, 84), "long": (105, 126, 170, 210, 250)}  # trading days
 SIGNAL_EVERY = 5                     # one signal date every 5 trading days (common calendar)
 SIGNALS_FROM = date(2011, 1, 1)
 

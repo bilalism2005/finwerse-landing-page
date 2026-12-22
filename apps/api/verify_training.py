@@ -175,6 +175,14 @@ check("the track record produced chances for 2019", (tr_a["year"] == 2019).any()
 check("the 2019 track-record chance does not change when 2019's own outcomes change",
       np.allclose(tr_a.loc[tr_a["year"] == 2019, "p_tr"], tr_b.loc[tr_b["year"] == 2019, "p_tr"]))
 
+# ---- 8b. p3: labels added later for another horizon are identical to the labels built with the cases
+from training.cases import add_horizon  # noqa: E402
+base = cases.drop(columns=[c for c in cases.columns if c.endswith("15") and not c.startswith(("cond", "condn"))])
+again = add_horizon(base, stocks, nifty, 15)
+same = all(np.allclose(np.nan_to_num(again[c].astype(float)), np.nan_to_num(cases[c].astype(float)))
+           for c in ("rise15", "fall15", "beat15", "ret15", "raw15", "xs15"))
+check("labels added later for a horizon equal those built with the cases", same and (again["exit15"].fillna(pd.Timestamp(0)) == cases["exit15"].fillna(pd.Timestamp(0))).all())
+
 # ---- 9. the final exam: refuses unknown, altered or already examined candidates and runs without approval; its shown
 #         lines use only outcomes known before each exam year
 import json  # noqa: E402

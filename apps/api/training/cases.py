@@ -32,6 +32,47 @@ def stock_frame(dates, ohlcv: np.ndarray) -> pd.DataFrame:
     return df[~df.index.duplicated()].sort_index()
 
 
+def horizon_labels(df: pd.DataFrame, nf: pd.Series, idx: np.ndarray, turnover: np.ndarray, hz: int) -> Dict[str, np.ndarray]:
+    """The labels of one horizon for the cases at rows `idx` of one stock (prices `df`, Nifty `nf` on the same dates)."""
+    c, d, n = df.c.to_numpy(), df.index.to_numpy(), len(df)
+    seam = (df.c.pct_change().abs() > config.SPLIT_SEAM_MOVE).cumsum().to_numpy()
+    vol = df.c.pct_change().rolling(config.USUAL_MOVE_DAYS).std().to_numpy()[idx]
+    cost = cost_of(np.nan_to_num(turnover))
+    nfa = nf.to_numpy()
+    ex = idx + hz
+    ok = (turnover >= config.LIQUIDITY_FLOOR_RS) & (ex < n)
+    x2 = np.where(ok, ex, 0)
+    ok &= (seam[x2] == seam[idx]) & ((d[x2] - d[idx]) <= np.timedelta64(int(hz * 1.6 + 15), "D"))
+    raw = c[x2] / c[idx] - 1
+    usual = vol * np.sqrt(hz)
+    f = lambda cond: np.where(ok, cond.astype(float), np.nan)  # noqa: E731
+    return {f"rise{hz}": f(raw > 0), f"fall{hz}": f(raw < 0), f"beat{hz}": f(raw - cost > nfa[x2] / nfa[idx] - 1),
+            f"big_rise{hz}": f(raw >= usual), f"big_fall{hz}": f(raw <= -usual), f"usual{hz}": usual,
+            f"ret{hz}": np.where(ok, raw - cost, np.nan), f"raw{hz}": np.where(ok, raw, np.nan),
+            f"exit{hz}": np.where(ok, d[x2], np.datetime64("NaT"))}
+
+
+def add_horizon(cases: pd.DataFrame, stocks: Dict[str, Tuple], nifty: pd.Series, hz: int, copy: bool = True) -> pd.DataFrame:
+    """Add one horizon's labels (and its relative label xs{hz}) to built cases, matched on symbol and date
+    (in place when copy is False)."""
+    cols = {}
+    for sym, g in cases.groupby("symbol", sort=False):
+        dates, ohlcv = stocks[sym]
+        df = stock_frame(dates, ohlcv)
+        idx = df.index.get_indexer(pd.DatetimeIndex(g["date"]))
+        nf = nifty.reindex(df.index, method="ffill")
+        lab = horizon_labels(df, nf, idx, g["turnover"].to_numpy(), hz)
+        for k, v in lab.items():
+            cols.setdefault(k, []).append(pd.Series(v, index=g.index))
+    out = cases.copy() if copy else cases
+    for k, parts in cols.items():
+        out[k] = pd.concat(parts).reindex(cases.index)
+    out[f"exit{hz}"] = pd.to_datetime(out[f"exit{hz}"])
+    med = out.groupby("date")[f"raw{hz}"].transform("median")
+    out[f"xs{hz}"] = np.where(out[f"raw{hz}"].notna(), (out[f"raw{hz}"] > med).astype(float), np.nan)
+    return out
+
+
 def build_cases(stocks: Dict[str, Tuple], nifty: pd.Series, calendar: pd.DatetimeIndex) -> pd.DataFrame:
     """One row per (stock, signal date on `calendar`) with all features and labels. Rows that cannot be labelled
     (window not finished, below the liquidity floor, an unadjusted split inside) keep NaN labels."""
@@ -46,35 +87,17 @@ def build_cases(stocks: Dict[str, Tuple], nifty: pd.Series, calendar: pd.Datetim
             continue
         nf = nifty.reindex(df.index, method="ffill")
         X = stock_features(df, nf).iloc[idx].astype("float32")
-        c, d, n = df.c.to_numpy(), df.index.to_numpy(), len(df)
+        d = df.index.to_numpy()
         turnover = (df.c * df.v).rolling(60).median().to_numpy()[idx]
-        seam = (df.c.pct_change().abs() > config.SPLIT_SEAM_MOVE).cumsum().to_numpy()
-        vol = df.c.pct_change().rolling(config.USUAL_MOVE_DAYS).std().to_numpy()[idx]
         X["symbol"] = sym
         X["sym_id"] = k
         X["date"] = d[idx]
         X["turnover"] = turnover
         for hz in config.HORIZONS:
             X[f"cond{hz}"] = stock_condition(df.c, hz)[idx]
-        cost = cost_of(np.nan_to_num(turnover))
-        nfa = nf.to_numpy()
         for hz in config.HORIZONS:
-            ex = idx + hz
-            ok = (turnover >= config.LIQUIDITY_FLOOR_RS) & (ex < n)
-            x2 = np.where(ok, ex, 0)
-            ok &= (seam[x2] == seam[idx]) & ((d[x2] - d[idx]) <= np.timedelta64(int(hz * 1.6 + 15), "D"))
-            raw = c[x2] / c[idx] - 1
-            usual = vol * np.sqrt(hz)
-            f = lambda cond: np.where(ok, cond.astype(float), np.nan)  # noqa: E731
-            X[f"rise{hz}"] = f(raw > 0)
-            X[f"fall{hz}"] = f(raw < 0)
-            X[f"beat{hz}"] = f(raw - cost > nfa[x2] / nfa[idx] - 1)
-            X[f"big_rise{hz}"] = f(raw >= usual)
-            X[f"big_fall{hz}"] = f(raw <= -usual)
-            X[f"usual{hz}"] = usual
-            X[f"ret{hz}"] = np.where(ok, raw - cost, np.nan)
-            X[f"raw{hz}"] = np.where(ok, raw, np.nan)
-            X[f"exit{hz}"] = np.where(ok, d[x2], np.datetime64("NaT"))
+            for name, v in horizon_labels(df, nf, idx, turnover, hz).items():
+                X[name] = v
         parts.append(X)
     cases = pd.concat(parts, ignore_index=True).replace([np.inf, -np.inf], np.nan)
     cases["date"] = pd.to_datetime(cases["date"])

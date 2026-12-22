@@ -365,7 +365,7 @@ def cmd_rehearse(a):
         raise SystemExit("the rehearsal lock must fall inside the development years")
     from training.run import load_cases
     cases = load_cases(a.cache)
-    if cases["date"].max() >= pd.Timestamp(config.LOCK_DATE):
+    if cases["date"].max() >= pd.Timestamp(config.EXAM1_LOCK_DATE):
         raise SystemExit("refusing: the rehearsal data reaches the locked years")
     with open(a.cache, "rb") as fh:
         nifty = pd.Series({pd.Timestamp(d): v for d, v in pickle.load(fh)["nifty"]}).sort_index()
@@ -390,10 +390,10 @@ def cmd_rehearse(a):
         candidates[h] = load_frozen(h, reg, os.path.join(work, "artifacts"))
         print(f"rehearsal candidate {h} (recipe of {h0}) frozen through {lock}", flush=True)
     ledger = Ledger(led)
-    res = examine(cases, nifty, nf_long, lock, config.LOCK_DATE, candidates, ledger, reg, "rehearsal")
+    res = examine(cases, nifty, nf_long, lock, config.EXAM1_LOCK_DATE, candidates, ledger, reg, "rehearsal")
     checks = {}
     try:                                                      # a second exam of the same candidate must be refused
-        examine(cases, nifty, nf_long, lock, config.LOCK_DATE, {h: candidates[h] for h in list(candidates)[:1]}, ledger, reg, "rehearsal")
+        examine(cases, nifty, nf_long, lock, config.EXAM1_LOCK_DATE, {h: candidates[h] for h in list(candidates)[:1]}, ledger, reg, "rehearsal")
         checks["second_run_refused"] = False
     except SystemExit:
         checks["second_run_refused"] = True
@@ -445,7 +445,7 @@ def cmd_export(a):
         db.rollback()
         db.close()
     with open(a.out, "wb") as fh:
-        pickle.dump({**data, "nifty_long": nf_long, "lock_date": config.LOCK_DATE.isoformat(), "until": until.isoformat(),
+        pickle.dump({**data, "nifty_long": nf_long, "lock_date": config.EXAM1_LOCK_DATE.isoformat(), "until": until.isoformat(),
                      "programme": config.PROGRAMME_VERSION, "exam_export": True}, fh)
     latest = max(d[-1] for d, _ in data["stocks"].values())
     print(f"exam export: stocks {len(data['stocks'])} nifty {len(data['nifty'])} nifty_long {len(nf_long)} latest {latest}")
@@ -458,11 +458,11 @@ def cmd_run(a):
     hashes = list(PRIMARY) + list(ALTERNATES)
     candidates = {h: load_frozen(h, REGISTRY, ARTIFACTS) for h in hashes}         # refuses before anything is read
     for h, (spec, _) in candidates.items():
-        if spec["lock_date"] != config.LOCK_DATE.isoformat() or pd.Timestamp(spec["trained_through"]) >= pd.Timestamp(config.LOCK_DATE):
+        if spec["lock_date"] != config.EXAM1_LOCK_DATE.isoformat() or pd.Timestamp(spec["trained_through"]) >= pd.Timestamp(config.EXAM1_LOCK_DATE):
             raise SystemExit(f"refusing: {h} was not frozen before the lock date")
     with open(a.cache, "rb") as fh:
         data = pickle.load(fh)
-    if not data.get("exam_export") or data.get("lock_date") != config.LOCK_DATE.isoformat():
+    if not data.get("exam_export") or data.get("lock_date") != config.EXAM1_LOCK_DATE.isoformat():
         raise SystemExit("refusing: not an exam export")
     built = a.cache + ".cases.pkl"
     if os.path.exists(built) and os.path.getmtime(built) >= os.path.getmtime(a.cache):
@@ -475,14 +475,14 @@ def cmd_run(a):
     check = {}
     for h, (spec, _) in candidates.items():
         hz, y_col = spec["horizon"], f"{spec['label']}{spec['horizon']}"
-        n = int((cases[y_col].notna() & (cases[f"exit{hz}"] < pd.Timestamp(config.LOCK_DATE))).sum())
+        n = int((cases[y_col].notna() & (cases[f"exit{hz}"] < pd.Timestamp(config.EXAM1_LOCK_DATE))).sum())
         check[h] = {"training_cases_frozen": spec["training_cases"], "rebuilt": n}
     print("development cases rebuilt vs frozen:", json.dumps(check), flush=True)
-    res = examine(cases, nifty, data["nifty_long"], config.LOCK_DATE, data["until"], candidates, Ledger(), REGISTRY, "final",
+    res = examine(cases, nifty, data["nifty_long"], config.EXAM1_LOCK_DATE, data["until"], candidates, Ledger(), REGISTRY, "final",
                   resume=a.resume_after_crash)
     if a.out:
         with open(a.out, "w") as fh:
-            json.dump({"lock": config.LOCK_DATE.isoformat(), "until": data["until"], "rebuild_check": check, "results": res}, fh, indent=1, default=str)
+            json.dump({"lock": config.EXAM1_LOCK_DATE.isoformat(), "until": data["until"], "rebuild_check": check, "results": res}, fh, indent=1, default=str)
     return 0
 
 
