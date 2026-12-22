@@ -570,3 +570,19 @@ test('plain words: the band words are Weak, Okayish, Strong and fixed texts avoi
   const fixed = [chipA11yLabel({ id: 'a', label: 'L', kind: 'next' }, 'busy'), chipA11yLabel({ id: 'a', label: 'L', kind: 'next' }, 'older'), announcementFor({ summary: 's', blocks: [normalizeBlocks([strip()])[0]], content: '' })];
   for (const t of fixed) assert.ok(!/middling|suggestion|available while|laid out/i.test(t), t);
 });
+
+test('chat list stays at the newest message unless the reader scrolled up (bug 2026-12-22)', async () => {
+  const { isNearBottom, shouldStick, STICK_THRESHOLD } = await import('./scroll.ts');
+  // at the very end, and resting just above it, both count as the bottom
+  assert.equal(isNearBottom(1200, 800, 2000), true);
+  assert.equal(isNearBottom(2000 - 800 - (STICK_THRESHOLD - 1), 800, 2000), true);
+  // scrolled up to read an earlier answer: not pinned
+  assert.equal(isNearBottom(300, 800, 2000), false);
+  // a short chat that fits on screen is always at the bottom
+  assert.equal(isNearBottom(0, 800, 500), true);
+  // opening a chat or sending a message always jumps to the end; otherwise only when pinned
+  assert.equal(shouldStick({ pinned: false, threadChanged: true }), true);
+  assert.equal(shouldStick({ pinned: false, newUserMessage: true }), true);
+  assert.equal(shouldStick({ pinned: true }), true);
+  assert.equal(shouldStick({ pinned: false }), false);
+});

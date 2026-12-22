@@ -8,6 +8,7 @@ import { latestAssistantId } from '../../chat/store';
 import { useThemeStore, useThemeTokens } from '../../store/themeStore';
 import { IconSymbol } from '../../../components/ui/IconSymbol';
 import { createChatStyles } from './chatStyles';
+import { isNearBottom, shouldStick } from '../../chat/scroll';
 import { MessageItem } from './MessageItem';
 import { StatusIndicator } from './StatusIndicator';
 import { useAnnounceReplies } from './useScreenReader';
@@ -32,6 +33,31 @@ export function ChatV2Screen() {
   useAnnounceReplies(s.messages, s.streaming);
 
   useEffect(() => { void useChatV2Store.getState().init(); }, []);
+
+  // Keep the newest message in view (bug 2026-12-22: the chat opened and answered "scrolled up a bit").
+  // Scrolling only on content-size changes missed the list getting SHORTER (keyboard, composer, error bar on
+  // Android) and FlatList's first jump landing on estimated row heights. Now: pinned while the reader is at the
+  // bottom, re-pinned on a new chat or a sent message, and the jump is repeated once layout has settled.
+  const pinned = useRef(true);
+  const toEnd = () => {
+    listRef.current?.scrollToEnd({ animated: false });
+    requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
+  };
+  const stickIfPinned = () => { if (pinned.current) toEnd(); };
+  const lastUserId = [...s.messages].reverse().find((m) => m.role === 'user')?.id;
+  const seen = useRef<{ thread: string | null; user?: string }>({ thread: null });
+  useEffect(() => {
+    const threadChanged = seen.current.thread !== s.threadId;
+    const newUserMessage = !!lastUserId && seen.current.user !== lastUserId;
+    seen.current = { thread: s.threadId, user: lastUserId };
+    if (shouldStick({ pinned: pinned.current, threadChanged, newUserMessage })) {
+      pinned.current = true;
+      toEnd();
+      const t = setTimeout(toEnd, 250);            // after the blocks and cards have measured themselves
+      return () => clearTimeout(t);
+    }
+    return undefined;
+  }, [s.threadId, lastUserId, s.messages.length]);
 
   const busy = s.streaming;
   const last = s.messages[s.messages.length - 1];
@@ -152,7 +178,14 @@ export function ChatV2Screen() {
             ListFooterComponent={showThinking ? (
               <View style={styles.row}><StatusIndicator label={s.statusLine} styles={styles} /></View>
             ) : null}
-            onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
+            initialNumToRender={Math.min(s.messages.length, 40)}
+            onContentSizeChange={stickIfPinned}
+            onLayout={stickIfPinned}
+            onScroll={(e) => {
+              const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
+              pinned.current = isNearBottom(contentOffset.y, layoutMeasurement.height, contentSize.height);
+            }}
+            scrollEventThrottle={100}
             renderItem={({ item }) => (
               <MessageItem
                 msg={item}
