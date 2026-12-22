@@ -58,6 +58,8 @@ def horizon_labels(df: pd.DataFrame, nf: pd.Series, idx: np.ndarray, turnover: n
             f"big_rise{hz}": f(raw >= usual), f"big_fall{hz}": f(raw <= -usual), f"usual{hz}": usual,
             f"tup{hz}": np.where(ok & ~np.isnan(hi_n), (hi_n / c[idx] - 1 >= th).astype(float), np.nan),
             f"tdn{hz}": np.where(ok & ~np.isnan(lo_n), (lo_n / c[idx] - 1 <= -th).astype(float), np.nan),
+            f"mup{hz}": np.where(ok & ~np.isnan(hi_n), hi_n / c[idx] - 1, np.nan),
+            f"mdn{hz}": np.where(ok & ~np.isnan(lo_n), lo_n / c[idx] - 1, np.nan),
             f"ret{hz}": np.where(ok, raw - cost, np.nan), f"raw{hz}": np.where(ok, raw, np.nan),
             f"exit{hz}": np.where(ok, d[x2], np.datetime64("NaT"))}
 
@@ -149,7 +151,7 @@ def finish_cases(parts: list, nifty: pd.Series) -> pd.DataFrame:
     return cases
 
 
-META_PREFIXES = LABELS + ("usual", "ret", "raw", "exit", "cond", "condn")
+META_PREFIXES = LABELS + ("usual", "ret", "raw", "exit", "cond", "condn", "mup", "mdn")   # mup/mdn: biggest rise / fall in the period (rule 71)
 META_PATTERN = re.compile(r"^(" + "|".join(sorted(META_PREFIXES, key=len, reverse=True)) + r")\d+$")
 
 
