@@ -1430,6 +1430,37 @@ check("the report date is in the caption once; only a different date shows on it
       "30 Nov 2026" in _fb["caption"] and [r["as_of"] for r in _fb["data"]["rows"]].count(None) == len(_lab) - 1
       and "ROE" not in _lab and "Debt to equity" not in _lab and "PE ratio" in _lab and not B.trace_mismatches(_fb, _ft.entries, {f["id"]: f for f in _ctxF.facts}))
 
+print("--- conversation state (spec/agent.md 11.1, owner-approved 2026-12-23)")
+_agC, _dpC, _ = make_agent()
+
+
+def _say(msg, cid):
+    evs = run(collect(_agC, user_id="u_none", message=msg, thread_id="cs", client_message_id=cid))
+    rec = last_rec(_dpC)
+    card = next((b for b in (rec.get("payload") or {}).get("blocks", []) if b["title"] == "Scores card"), None)
+    return evs, rec, card
+
+
+_say("Tell me about Reliance", "cs1")
+_e2, _r2, _c2 = _say("fall scores", "cs2")
+check("2. 'fall scores' -> Reliance, fall rows", _r2["stock_symbols"] == ["RELIANCE"] and _c2 is not None and all(r["tile"]["dir"] == "down" for r in _c2["data"]["rows"]))
+_e3, _r3, _c3 = _say("for 6 months?", "cs3")
+check("3. 'for 6 months?' -> Reliance, Long only, still the fall side",
+      _r3["stock_symbols"] == ["RELIANCE"] and _c3 is not None and [r["tile"]["period"] for r in _c3["data"]["rows"]] == ["long"]
+      and _c3["data"]["rows"][0]["tile"]["dir"] == "down")
+_e4, _r4, _ = _say("compare with TCS", "cs4")
+check("4. 'compare with TCS' -> Reliance vs TCS, for the Long period in use",
+      set(_r4["stock_symbols"]) == {"RELIANCE", "TCS"} and "compare" in _r4["intents"] and (_r4.get("horizon") or {}).get("buckets") == ["long"])
+_e5, _r5, _c5 = _say("and Infosys?", "cs5")
+check("5. 'and Infosys?' -> Infosys, Long, fall side kept",
+      _r5["stock_symbols"] == ["INFY"] and _c5 is not None and [r["tile"]["period"] for r in _c5["data"]["rows"]] == ["long"] and _c5["data"]["rows"][0]["tile"]["dir"] == "down")
+_e6, _r6, _c6 = _say("Tell me about TCS", "cs6")
+check("6. a full new request ('Tell me about TCS') starts fresh: all three periods, the stock page's own side",
+      _r6["stock_symbols"] == ["TCS"] and _c6 is not None and len(_c6["data"]["rows"]) == 3 and (_r6.get("horizon") or {}).get("buckets") in (None, [], ["short", "medium", "long"]))
+_mem = _r6.get("entity_memory") or {}
+check("the saved state holds labels only (stocks newest first, period, side, wants, workflow), no numbers",
+      _mem.get("stocks", [])[:2] == ["TCS", "INFY"] and set(_mem) == {"stocks", "period", "side", "wants", "workflow", "at"})
+
 print()
 if failures:
     print(f"{len(failures)} FAILED:")

@@ -279,7 +279,8 @@ async def route(models: ModelChain, message: str, window: Sequence[Dict[str, str
         # Owner 2026-12-23: "Tell me about the fall scores" right after a stock answer was read as no stock question at all.
         ctx_parts.append(f"Stock in focus (the last stock discussed): {focus}. A message that names no company but asks about a stock's "
                          "scores, rises or falls, chances, price, news, chart or indicators is about this stock: set uses_that_stock to true "
-                         "and the matching intent (stock_overview when unsure).")
+                         "and the matching intent (stock_overview when unsure). A follow-up that names none of the stock, period or side "
+                         "continues them; anything the user names now replaces the earlier one.")
     system = prompts.ROUTER_SYSTEM + ("\n\n" + "\n".join(ctx_parts) if ctx_parts else "")
     msgs = [{"role": m["role"], "content": m["text"]} for m in window[-config.ROUTER_WINDOW_MESSAGES:] if m.get("text")]
     msgs.append({"role": "user", "content": message})
@@ -356,6 +357,19 @@ _BEAT_CUE_RE = re.compile(r"\b(?:beats?|beating|outperform\w*|better\s+than\s+(?
 def beat_cue(message: str) -> bool:
     """'Does it beat Nifty', 'will it outperform the market': a one-stock question about the scores card's comparison rows."""
     return bool(_BEAT_CUE_RE.search(message or ""))
+
+
+# Conversation state (spec/agent.md 11.1, owner-approved 2026-12-23): a follow-up continues the stock, period and side in focus.
+_FULL_REQUEST_RE = re.compile(r"^\s*(?:tell\s+me\s+about|analy[sz]e|how\s+is|how's|show\s+me|give\s+me|what\s+is|what's|should\s+i|is\s+\w+\s+good)\b", re.I)
+_FOLLOW_CUE_RE = re.compile(r"^\s*(?:and|also|what\s+about|how\s+about|for|in|over|same|now|then|compare|vs|versus|the\s+other|other)\b", re.I)
+
+
+def follow_up_form(message: str) -> bool:
+    """A short follow-up ("for 6 months?", "and Infosys?", "compare with TCS", "fall side?"), not a full new request."""
+    words = re.findall(r"[A-Za-z0-9&]+", message or "")
+    if _FULL_REQUEST_RE.search(message or ""):
+        return False
+    return bool(_FOLLOW_CUE_RE.search(message or "")) or len(words) <= 5
 
 
 def stock_data_cue(message: str) -> bool:

@@ -276,7 +276,7 @@ Expected total, from sending to the full answer on screen (estimates to be measu
 
 **Key rule: numbers are never remembered.** Any number or date in an answer is fetched again for that turn (or taken from a cache with its as-of time), never reused from earlier turns, the summary or entity memory. Thread deletion removes messages, summary, entity memory and checkpoints, and nulls the text in `chat_runs` for that thread.
 
-### 11.1 Conversation state (PROPOSED 2026-12-23, awaiting owner approval; not built)
+### 11.1 Conversation state (approved by the owner and BUILT 2026-12-23, option A)
 
 **Problem.** The chat's memory is three separate pieces (the message window, `entity_memory` with the last stock, the rolling summary
 after 12 turns), and each decision reads a different one. What the user narrowed in one turn (the period, the rise or fall side, what
@@ -306,6 +306,8 @@ written by `persist` after every answer and read at the start of the next turn:
 
 **Tests.** The owner's real multi-turn conversations from the query log become fixed tests: HAL -> "fall scores" -> "for 6 months?" ->
 "compare with TCS" -> "and Infosys?" must give HAL fall rows, then HAL Long fall, then HAL vs TCS Long, then Infosys Long fall.
+
+**As built.** `agent/graph.py` `_conversation_state` writes {stocks (newest first, at most 3), period, side, wants, workflow, at} into `chat_threads.entity_memory` after each answer with a stock; `intent_router` adds the period and side to the router's focus line; a message carries the period and side when it names no new stock or is a short follow-up (`router.follow_up_form`), a full new request naming a stock starts fresh; a period-only follow-up ("for 6 months?") answers about the stock in focus; "compare with X" adds the stock in focus. The open question stays in the paused-graph checkpoint (unchanged). Real-router replay: HAL -> "fall scores" -> "for 6 months?" -> "compare with TCS" -> "and Infosys?" -> "Tell me about TCS" gave HAL fall, HAL Long fall, HAL vs TCS Long, HAL vs Infosys Long (the model read "and Infosys?" after a comparison as extending it), TCS fresh. Test: `verify_chat_tools.py` "conversation state" (fails on the previous code).
 
 **Cost.** About one day after approval (state read / write in `load_context` and `persist`, the router line, the safety-net rules, tests).
 

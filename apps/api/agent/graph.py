@@ -261,6 +261,20 @@ def _mention_to_dict(m: Mention) -> Dict[str, Any]:
     }
 
 
+def _conversation_state(state: Dict[str, Any], now: datetime) -> Dict[str, Any]:
+    """The thread's conversation state after this answer (spec/agent.md 11.1): the stocks in focus (this turn's first, then the earlier
+    ones, at most 3), the single period in use, the side asked, what the answer was for. Labels only, never a number."""
+    ents = state.get("entities", {})
+    old = (state.get("context") or {}).get("entity_memory") or {}
+    stocks = list(dict.fromkeys([s["symbol"] for s in ents.get("stocks", [])] + list(old.get("stocks") or [])))[:3]
+    hz = state.get("horizon") or {}
+    buckets = hz.get("buckets") or []
+    flags = state.get("flags") or {}
+    return {"stocks": stocks, "period": buckets[0] if hz.get("source") == "user_words" and len(buckets) == 1 else None,
+            "side": flags.get("card_side"), "wants": list(flags.get("wants") or []), "workflow": state.get("workflow") or "",
+            "at": now.isoformat()}
+
+
 def _plain_state(v: Any) -> Any:
     from .tools import _plain
     return _plain(v)
@@ -334,8 +348,14 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         if state.get("chip_intent"):
             return _chip_route(state, state["chip_intent"], resolver)
         ctx = state.get("context", {})
-        focus_syms = (ctx.get("entity_memory") or {}).get("stocks") or []
+        mem = ctx.get("entity_memory") or {}
+        focus_syms = mem.get("stocks") or []
         focus = f"{resolver.display(focus_syms[0])} ({focus_syms[0]})" if focus_syms else ""
+        if focus:      # conversation state (spec/agent.md 11.1): the period and side in use ride along with the stock
+            extra = [f"also discussed {', '.join(focus_syms[1:3])}" if len(focus_syms) > 1 else "",
+                     f"period in use {mem['period'].capitalize()}" if mem.get("period") in ("short", "medium", "long") else "",
+                     f"side asked {mem['side']}" if mem.get("side") in ("rise", "fall") else ""]
+            focus += "".join(f"; {x}" for x in extra if x)
         rr, scan = await asyncio.gather(
             router_mod.route(deps.models.router, message, ctx.get("messages", []), ctx.get("summary", ""), focus=focus),
             asyncio.to_thread(resolver.scan_message, message))
@@ -391,7 +411,9 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         # Owner 2026-12-23 ("Tell me about the fall scores" right after a stock answer got "What would you like to know?"): a message that
         # names no company but asks about a stock's data is about the stock in focus, whatever the router model labelled it. Checked in code
         # so a model slip cannot drop the conversation's stock; a newly named stock always wins (solid), and an unfound name is not this.
-        in_focus = (bool(focus_syms) and not solid and not unresolved and router_mod.stock_data_cue(message)
+        follow = router_mod.follow_up_form(message)
+        period_only = follow and router_mod.parse_horizon(message, rr.horizon_words) is not None      # "for 6 months?"
+        in_focus = (bool(focus_syms) and not solid and not unresolved and (router_mod.stock_data_cue(message) or period_only)
                     and not rr.wants_stock_ideas and rr.criteria_request == "none" and "ranked_list" not in rr.intents)
         if in_focus and not intents:
             intents = ["stock_overview"]
@@ -399,6 +421,12 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         # beat / outperform cue is that stock's scores card (its vs most stocks and vs Nifty 50 rows), not a comparison of stocks.
         if "compare" in intents and len(solid) < 2 and (solid or focus_syms) and router_mod.beat_cue(message):
             intents = ["stock_overview"]
+        # "compare with TCS" after HAL: the stock in focus is the other side of the comparison (spec/agent.md 11.1).
+        if "compare" in intents and len(solid) == 1 and focus_syms and solid[0].chosen and solid[0].chosen.symbol != focus_syms[0]:
+            fm = resolver.resolve_phrase(focus_syms[0])
+            if fm.kind == "clear":
+                mentions = [fm] + mentions
+                solid = [fm] + solid
         if "past_performance" in intents and (solid or my_or_that or in_focus) and router_mod.card_cue(message):
             intents = list(dict.fromkeys("stock_overview" if i == "past_performance" else i for i in intents))   # rule 10r: the scores card answers it
         criteria = router_mod.is_criteria_request(rr, bool(solid) or my_or_that or in_focus) and set(intents) <= (router_mod.DISCOVERY_GENERIC | {"sector"})
@@ -425,6 +453,12 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 if any(m.chosen.symbol in owned for m in clear_m):
                     intents = ["trade_review"]
         horizon = router_mod.parse_horizon(message, rr.horizon_words)
+        # Conversation state: a follow-up, or a message that names no new stock, keeps the period and side in use unless it names its own.
+        carry = bool(mem) and (follow or not solid)
+        carried_period = None
+        if horizon is None and carry and mem.get("period") in ("short", "medium", "long") and not ({"ranked_list"} & set(intents)):
+            horizon = router_mod.Horizon([mem["period"]], "user_words")
+            carried_period = mem["period"]
         # Rule 10g (F5): a whether-to-act question gets the fixed line in code, about a stock or not. The signal is structural: the model's own
         # `asks_to_act` or its decision_question label, with the keyword decision rule as the safety net when the model labelled it otherwise or nothing.
         act_signal = rr.asks_to_act or "decision_question" in rr.intents or "decision_question" in router_mod.keyword_route(message).intents
@@ -432,7 +466,9 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         flags = {"guarantee": rr.guarantee, "asks_to_act": asks_to_act, "non_english": rr.non_english, "unresolved_phrases": unresolved,
                  "beyond_12_months": bool(horizon and horizon.beyond_12_months), "topic": rr.topic,
                  "asks_forecast": bool(rr.asks_forecast) and router_mod.forecast_cue(message) and not discovery and not criteria, "router_source": rr.source,
-                 "router_unavailable": rr.unavailable_reason, "card_side": router_mod.card_side(message),
+                 "router_unavailable": rr.unavailable_reason,
+                 "card_side": router_mod.card_side(message) or (mem.get("side") if carry and mem.get("side") in ("rise", "fall") else None),
+                 "carried_period": carried_period,
                  # what this stock question asks for (owner 2026-12-23): the model's reading, else the words; empty = a general question
                  "wants": (["card"] if router_mod.beat_cue(message) and "compare" not in intents else []) or list(rr.wants) or router_mod.wants_from_words(message)}
         if discovery and rr.criteria_text.strip() and router_mod.parse_horizon(rr.criteria_text, []) is None:       # 'short term' is a period, not a filter
@@ -1736,7 +1772,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 "outcome": state.get("outcome"), "pause_resolution": state.get("pause_resolution"), "cards_version": deps.cards.version,
                 "prompt_version": config.PROMPT_VERSION, "graph_version": config.GRAPH_VERSION, "slots_missing": state.get("slots", {}).get("missing", []),
                 "steps": state.get("step", 0), "horizon": state.get("horizon"), "payload": state.get("answer_payload"),
-                "entity_memory": {"stocks": [s["symbol"] for s in ents.get("stocks", [])], "at": _now(deps).isoformat()} if ents.get("stocks") else None,
+                "entity_memory": _conversation_state(state, _now(deps)) if ents.get("stocks") else None,
             }
             await deps.persister.persist(record)
         except Exception as e:   # noqa: BLE001  -- persist never blocks or changes the answer
