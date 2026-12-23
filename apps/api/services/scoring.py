@@ -594,14 +594,18 @@ def compute_nonprice_components(ratios, stock, quarter, yoy, balance, shareholdi
         scores["Market Cap"] = band_market_cap(mcap)
 
     # PE (raw value only here -- banded by the price-driven group)
-    pe = safe_float(reusable.get("pPerEBasicExcludingExtraordinaryItemsTTM"))
+    # Missing is missing, never 0 (owner 2026-12-23): safe_float's 0.0 default scored an absent PE as "PE under 10" (+75), an absent
+    # margin / ROCE as "under 5%" (a penalty). A PE of exactly 0 is not a real PE either.
+    pe = safe_float(reusable.get("pPerEBasicExcludingExtraordinaryItemsTTM"), None)
+    if pe == 0:
+        pe = None
 
     # OPM (Operating Profit Margin)
     opm_list = quarter.get("OPM %", {})
     sorted_opm_qs = get_sorted_fiscal_keys(list(opm_list.keys()))
     latest_q = sorted_opm_qs[-1] if sorted_opm_qs else None
     opm_val = opm_list.get(latest_q) if latest_q else None
-    opm = safe_float(opm_val)
+    opm = safe_float(opm_val, None)
     if opm is not None:
         if opm < 0: scores["OPM"] = -100
         elif opm > 30: scores["OPM"] = 100
@@ -615,7 +619,7 @@ def compute_nonprice_components(ratios, stock, quarter, yoy, balance, shareholdi
     sorted_roce_ys = get_sorted_fiscal_keys(list(roce_list.keys()))
     latest_roce_y = sorted_roce_ys[-1] if sorted_roce_ys else None
     roce_val = roce_list.get(latest_roce_y) if latest_roce_y else None
-    roce = safe_float(roce_val)
+    roce = safe_float(roce_val, None)
     if roce is not None:
         if roce < 0: scores["ROCE"] = -100
         elif roce > 30: scores["ROCE"] = 100
@@ -635,9 +639,9 @@ def compute_nonprice_components(ratios, stock, quarter, yoy, balance, shareholdi
 
     roe = None
     if latest_y and latest_y in equity_cap_list and latest_y in reserves_list:
-        np_val = safe_float(net_profit_list.get(latest_y))
-        eq_val = safe_float(equity_cap_list.get(latest_y))
-        res_val = safe_float(reserves_list.get(latest_y))
+        np_val = safe_float(net_profit_list.get(latest_y), None)
+        eq_val = safe_float(equity_cap_list.get(latest_y), None)
+        res_val = safe_float(reserves_list.get(latest_y), None)
         if np_val is not None and eq_val is not None and res_val is not None:
             tot_equity = eq_val + res_val
             roe = (np_val / tot_equity) * 100 if tot_equity > 0 else 0.0
@@ -658,8 +662,8 @@ def compute_nonprice_components(ratios, stock, quarter, yoy, balance, shareholdi
     if len(years) >= 4:
         y_latest = years[-1]
         y_3yr_ago = years[-4]
-        eps_latest = safe_float(eps_list.get(y_latest))
-        eps_3yr = safe_float(eps_list.get(y_3yr_ago))
+        eps_latest = safe_float(eps_list.get(y_latest), None)
+        eps_3yr = safe_float(eps_list.get(y_3yr_ago), None)
         if eps_latest is not None and eps_3yr is not None and eps_3yr > 0:
             ratio = eps_latest / eps_3yr
             if ratio > 0:
@@ -736,9 +740,9 @@ def compute_nonprice_components(ratios, stock, quarter, yoy, balance, shareholdi
     fii_score = None
     if len(fii_quarters) >= 3:
         q1, q2, q3 = fii_quarters[-3], fii_quarters[-2], fii_quarters[-1]
-        f1 = safe_float(fii_list.get(q1))
-        f2 = safe_float(fii_list.get(q2))
-        f3 = safe_float(fii_list.get(q3))
+        f1 = safe_float(fii_list.get(q1), None)
+        f2 = safe_float(fii_list.get(q2), None)
+        f3 = safe_float(fii_list.get(q3), None)
         if f1 is not None and f2 is not None and f3 is not None:
             if f3 > f2 > f1:
                 fii_score = 100
@@ -797,7 +801,7 @@ def compute_price_components(df_daily, pe_ratio, price_at_fetch):
             gap = ((high_52w - latest_close) / high_52w) * 100
             scores["52W High Gap"] = band_52w_gap(gap)
 
-        if pe_ratio is not None and price_at_fetch is not None and price_at_fetch > 0 and latest_close > 0:
+        if pe_ratio not in (None, 0) and price_at_fetch is not None and price_at_fetch > 0 and latest_close > 0:      # stored 0 = not reported
             scores["PE Ratio"] = band_pe(pe_ratio * latest_close / price_at_fetch)
     return scores
 

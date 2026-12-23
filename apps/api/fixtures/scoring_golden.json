@@ -665,9 +665,9 @@
   "short": 71.32352941176471
  },
  "safety_compute_empty_payloads": {
-  "long": -41.666666666666664,
-  "medium": -15.517241379310345,
-  "short": 5.357142857142857
+  "long": 0.0,
+  "medium": 0.0,
+  "short": 0.0
  },
  "safety_recombine": {
   "components": {
