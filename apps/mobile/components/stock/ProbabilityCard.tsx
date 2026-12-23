@@ -1,15 +1,14 @@
 // The new probability scores on the stock screen (spec/capabilities/probability-scores.md rules 62 and 65), first on the
-// stock screen with its own Short / Medium / Long tabs (owner 2026-12-24). Plain words first (owner 2026-12-24: "a 5th
-// standard kid should understand it in 5 seconds"): an intro line, then every number inside a short sentence ("The price
-// went up at least +3.1% at some time within 2 weeks"; "When we showed this before, it was right 58 of 100 times"). Rings
-// show the same numbers. The day's rank is one small line at the end. Every element keeps its full plain-language
-// sentence as its accessibility label (platform rule 4). Words and data come from src/probability/lines.ts (tested).
+// stock screen with its own Short / Medium / Long tabs (owner 2026-12-24). Short plain words for a total beginner (owner
+// 2026-12-24): the period once under the tabs, "Went up 3.1% or more", "Accuracy 58%", "Beat most stocks / 58 of 100 times
+// / others 50". Rings show the same numbers. The day's rank is one small line at the end. Every element keeps its full
+// plain-language sentence as its accessibility label (platform rule 4). Words and data come from src/probability/lines.ts.
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
 import { getStockProbability } from '../../src/api/stockService';
 import { useCached } from '../../src/cache/cache';
-import { INTRO, rankLine, rightLine, visualFor } from '../../src/probability/lines';
+import { CARD_TITLE, accuracyLine, rankLine, visualFor } from '../../src/probability/lines';
 import type { VisualStat } from '../../src/probability/lines';
 import { formatAsOf } from '../../src/chat/format';
 import type { ThemeTokens } from '../../src/theme/tokens';
@@ -51,11 +50,11 @@ export function ProbabilityCard({ symbol, initialTimeframe, tokens }: { symbol: 
   return (
     <View style={s.card}>
       <View style={s.headRow}>
-        <Text style={s.title} accessibilityRole="header">What happened before</Text>
-        <View style={s.badge}><Text style={s.badgeText}>LIVE TRIAL</Text></View>
+        <Text style={s.title} accessibilityRole="header" maxFontSizeMultiplier={1.6}>{CARD_TITLE}</Text>
+        <View style={s.badge}><Text style={s.badgeText}>NEW</Text></View>
       </View>
       <SegmentedControl options={TABS} value={timeframe} onChange={setTimeframe} tokens={tokens} style={{ backgroundColor: tokens.secondarySurface }} />
-      <Text style={s.intro}>{INTRO}</Text>
+      {v ? <Text style={s.period}>{v.period}</Text> : null}
 
       {!v ? <Text style={s.empty}>No numbers for this period yet.</Text> : (
         <Animated.View key={timeframe} entering={FadeIn.duration(150).reduceMotion(ReduceMotion.System)} style={s.body}>
@@ -69,14 +68,15 @@ export function ProbabilityCard({ symbol, initialTimeframe, tokens }: { symbol: 
 
           {v.chips.map((c) => (
             <View key={c.key} style={s.chip} accessible accessibilityLabel={c.a11y}>
-              <Text style={s.chipHead}>{c.dir === 'up' ? '▲ ' : c.dir === 'down' ? '▼ ' : ''}{c.head ?? c.label}</Text>
-              <Text style={s.chipBig}>{c.big ?? c.value}</Text>
+              <Text style={s.chipHead}>
+                {c.dir === 'up' ? '▲ ' : c.dir === 'down' ? '▼ ' : ''}{c.head ?? c.label} <Text style={s.chipBig}>{c.big ?? c.value}</Text>
+              </Text>
               {c.tail ? <Text style={s.chipTail}>{c.tail}</Text> : null}
             </View>
           ))}
 
           <View style={s.bottom}>
-            {v.rank ? <Text style={s.rankLine} accessible accessibilityLabel={v.rank.a11y}>{rankLine(v.rank.rank, v.rank.total, v.rank.group)}</Text> : null}
+            {v.rank ? <Text style={s.rankLine} accessible accessibilityLabel={v.rank.a11y}>{rankLine(v.rank.rank, v.rank.total)}</Text> : null}
             <Text style={s.foot}>{v.foot}</Text>
           </View>
         </Animated.View>
@@ -95,7 +95,7 @@ function MoveTile({ st, s, t }: { st: VisualStat; s: ReturnType<typeof styles>; 
       {st.accuracy ? (
         <View style={[s.rightRow, { borderTopColor: tint(color, '40') }]}>
           <Ring value={st.accuracy.cameTrue} size={44} stroke={5} color={color} track={t.secondarySurface} textColor={t.textPrimary} />
-          <Text style={s.rightText}>{rightLine(st.accuracy.cameTrue)}</Text>
+          <Text style={s.rightText}>{accuracyLine(st.accuracy.cameTrue)}</Text>
         </View>
       ) : null}
     </View>
@@ -123,21 +123,21 @@ function styles(t: ThemeTokens) {
     badgeText: { fontSize: 10, fontWeight: '700', letterSpacing: 0.6, color: t.accent },
     empty: { fontSize: 13, color: t.textSecondary },
     placeholder: { height: 420, opacity: 0.6 },
-    intro: { fontSize: 15, lineHeight: 21, color: t.textPrimary },
+    period: { fontSize: 13, fontWeight: '600', color: t.textSecondary, marginTop: -6 },
     body: { gap: 12 },
     moveTile: { padding: 14, borderRadius: 16, borderWidth: 1, gap: 2 },
     moveHead: { fontSize: 15, fontWeight: '600', color: t.textPrimary },
     moveBig: { fontSize: 38, fontWeight: '800', fontVariant: ['tabular-nums'], letterSpacing: -0.5 },
     moveTail: { fontSize: 15, color: t.textPrimary },
     rightRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10, paddingTop: 10, borderTopWidth: 1 },
-    rightText: { flex: 1, fontSize: 14, lineHeight: 19, color: t.textSecondary },
+    rightText: { flex: 1, fontSize: 16, fontWeight: '700', color: t.textPrimary },
     pairRow: { flexDirection: 'row', gap: 10 },
     ringTile: { flex: 1, alignItems: 'center', gap: 6, paddingVertical: 14, paddingHorizontal: 10, borderRadius: 16, backgroundColor: t.secondarySurface },
     ringHead: { fontSize: 14, fontWeight: '600', color: t.textPrimary, textAlign: 'center' },
     ringTail: { fontSize: 12, color: t.textSecondary, textAlign: 'center', fontVariant: ['tabular-nums'] },
-    chip: { padding: 12, borderRadius: 14, backgroundColor: t.secondarySurface, gap: 2 },
+    chip: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: 8, rowGap: 2, padding: 12, borderRadius: 14, backgroundColor: t.secondarySurface },
     chipHead: { fontSize: 14, color: t.textPrimary },
-    chipBig: { fontSize: 20, fontWeight: '700', color: t.textPrimary, fontVariant: ['tabular-nums'] },
+    chipBig: { fontSize: 17, fontWeight: '700', color: t.textPrimary, fontVariant: ['tabular-nums'] },
     chipTail: { fontSize: 12, color: t.textSecondary },
     bottom: { gap: 4, marginTop: 2 },
     rankLine: { fontSize: 12, color: t.textSecondary },

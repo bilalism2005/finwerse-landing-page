@@ -271,41 +271,39 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
       a11y: `Ranked ${ordinal(row.score_rank)} of ${formatCount(row.rank_total)} stocks today, ${group.toLowerCase()}.` };
   }
   plainWords(row, stats, chips);
-  const foot = ['Live trial', 'Low confidence', row.limited_history ? 'Limited history' : '', 'Not a recommendation', asOf ?? '']
+  // Owner 2026-12-24: shorter footer for a total beginner.
+  const foot = ['Test version', row.limited_history ? 'Short price history' : '', 'Not advice', asOf ?? '']
     .filter(Boolean).join(' · ');
   return { period: SHORT_PERIOD[row.timeframe], rank, stats, chips, foot };
 }
 
-// ---- Plain words (owner 2026-12-24: "a new guy wonders what 58 in 100 or +3.1% means; a 5th standard kid should get it in
-// 5 seconds"). Every number on the card is said as part of a short sentence; nothing new is computed.
-export const WITHIN: Record<ProbabilityRow['timeframe'], string> = {
-  short: 'within 2 weeks', medium: 'within 1.5 months', long: 'within 6 months',
-};
-export const INTRO = 'When stocks looked like this before, here is what happened next.';
-export const rightLine = (cameTrue: number) => `When we showed this before, it was right ${cameTrue} of 100 times.`;
-export const rankLine = (rank: number, total: number, group: string) =>
-  `Rank today: ${formatCount(rank)} of ${formatCount(total)} stocks (${group.toLowerCase()})`;
+// ---- Plain words (owner 2026-12-24: "a total noob with no context should get it in 5 seconds; shorter and simpler").
+// Every number has a few words saying what it is; the period is said once, under the tabs. Nothing new is computed.
+export const CARD_TITLE = 'How this stock did in times like now';
+export const accuracyLine = (cameTrue: number) => `Accuracy ${cameTrue}%`;
+export const rankLine = (rank: number, total: number) => `#${formatCount(rank)} of ${formatCount(total)} stocks today`;
 
 function plainWords(row: ProbabilityRow, stats: VisualStat[], chips: VisualChip[]): void {
-  const within = WITHIN[row.timeframe];
+  const others = (n: number | null | undefined, unit = '') => (n != null ? `others ${n}${unit}` : '');
   for (const st of stats) {
     const up = st.higherIsBetter;
     if (st.key === 'move_up' || st.key === 'move_dn') {
-      Object.assign(st, { head: up ? 'The price went up at least' : 'The price went down at least', big: st.valueText, tail: `at some time ${within}` });
+      const size = (st.valueText ?? '').replace(/^[+\u2212-]/, '');
+      Object.assign(st, { head: `Went ${up ? 'up' : 'down'} ${size} or more`, big: st.valueText, tail: '' });
     } else if (st.key === 'touch_up' || st.key === 'touch_dn') {
       const x = row.touch_pct ? `${Math.round(row.touch_pct * 100)}%` : '';
-      Object.assign(st, { head: `The price went ${up ? 'up' : 'down'} ${x} or more`, big: `${st.value} of 100`, tail: `times, ${within}` });
+      Object.assign(st, { head: `Went ${up ? 'up' : 'down'} ${x} or more`, big: `${st.value} of 100 times`, tail: '' });
     } else if (st.key === 'updown') {
-      Object.assign(st, { head: `The price ended ${up ? 'higher' : 'lower'}`, big: `${st.value} of 100`, tail: `times, after ${PERIOD_WORDS[row.timeframe].replace(/^the next /, '')}` });
+      Object.assign(st, { head: `Ended ${up ? 'higher' : 'lower'}`, big: `${st.value} of 100 times`, tail: '' });
     } else if (st.key === 'most') {
-      Object.assign(st, { head: up ? 'Did better than most stocks' : 'Did worse than most stocks', big: `${st.value} of 100`, tail: st.avg != null ? `times · usual stock: ${st.avg}` : 'times' });
+      Object.assign(st, { head: up ? 'Beat most stocks' : 'Did worse than most stocks', big: `${st.value} of 100 times`, tail: others(st.avg) });
     } else if (st.key === 'nifty') {
-      Object.assign(st, { head: up ? 'Did better than the Nifty 50' : 'Did worse than the Nifty 50', big: `${st.value} of 100`, tail: st.avg != null ? `times · usual stock: ${st.avg}` : 'times' });
+      Object.assign(st, { head: up ? 'Beat the market (Nifty 50)' : 'Did worse than the market (Nifty 50)', big: `${st.value} of 100 times`, tail: others(st.avg) });
     }
   }
   for (const c of chips) {
-    if (c.key === 'loss') Object.assign(c, { head: 'When it fell, it usually fell', big: c.value, tail: c.avg ? `Usual stock: ${c.avg}` : '' });
-    else if (c.key === 'big') Object.assign(c, { head: `Went up more than ${c.label.replace(/^Rose over /, '')}`, big: `${c.value.replace('/100', '')} of 100 times`, tail: c.avg ? `Usual stock: ${c.avg}` : '' });
-    else if (c.key === 'nifty') Object.assign(c, { head: 'Against the Nifty 50, it sits in', big: c.value.toLowerCase(), tail: 'of stocks' });
+    if (c.key === 'loss') Object.assign(c, { head: 'If it fell: usually', big: `\u2212${c.value}`, tail: c.avg ? `others \u2212${c.avg}` : '' });
+    else if (c.key === 'big') Object.assign(c, { head: `Went up more than ${c.label.replace(/^Rose over /, '')}`, big: `${c.value.replace('/100', '')} of 100 times`, tail: c.avg ? `others ${c.avg}` : '' });
+    else if (c.key === 'nifty') Object.assign(c, { head: 'Against the market (Nifty 50)', big: c.value.toLowerCase(), tail: '' });
   }
 }

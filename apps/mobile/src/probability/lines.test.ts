@@ -77,7 +77,7 @@ test('rule 65: bottom group shows the fall line with its baseline and no "fell m
   assert.ok(!BANNED.test(all), all);
 });
 
-import { visualFor, INTRO, rankLine, rightLine } from './lines.ts';
+import { visualFor, CARD_TITLE, accuracyLine, rankLine } from './lines.ts';
 
 test('visual card: big rank, three short stats with averages, two chips, one-line footer', () => {
   const v = visualFor(grouped, '22 Dec 2026');
@@ -86,7 +86,7 @@ test('visual card: big rank, three short stats with averages, two chips, one-lin
   assert.ok(v.rank!.position > 0.98 && v.rank!.position <= 1);
   assert.deepEqual(v.stats.map((s) => [s.label, s.value, s.avg]), [['Went up', 55, 50], ['Beat most stocks', 58, 50], ['Beat Nifty 50', 48, 43]]);
   assert.deepEqual(v.chips.map((c) => c.key), ['big', 'loss']);
-  assert.equal(v.foot, 'Live trial · Low confidence · Not a recommendation · 22 Dec 2026');
+  assert.equal(v.foot, 'Test version · Not advice · 22 Dec 2026');
   for (const s of v.stats) assert.ok(s.a11y.length > 20);
 });
 
@@ -177,17 +177,21 @@ test('owner 2026-12-24: no "at least this much in 60 of 100 cases" line and no s
   }
 });
 
-test('owner 2026-12-24: every number is said inside a short plain sentence', () => {
+test('owner 2026-12-24: short plain words; accuracy as a percent; "others" for the comparison', () => {
   const v = visualFor({ ...grouped, timeframe: 'short', score_rank: 15, rank_total: 2054, mv_conf: 60, mv_up_pct: 3.1, mv_up_came_true: 58, mv_dn_pct: 3, mv_dn_came_true: 50,
     beats_most: 58, beats_most_avg: 50, beat_nifty: 48, beat_nifty_avg: 43, usual_loss_pct: 3.2, usual_loss_avg_pct: 4.3 });
   const mv = v.stats[0];
-  assert.deepEqual([mv.head, mv.big, mv.tail], ['The price went up at least', '+3.1%', 'at some time within 2 weeks']);
-  assert.equal(rightLine(mv.accuracy!.cameTrue), 'When we showed this before, it was right 58 of 100 times.');
+  assert.deepEqual([mv.head, mv.big], ['Went up 3.1% or more', '+3.1%']);
+  assert.equal(accuracyLine(mv.accuracy!.cameTrue), 'Accuracy 58%');
   const most = v.stats.find((s) => s.key === 'most')!;
-  assert.deepEqual([most.head, most.big, most.tail], ['Did better than most stocks', '58 of 100', 'times · usual stock: 50']);
+  assert.deepEqual([most.head, most.big, most.tail], ['Beat most stocks', '58 of 100 times', 'others 50']);
+  const nifty = v.stats.find((s) => s.key === 'nifty')!;
+  assert.deepEqual([nifty.head, nifty.tail], ['Beat the market (Nifty 50)', 'others 43']);
   const loss = v.chips.find((c) => c.key === 'loss')!;
-  assert.deepEqual([loss.head, loss.big, loss.tail], ['When it fell, it usually fell', '3.2%', 'Usual stock: 4.3%']);
-  assert.equal(rankLine(15, 2054, v.rank!.group), `Rank today: 15 of 2,054 stocks (${v.rank!.group.toLowerCase()})`);
-  const all = [INTRO, ...v.stats.flatMap((s) => [s.head, s.big, s.tail]), ...v.chips.flatMap((c) => [c.head, c.big, c.tail])].join(' ');
+  assert.deepEqual([loss.head, loss.big, loss.tail], ['If it fell: usually', '\u22123.2%', 'others \u22124.3%']);
+  assert.equal(rankLine(15, 2054), '#15 of 2,054 stocks today');
+  assert.equal(CARD_TITLE, 'How this stock did in times like now');
+  assert.ok(!/[,.;:!?]/.test(CARD_TITLE));
+  const all = [CARD_TITLE, v.foot, ...v.stats.flatMap((s) => [s.head, s.big, s.tail]), ...v.chips.flatMap((c) => [c.head, c.big, c.tail])].join(' ');
   assert.ok(!BANNED.test(all), all);
 });

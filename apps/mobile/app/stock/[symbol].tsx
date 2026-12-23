@@ -24,36 +24,27 @@ const HORIZON_LABELS: Record<Timeframe, string> = {
 };
 
 // spec/ui.md Score hero: 3-way status pill mapping
+// Owner 2026-12-24: the app-wide band words (Weak / Okayish / Strong), no "momentum".
 const BAND_STATUS_WORD: Record<Band, string> = {
   green: 'Strong',
-  amber: 'Steady',
+  amber: 'Okayish',
   red: 'Weak',
 };
 
-// spec/ui.md "Why this score?" — deterministic, band-derived explanatory note mapping
-const PILLAR_NOTES: Record<PillarKey, Record<Band, string>> = {
-  technical: {
-    green: 'Strong price structure and momentum',
-    amber: 'Mixed price signals, no clear direction',
-    red: 'Weak price structure, momentum under pressure',
-  },
-  safety: {
-    green: 'Strong financial stability',
-    amber: 'Average financial stability',
-    red: 'Financial stability concerns',
-  },
-  sentiment: {
-    green: 'Strong positive sentiment',
-    amber: 'Mixed sentiment signals',
-    red: 'Weak sentiment signals',
-  },
+// Owner 2026-12-24: say how long each period is, once, under the tabs (platform rule 3 buckets).
+const HORIZON_SPAN: Record<Timeframe, string> = {
+  short: '7–30 days',
+  medium: '1–4 months',
+  long: '4–12 months',
 };
-const NOT_AVAILABLE_NOTE = 'No recent signal';
 
+const NOT_AVAILABLE_NOTE = 'No recent news';
+
+// Owner 2026-12-24: plain names a total beginner understands; the band word replaces the longer note.
 const PILLAR_ROWS: { key: PillarKey; label: string }[] = [
-  { key: 'technical', label: 'Technical' },
-  { key: 'safety', label: 'Safety' },
-  { key: 'sentiment', label: 'Sentiment' },
+  { key: 'technical', label: 'Price trend' },
+  { key: 'safety', label: 'Company finances' },
+  { key: 'sentiment', label: 'News mood' },
 ];
 
 function isNotAvailable(value: number | string | null | undefined): boolean {
@@ -127,8 +118,9 @@ export default function StockDetailScreen() {
         value={timeframe}
         onChange={setTimeframe}
         tokens={tokens}
-        style={{ marginBottom: 20, backgroundColor: tokens.secondarySurface }}
+        style={{ marginBottom: 6, backgroundColor: tokens.secondarySurface }}
       />
+      <Text style={styles.periodLine}>{HORIZON_SPAN[timeframe]}</Text>
 
       {/* Score hero + "Why this score?" — loading skeleton / error / populated */}
       {loading ? (
@@ -150,7 +142,6 @@ export default function StockDetailScreen() {
                     <View style={styles.skeletonPillarLabel} />
                     <View style={styles.skeletonPillarValue} />
                   </View>
-                  <View style={styles.skeletonPillarNote} />
                   <View style={styles.pillarBarTrack}>
                     <View style={styles.skeletonPillarBarFill} />
                   </View>
@@ -173,15 +164,15 @@ export default function StockDetailScreen() {
                 {Math.round(Number(data!.overall))}
               </Text>
               {/* Design review 2026-12-23 (C2): the score runs from -100 to 100, so no "/ 100" */}
-              <Text style={styles.heroScoreSuffix}>  (-100 to 100)</Text>
             </View>
+            <Text style={styles.heroScale}>scale −100 to 100</Text>
             {(() => {
               const band = getBand(Number(data!.overall));
               const color = getBandColor(tokens, band);
               return (
                 <View style={[styles.statusPill, { backgroundColor: getBadgeBackground(tokens, band, mode), ...getBadgeBorder(tokens, band, mode), ...badgeInset(getBadgeBorder(tokens, band, mode), 12, 8) }]}>
                   <View style={[styles.statusDot, { backgroundColor: color }]} />
-                  <Text style={[styles.statusPillText, { color }]}>{BAND_STATUS_WORD[band]} momentum</Text>
+                  <Text style={[styles.statusPillText, { color }]}>{BAND_STATUS_WORD[band]}</Text>
                 </View>
               );
             })()}
@@ -195,7 +186,7 @@ export default function StockDetailScreen() {
               const na = isNotAvailable(rawValue);
               const numericValue = na ? 0 : Number(rawValue);
               const band = na ? null : getBand(numericValue);
-              const note = na ? NOT_AVAILABLE_NOTE : PILLAR_NOTES[pillar.key][band as Band];
+              const word = na ? NOT_AVAILABLE_NOTE : BAND_STATUS_WORD[band as Band];
               const isLast = index === PILLAR_ROWS.length - 1;
               return (
                 <View key={pillar.key} style={[styles.pillarRow, !isLast && styles.pillarRowDivider]}>
@@ -207,10 +198,9 @@ export default function StockDetailScreen() {
                         { color: na ? tokens.textSecondary : getBandColor(tokens, band as Band) },
                       ]}
                     >
-                      {na ? 'Not Available' : Math.round(numericValue)}
+                      {na ? word : `${word} ${Math.round(numericValue)}`}
                     </Text>
                   </View>
-                  <Text style={styles.pillarNote}>{note}</Text>
                   {!na && (
                     <View style={styles.pillarBarTrack}>
                       <AnimatedBar percent={progressBarWidthPercent(numericValue)} fillStyle={styles.pillarBarFill} />
@@ -331,13 +321,6 @@ function createStyles(tokens: ThemeTokens) {
       borderRadius: 4,
       backgroundColor: tokens.secondarySurface,
     },
-    skeletonPillarNote: {
-      width: '65%',
-      height: 12.5,
-      borderRadius: 4,
-      backgroundColor: tokens.secondarySurface,
-      marginTop: 8,
-    },
     skeletonPillarBarFill: {
       width: '100%',
       height: '100%',
@@ -386,6 +369,17 @@ function createStyles(tokens: ThemeTokens) {
       fontSize: 50,
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
+    },
+    periodLine: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: tokens.textSecondary,
+      marginBottom: 20,
+    },
+    heroScale: {
+      fontSize: 13,
+      color: tokens.textSecondary,
+      marginTop: 2,
     },
     heroScoreSuffix: {
       fontSize: 16,
@@ -440,11 +434,6 @@ function createStyles(tokens: ThemeTokens) {
       fontSize: 17,
       fontWeight: '700',
       fontVariant: ['tabular-nums'],
-    },
-    pillarNote: {
-      fontSize: 13,
-      color: tokens.textSecondary,
-      marginTop: 4,
     },
     pillarBarTrack: {
       height: 3,
