@@ -22,7 +22,8 @@
     "src/search/*.bench.ts",
     "src/chat/*.test.ts",
     "src/probability/*.test.ts",
-    "src/cache/*.test.ts"
+    "src/cache/*.test.ts",
+    "src/api/*.test.ts"
   ],
   "include": [
     "**/*.ts",

@@ -1,5 +1,7 @@
 import axios from 'axios';
+import { fetch as expoFetch } from 'expo/fetch';
 import { sessionQuick } from '@finwerse/shared';
+import { makeFetchAdapter } from './fetchAdapter';
 
 const isProd = process.env.APP_ENV === 'production';
 export const API_BASE_URL = isProd
@@ -9,6 +11,9 @@ export const API_BASE_URL = isProd
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
   timeout: 30000, // 30 seconds for cold-start tolerance
+  // Sent through Expo's native fetch (as Ask AI is), not React Native's XMLHttpRequest: on mobile data the XHR requests
+  // stopped reaching the server while Ask AI's requests from the same phone did (owner report 2026-12-23).
+  adapter: makeFetchAdapter(expoFetch as any),
 });
 
 // Attach the Supabase access token to every request so the backend can
