@@ -36,7 +36,20 @@ export function RankedList({ block, ctx, focus }: { block: Block; ctx: BlockCtx;
               <Text style={s.rowRank}>{typeof r.rank === 'number' ? r.rank : i + 1}</Text>
               <View style={{ flexShrink: 1 }}>
                 <Text style={s.rowLabel}>{r.name ?? r.symbol}</Text>
-                {r.name && r.symbol ? <Text style={s.rowSub}>{r.symbol}</Text> : null}
+                {r.name && r.symbol ? (
+                  <Text style={s.rowSub}>
+                    {r.symbol}
+                    {r.move && (r.move.dir === 'up' || r.move.dir === 'down') && typeof r.move.move_text === 'string' ? (
+                      <>
+                        {'  \u00b7  '}
+                        <Text style={{ color: r.move.dir === 'up' ? ctx.tokens.positive : ctx.tokens.negative, fontWeight: '700' }}>
+                          {`${r.move.dir === 'up' ? '\u25b2' : '\u25bc'} ${String(r.move.move_text).replace(/^[+-]/, '')}`}
+                        </Text>
+                        {typeof r.move.came_true === 'number' ? `  ${r.move.came_true}/100` : ''}
+                      </>
+                    ) : null}
+                  </Text>
+                ) : null}
               </View>
             </View>
             <View style={s.rowRight}>
