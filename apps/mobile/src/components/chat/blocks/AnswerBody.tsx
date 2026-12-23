@@ -27,7 +27,7 @@ export function AnswerBody({ msg, styles, tokens, mode, isLatest, busy, onChip }
   const { width, fontScale } = useWindowDimensions();
   const bs = useMemo(() => createBlockStyles(tokens), [tokens]);
   // list padding 16 x 2 + card padding 14 x 2
-  const ctx: BlockCtx = { tokens, mode, styles: bs, fontScale, contentWidth: width - 60 };
+  const ctx: BlockCtx = { tokens, mode, styles: bs, fontScale, contentWidth: width - 60, answerAsOf: msg.dataAsOf ?? null };
   const final = !msg.streaming;
   const p = answerParts(msg, final);
   const blocks = msg.blocks ?? [];

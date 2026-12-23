@@ -86,7 +86,7 @@ export function MessageItem({ msg, styles, tokens, statusLine, onChoose, onFreeT
           ) : null}
           {msg.streaming && statusLine ? <StatusIndicator label={statusLine} styles={styles} /> : null}
           {msg.stopped ? <Text style={styles.stopped}>{STOPPED_NOTE}</Text> : null}
-          {asOf && !msg.streaming ? <Text style={styles.caption}>Data as of {asOf}</Text> : null}
+          {asOf && !msg.streaming ? <Text style={styles.caption}>{`Data ${asOf} \u00b7 Not advice`}</Text> : null}
           {msg.dataGaps && msg.dataGaps.length > 0 && !msg.streaming ? (
             <Text style={styles.caption}>Not available: {msg.dataGaps.join(', ')}</Text>
           ) : null}

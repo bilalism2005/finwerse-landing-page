@@ -19,6 +19,8 @@ export interface BlockCtx {
   fontScale: number;
   /** Width the block card's content can use. */
   contentWidth: number;
+  /** The answer's own "Data <date>" (its footer). A block dated the same day shows no date of its own (owner 2026-12-23). */
+  answerAsOf?: string | null;
 }
 
 /** Decorative content: the block's own label already says it, so a screen reader skips it. */
@@ -64,7 +66,7 @@ export function BlockFrame({ block, ctx, children, merge = true, focus, controls
       {headerExtra}
     </>
   );
-  const footer = asOf ? <Text style={s.footer}>As of {asOf}</Text> : null;
+  const footer = asOf && block.as_of !== ctx.answerAsOf ? <Text style={s.footer}>As of {asOf}</Text> : null;
 
   if (merge) {
     return (
