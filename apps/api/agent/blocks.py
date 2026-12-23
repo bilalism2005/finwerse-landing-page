@@ -798,6 +798,78 @@ def fact_list_fundamentals(ctx: BlockContext, symbol: str) -> Tuple[Dict[str, An
     return _envelope("fact_list", f"{ctx.name(symbol)} company numbers", caption, used, data, text, a11y), tr
 
 
+# ====================================================================================== the scores card (fact_list form)
+PROB_PERIOD = {"short": "next two weeks", "medium": "next six weeks", "long": "next six months"}
+PROB_CAPTION = ("From past cases like today's for this stock. Each line shows how far the price moved at some point, and how often "
+                "that reading came true before. It is not a forecast and not advice.")
+
+
+def _n(v: Any) -> str:
+    """A whole count (rank, N in 100) as shown; ranks over a thousand get a comma."""
+    return f"{int(round(float(v))):,}"
+
+
+def _side_text(ctx: "BlockContext", symbol: str, key: str, p: str, better: str, worse: str) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
+    """The comparison line from whichever side the facts carry (beat_* at or above the average stock, worse_* below it)."""
+    for pre, words in (("beat", better), ("worse", worse)):
+        f = ctx.ix.get("probability", f"{pre}_{key}_{p}", symbol)
+        if f is not None and is_num(f.get("value")):
+            a = ctx.ix.get("probability", f"{pre}_{key}_avg_{p}", symbol)
+            avg = f" (average stock {_n(a['value'])})." if a is not None and is_num(a.get("value")) else "."
+            return f"{words} {_n(f['value'])} times in 100{avg}", f
+    return None, None
+
+
+def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PERIODS) -> Tuple[Dict[str, Any], Trace]:
+    """The stock page's scores card as a fact_list: one row per holding period with the one move row the stock page shows
+    (rank decides rise or fall, with the 7-point profit override chosen in agent/tools.py), its past accuracy, the day's rank and
+    how often similar cases beat most stocks and the Nifty 50. Every number is a stored fact of the `probability` tool."""
+    tr = Trace()
+    rows: List[Dict[str, Any]] = []
+    used: List[Dict[str, Any]] = []
+    for p in periods:
+        H = PERIOD_NAME[p]
+        g = lambda fld: ctx.ix.get("probability", f"{fld}_{p}", symbol)   # noqa: E731
+        rank, total, move = g("rank"), g("rank_total"), g("move")
+        if rank is None and move is None:
+            continue
+        k = len(rows)
+        parts: List[str] = []
+        if move is not None and move["status"] != "missing":
+            rise = float(move["value"]) >= 0
+            label = f"{H}, {PROB_PERIOD[p]}: {'rose' if rise else 'fell'} at some point"
+            value_text = move["display"]
+            tr.add(["rows", k, "value_text"], move, "display")
+            used.append(move)
+            cases, came, lo, hi = g("move_cases"), g("move_came_true"), g("move_lowest_year"), g("move_highest_year")
+            if cases is not None and is_num(cases.get("value")):
+                parts.append(f"At least this much in {_n(cases['value'])} of 100 similar past cases.")
+            if came is not None and is_num(came.get("value")):
+                yrs = (f" In single years it was {_n(lo['value'])} to {_n(hi['value'])}."
+                       if lo is not None and hi is not None and is_num(lo.get("value")) and is_num(hi.get("value")) else "")
+                parts.append(f"Past accuracy: came true {_n(came['value'])} times in 100.{yrs}")
+        else:
+            label = f"{H}, {PROB_PERIOD[p]}: rank today"
+            value_text = f"{_n(rank['value'])} of {_n(total['value'])}" if rank and total and is_num(rank.get("value")) and is_num(total.get("value")) else "Not available"
+        if rank is not None and total is not None and is_num(rank.get("value")) and is_num(total.get("value")):
+            used += [rank, total]
+            if move is not None and move["status"] != "missing":
+                parts.append(f"Ranked {_n(rank['value'])} of {_n(total['value'])} stocks today.")
+        for key, better, worse in (("most", "Did better than most stocks", "Did worse than most stocks"),
+                                   ("nifty", "Beat the Nifty 50", "Did worse than the Nifty 50")):
+            t, f = _side_text(ctx, symbol, key, p, better, worse)
+            if t:
+                parts.append(t)
+                used.append(f)
+        rows.append({"label": label, "value_text": value_text, "as_of": None, "meaning": " ".join(parts) or None})
+    data = {"rows": rows}
+    name = ctx.name(symbol)
+    lines = [f"{r['label']} {r['value_text']}." + (f" {r['meaning']}" if r["meaning"] else "") for r in rows]
+    text = f"Scores card for {name}:\n" + "\n".join(lines)
+    a11y = f"Scores card for {name}. " + " ".join(lines)
+    return _envelope("fact_list", f"{name} scores card", PROB_CAPTION, used, data, text, a11y), tr
+
+
 # ====================================================================================== fixed-text wording scan
 def block_strings(block: Dict[str, Any]) -> List[str]:
     """Every authored string of a block (title, caption, text, a11y and every label inside data), for the banned-wording scan. Quoted news

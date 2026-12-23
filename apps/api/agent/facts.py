@@ -146,6 +146,42 @@ def facts_for(res: ToolResult) -> List[Fact]:
                 v = row.get(f"technical_score_{h}")
                 out.append(_mk(res, f"technical_score_{h}_on_{row['date']}", v,
                                f"Technical score ({h.capitalize()}) on {row['date']}", "", h.capitalize(), as_of=row["date"]))
+    elif res.tool == "probability":
+        # The scores card (probability-scores.md): the day's rank and the one move row the stock page shows, with how often
+        # that row came true in past cases, plus how often similar cases beat most stocks and the Nifty 50. Field names carry
+        # no "score" so these N-in-100 numbers never get a -100..100 colour band.
+        for h in HORIZONS:
+            r = d["rows"].get(h)
+            if not r:
+                continue
+            H = h.capitalize()
+            out.append(_mk(res, f"rank_{h}", r.get("rank"), f"Rank among all stocks today ({H}); 1 is the highest", "", H))
+            out.append(_mk(res, f"rank_total_{h}", r.get("total"), f"Number of stocks ranked today ({H})", "", H))
+            if r.get("side") and r.get("move_pct") is not None:
+                rise = r["side"] == "rise"
+                pct = float(r["move_pct"])
+                out.append(_mk(res, f"move_{h}", pct if rise else -pct,
+                               f"Biggest {'rise' if rise else 'fall'} the price reached at some point in {r['move_conf']} of 100 similar past cases ({H})",
+                               "%", H, display=f"{'+' if rise else '-'}{fmt(pct)}%"))
+                out.append(_mk(res, f"move_cases_{h}", r["move_conf"], f"Similar past cases out of 100 that reached that move ({H})", "", H))
+                out.append(_mk(res, f"move_came_true_{h}", r.get("came_true"), f"Times in 100 that this {'rise' if rise else 'fall'} reading came true before ({H})", "", H))
+                out.append(_mk(res, f"move_lowest_year_{h}", r.get("lowest_year"), f"Lowest single-year count of it coming true, in 100 ({H})", "", H))
+                out.append(_mk(res, f"move_highest_year_{h}", r.get("highest_year"), f"Highest single-year count of it coming true, in 100 ({H})", "", H))
+            # Like the stock page, each comparison is given from its telling side: at or above the average stock, how often similar
+            # cases did BETTER (field beat_*); below it, how often they did WORSE (field worse_*, 100 - N, against 100 - M).
+            for key, n, avg, better, worse in (("most", r.get("beat_most"), r.get("beat_most_avg"), "did better than most stocks", "did worse than most stocks"),
+                                               ("nifty", r.get("beat_nifty"), r.get("beat_nifty_avg"), "beat the Nifty 50", "did worse than the Nifty 50")):
+                if n is None:
+                    continue
+                ref = avg if avg is not None else 50
+                if n >= ref:
+                    out.append(_mk(res, f"beat_{key}_{h}", n, f"Times in 100 similar past cases {better} ({H})", "", H))
+                    if avg is not None:
+                        out.append(_mk(res, f"beat_{key}_avg_{h}", avg, f"The same count for the average stock ({H})", "", H))
+                else:
+                    out.append(_mk(res, f"worse_{key}_{h}", 100 - n, f"Times in 100 similar past cases {worse} ({H})", "", H))
+                    if avg is not None:
+                        out.append(_mk(res, f"worse_{key}_avg_{h}", 100 - avg, f"The same count for the average stock ({H})", "", H))
     elif res.tool == "indicators":
         for tf, row in d["timeframes"].items():
             for fld, base, unit in INDICATOR_FIELDS:

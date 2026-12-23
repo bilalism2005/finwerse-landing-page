@@ -172,6 +172,25 @@ ALERTS: Dict[str, List[Dict[str, Any]]] = {
 }
 
 
+def _prob(tf: str, days: int, rank: int, up: float, up_c: int, dn: float, dn_c: int, most: int, nifty: Optional[int]) -> Dict[str, Any]:
+    return {"timeframe": tf, "horizon_days": days, "score_rank": rank, "rank_total": 2000, "beats_most": most, "beats_most_avg": 50,
+            "beat_nifty": nifty, "beat_nifty_avg": 44 if nifty is not None else None, "mv_conf": 60,
+            "mv_up_pct": up, "mv_up_came_true": up_c, "mv_up_lowest_year": 40, "mv_up_highest_year": 70,
+            "mv_dn_pct": dn, "mv_dn_came_true": dn_c, "mv_dn_lowest_year": 35, "mv_dn_highest_year": 72}
+
+
+# Scores-card rows (stock_probability_daily) the fake repository returns. RELIANCE is in the top half (rise row); INFY is in
+# the bottom half (fall row); TCS is in the bottom half but its rise row came true 8 points more often (rise row, override).
+PROBABILITY: Dict[str, List[Dict[str, Any]]] = {
+    "RELIANCE": [_prob("short", 10, 120, 4.7, 58, 5.2, 53, 56, 47), _prob("medium", 30, 150, 7.7, 58, 8.8, 53, 55, 48),
+                 _prob("long", 126, 200, 15.6, 61, 14.0, 50, 54, None)],
+    "INFY": [_prob("short", 10, 1500, 3.1, 52, 4.4, 55, 44, 40), _prob("medium", 30, 1600, 6.0, 51, 7.9, 56, 43, 41),
+             _prob("long", 126, 1700, 11.0, 55, 16.2, 57, 42, None)],
+    "TCS": [_prob("short", 10, 1500, 3.9, 60, 4.0, 52, 48, 45), _prob("medium", 30, 1500, 6.5, 59, 7.0, 52, 48, 45),
+            _prob("long", 126, 1500, 13.0, 62, 15.0, 54, 47, None)],
+}
+
+
 def fake_close(d: "StockData", day: date) -> float:
     """The fake daily close of a stock on a date: its base close plus a fixed pseudo-random offset between -10 and 10."""
     return round(d.close + ((day.toordinal() * 37) % 21) - 10, 2)
@@ -190,6 +209,7 @@ class FakeRepository:
         self.fail = fail or {}
         self.history_start: date = date(2000, 1, 1)           # score history older than this is "not stored"
         self.no_close_days: set = set()                         # (symbol, date) pairs with no daily candle (a data gap)
+        self.probability: Dict[str, List[Dict[str, Any]]] = dict(PROBABILITY)
         self.calls: List[Tuple[str, str]] = []
         self.spans: List[Tuple[str, float, float]] = []
         self._lock = threading.Lock()
@@ -380,6 +400,12 @@ class FakeRepository:
 
     def batch_running_today(self):
         return self._run("batch_running_today", lambda: False)
+
+    def probability_rows(self, symbol):
+        def go():
+            rows = self.probability.get(symbol)
+            return {"score_date": LAST_TRADING_DAY, "rows": [dict(r) for r in rows]} if rows else None
+        return self._run("probability_rows", go)
 
 
 # ====================================================================== fake models

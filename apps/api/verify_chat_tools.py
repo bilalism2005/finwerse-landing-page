@@ -1031,8 +1031,8 @@ rec = last_rec(deps)
 check("highest scores: headed 'not recommendations', all three holding periods, as-of date, stored scores, no model call", "Highest Finwerse scores, not recommendations" in txt and all(h in txt for h in ("Short: 1.", "Medium: 1.", "Long: 1.")) and "18 Dec 2026" in txt
       and not any(m.get("role") == "writer" for m in rec["models"]) and {f["source"] for f in rec["facts"] if f["tool"] == "ranked"} == {"stock_scores"})
 check("... only thinly traded stocks are hidden (owner decision 2026-12-21)", "THINCO" not in txt and "TCS" in txt)
-check("... descriptive wording only: starts with the fixed 'cannot pick a single best stock' sentence (D1), no banned word, each score has its band in words, and it says probability scores are not available yet",
-      txt.startswith("Ask AI cannot pick a single best stock.") and txt.lower().count("best") == 1 and not find_banned_wording(txt, [], "highest scores today") and "green band" in txt and "amber band" in txt and "no probability scores yet" in txt)
+check("... descriptive wording only: starts with the fixed 'cannot pick a single best stock' sentence (D1), no banned word, each score has its band in words, and it says the list is ordered by today's overall scores (never that probability scores are missing)",
+      txt.startswith("Ask AI cannot pick a single best stock.") and txt.lower().count("best") == 1 and not find_banned_wording(txt, [], "highest scores today") and "green band" in txt and "amber band" in txt and "ordered by today's overall scores" in txt and "no probability scores" not in txt)
 rows_short = [f for f in rec["facts"] if f["tool"] == "ranked" and f["field"] == "overall_score_short"]
 check("... ranked by today's stored overall score, highest first, at most 5 per period", [f["symbol"] for f in rows_short][:3] == ["GOLDETF", "SPLITCO", "TCS"] and len(rows_short) <= config.RANKED_LIST_SIZE == 5 and [f["value"] for f in rows_short] == sorted([f["value"] for f in rows_short], reverse=True))
 evs, agent, deps = agent_run("u_none", "top stocks for the long term")
@@ -1173,12 +1173,6 @@ _TOOLS_OK = ("rsi_crossover_days", "cci_crossover_days", "macd_crossover_days", 
 check("services/tools.py (the old /chatbot/ask tools) differs from HEAD only in the intentional crossover key renames and description wording (no other changed line)",
       all(any(k in ln for k in _TOOLS_OK) for ln in _tools_diff) and not any(("freshness" in ln.lower() or "in days" in ln.lower() or "_days" in ln) for ln in _tools_diff if ln.startswith("+")))
 
-print()
-if failures:
-    print(f"{len(failures)} FAILED:")
-    for f in failures:
-        print("  -", f)
-    sys.exit(1)
 print("--- scores freshness: RATE_LIMITED (news quota out) is not 'older than usual' (owner 2026-12-22)")
 from agent.tools import ToolEnv, tool_scores  # noqa: E402
 
@@ -1199,4 +1193,54 @@ _clk = FakeClock()
 _got = {st: asyncio.run(tool_scores(ToolEnv(repo=_StatusRepo(st), clock=_clk), "TCS")).status for st in ("SUCCESS", "RATE_LIMITED", "FAILED")}
 check("today's scores read fresh when SUCCESS or RATE_LIMITED, and old only when FAILED",
       _got == {"SUCCESS": "fresh", "RATE_LIMITED": "fresh", "FAILED": "stale"})
+
+
+print("--- the scores card in Ask AI (owner 2026-12-23: the chat must show the model's scores, not say they are not ready)")
+from agent.tools import tool_probability, move_side, PROFIT_OVERRIDE_PTS  # noqa: E402
+
+_env = ToolEnv(repo=FakeRepository(), clock=_clk)
+_env.repo.probability["SPLITCO"] = _env.repo.probability["RELIANCE"]     # SPLITCO is under a corporate-action review
+_rel, _infy, _tcs, _new, _split = (asyncio.run(tool_probability(_env, s)) for s in ("RELIANCE", "INFY", "TCS", "NEWCO", "SPLITCO"))
+check("the probability tool reads the stored scores card: top-half stock shows the rise row, bottom-half the fall row",
+      _rel.status == "fresh" and _rel.data["rows"]["short"]["side"] == "rise" and _infy.data["rows"]["short"]["side"] == "fall"
+      and _rel.data["rows"]["short"]["move_pct"] == 4.7 and _infy.data["rows"]["short"]["move_pct"] == 4.4 and _rel.as_of == "2026-12-18")
+check("... a bottom-half stock whose rise row came true 7+ points more often shows the rise (same override as the stock page)",
+      _tcs.data["rows"]["short"]["side"] == "rise" and PROFIT_OVERRIDE_PTS == 7)
+_base = {"mv_up_pct": 5.0, "mv_dn_pct": 5.0, "score_rank": 1500, "rank_total": 2000, "mv_dn_came_true": 52}
+check("... override boundary: a gap of exactly 7 overrides, 6 does not; the top half never shows the fall row; no move numbers, no row",
+      move_side({**_base, "mv_up_came_true": 59}) == "rise" and move_side({**_base, "mv_up_came_true": 58}) == "fall"
+      and move_side({**_base, "score_rank": 10, "mv_up_came_true": 30}) == "rise" and move_side({"score_rank": 1}) is None
+      and move_side({**_base, "score_rank": 1000, "mv_up_came_true": 40}) == "rise")
+check("... no stored rows -> missing (a labelled gap), and a stock under review shows none of its rows",
+      _new.status == "missing" and _new.reason == "no_probability_rows" and _split.status == "under_review" and not _split.data)
+
+evs, agent, deps = agent_run("u_none", "Tell me about Reliance")
+txt = text_of(evs)
+rec = last_rec(deps)
+check("an overview reads the scores card and shows it: rise row, its past accuracy, rank and the beat counts",
+      "probability" in {t["tool"] for t in rec["tools_used"]} and "Scores card for Reliance Industries Limited" in txt
+      and "rose at some point +4.7%" in txt and "came true 58 times in 100" in txt and "Ranked 120 of 2,000" in txt)
+check("... and never says probability scores are not ready (the old 'not ready yet' line is gone)",
+      "probability scores" not in txt.lower() and "not ready" not in txt.split("Chart patterns")[0].lower())
+evs, agent, deps = agent_run("u_none", "Tell me about Infosys")
+check("... a bottom-half stock shows the fall row and the did-worse side", "fell at some point -4.4%" in text_of(evs) and "Did worse than most stocks 56 times in 100" in text_of(evs))
+evs, agent, deps = agent_run("u_none", "Tell me about New Co")
+check("... a stock with no scores card rows answers without the card and without a 'not ready' claim",
+      "scores card" not in text_of(evs) and "probability scores" not in text_of(evs).lower())
+from agent import answer as _answer_mod, templates as _templates_mod  # noqa: E402
+check("the fixed no-forecast sentence (said first in code for a chance question) points to the scores card, the same in both places",
+      _answer_mod.FORECAST_SENTENCE == _templates_mod.FORECAST_SENTENCE
+      == "Ask AI cannot forecast if a price will go up or down. The scores card shows what happened in similar past cases."
+      and not find_banned_wording(_templates_mod.FORECAST_SENTENCE, [], ""))
+check("... and no fixed chat sentence still claims probability scores do not exist",
+      not any("no probability scores" in v or "probability scores are not" in v.lower()
+              for v in list(_answer_mod.LIMIT_SENTENCES.values()) + list(_templates_mod.UNAVAILABLE_SENTENCES.values() if hasattr(_templates_mod, "UNAVAILABLE_SENTENCES") else [])
+              + [_templates_mod.RANKED_SHORT_FOOTER]))
+
+print()
+if failures:
+    print(f"{len(failures)} FAILED:")
+    for f in failures:
+        print("  -", f)
+    sys.exit(1)
 print("ALL CHECKS PASSED")

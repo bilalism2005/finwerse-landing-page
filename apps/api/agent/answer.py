@@ -38,9 +38,9 @@ LIMIT_SENTENCES = {
     "stale": "Some data is old. The date is on each block.",
     "under_review": "This stock is being checked, so its scores are held back.",
     "price_live_failed": "A live price did not come in time, so this is the last stored price. It will be updated soon.",
-    "ranked_footer": "There are no probability scores yet. So today's overall scores are used.",
+    "ranked_footer": "This list is ordered by today's overall scores.",
     "twitter": "Finwerse cannot show social media talk yet.",
-    "products": "Some Finwerse data is not ready yet. This includes probability scores and chart patterns.",
+    "products": "Chart patterns are not ready yet.",
     "block_dropped": "Some details could not be shown.",
     "step_limit_reached": "I stopped looking for more data. This picture may be missing some parts.",
     "tool_error": "Some data could not be read just now. This picture may be missing some parts.",
@@ -53,12 +53,12 @@ BUSY_LINE = "The helper is busy, so this is a short summary."
 
 # Blocks in display order for the default and the deeper answer (E2 of ask-ai-chatbot.md). `advice` = the fixed not-advice line.
 WORKFLOWS: Dict[str, Dict[str, Any]] = {
-    "stock_overview":   {"advice": False, "blocks": ("score_strip", "driver_list", "price_card"),
-                         "deep": ("score_strip", "driver_list_all", "price_card", "fact_list", "news_list")},
-    "stock_decision":   {"advice": True, "blocks": ("score_strip", "driver_list"),
-                         "deep": ("score_strip", "driver_list_all", "price_card", "fact_list", "news_list")},
-    "my_stock":         {"advice": True, "blocks": ("holdings_list", "score_strip", "driver_list"),
-                         "deep": ("holdings_list", "score_strip", "driver_list_all", "price_card", "fact_list", "news_list")},
+    "stock_overview":   {"advice": False, "blocks": ("score_strip", "probability_card", "driver_list", "price_card"),
+                         "deep": ("score_strip", "probability_card", "driver_list_all", "price_card", "fact_list", "news_list")},
+    "stock_decision":   {"advice": True, "blocks": ("score_strip", "probability_card", "driver_list"),
+                         "deep": ("score_strip", "probability_card", "driver_list_all", "price_card", "fact_list", "news_list")},
+    "my_stock":         {"advice": True, "blocks": ("holdings_list", "score_strip", "probability_card", "driver_list"),
+                         "deep": ("holdings_list", "score_strip", "probability_card", "driver_list_all", "price_card", "fact_list", "news_list")},
     "price_check":      {"advice": False, "blocks": ("price_card",), "deep": ("price_card", "score_strip", "news_list")},
     "stock_news":       {"advice": False, "blocks": ("news_list",), "deep": ("news_list", "score_strip")},
     "market_view":      {"advice": False, "blocks": ("price_card",), "deep": ("price_card",)},
@@ -140,7 +140,7 @@ def _cells_for(ctx: BlockContext, symbol: str, kind: str = "overall") -> Dict[st
     return {p: B._score_cell(B._score_fact(ctx, kind, p, symbol)) for p in PERIODS}
 
 
-FORECAST_SENTENCE = "Ask AI cannot forecast if a price will go up or down. Finwerse has no probability scores yet."
+FORECAST_SENTENCE = "Ask AI cannot forecast if a price will go up or down. The scores card shows what happened in similar past cases."
 DECISION_SENTENCE = "Ask AI cannot advise whether to act on a stock."
 RANKED_FIRST_SENTENCE = "Ask AI cannot pick a single best stock. These are the highest Finwerse scores for {period}."
 RANKED_NONE = " No stock could be listed right now. None passed the checks for stocks that trade a lot and have a current score."
@@ -333,6 +333,10 @@ def build_blocks(workflow: str, ctx: BlockContext, depth: str, ranked_periods: S
         elif kind == "news_list" and first:
             if any(f["tool"] == "news" and f["field"].startswith("headline_") and f.get("symbol") == first for f in ctx.facts):
                 add(B.news_list(ctx, first))
+        elif kind == "probability_card" and first:
+            pc = B.probability_card(ctx, first, stated or PERIODS)
+            if pc[0]["data"]["rows"]:
+                add(pc)
         elif kind == "fact_list" and first:
             fl = B.fact_list_fundamentals(ctx, first)
             if fl[0]["data"]["rows"]:

@@ -13,7 +13,6 @@ from .facts import score_band
 STATUS_WORDS = {"fresh": "current", "stale": "older than usual", "missing": "not available", "under_review": "under review"}
 
 UNAVAILABLE_SENTENCES = {
-    "probability_scores_not_built": "Probability scores are not ready yet.",
     "patterns_not_built": "Chart patterns are not available yet.",
     "sector_data_not_built": "Sector strength is not available yet.",
     "nifty_not_stored": "Finwerse cannot show a market view yet.",
@@ -182,7 +181,7 @@ def score_band_word(value: Any) -> str:
 
 
 RANKED_FIRST_SENTENCE = "Ask AI cannot pick a single best stock. These are the highest Finwerse scores for {period}."
-RANKED_SHORT_FOOTER = "Highest Finwerse scores, not recommendations. A high score shows how the data looks today. It does not predict. Finwerse has no probability scores yet, so today's overall scores are used."
+RANKED_SHORT_FOOTER = "Highest Finwerse scores, not recommendations. A high score shows how the data looks today. It does not predict. The list is ordered by today's overall scores."
 BAND_MEANING = {
     "Red": "a weak reading",
     "Amber": "a mixed reading",
@@ -230,7 +229,7 @@ def education_answer(card: Dict[str, Any]) -> str:
     return "\n\n".join(blocks)
 
 
-FORECAST_SENTENCE = "Ask AI cannot forecast if a price will go up or down. Finwerse has no probability scores yet."
+FORECAST_SENTENCE = "Ask AI cannot forecast if a price will go up or down. The scores card shows what happened in similar past cases."
 BUSY_LINE = "The helper is busy, so this is a short summary."
 _BAND_VERDICT = {"Red": "weak", "Amber": "okayish", "Green": "strong"}
 _PERIOD_ORDER = ("short", "medium", "long")

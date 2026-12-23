@@ -1469,9 +1469,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             if many:
                 notes.append("Several closed trades are given: one short block each, then offer to go deeper on one of them.")
         if state.get("flags", {}).get("asks_forecast"):
-            notes.append("The user asks how likely a price is to rise or fall. Ask AI cannot forecast and Finwerse's probability scores are not available yet: "
-                         "this is said in the first sentence by the system, so do not repeat it and do not say or imply what the price will do. "
-                         "Give the score for the holding period the user stated, with its band, and what the band means today.")
+            notes.append("The user asks how likely a price is to rise or fall. Ask AI cannot forecast: this is said in the first sentence by the system, "
+                         "so do not repeat it and do not say or imply what the price will do. If scores card facts are given (tool probability), "
+                         "say in words what happened in similar past cases for the holding period the user stated: whether the price rose or fell "
+                         "at some point, and how often that reading came true before. Then give the overall score for that period with its band.")
         for g in state.get("gaps", []):
             if g["code"] == "step_limit_reached":
                 notes.append("The agent stopped gathering more data; say the picture may be incomplete.")

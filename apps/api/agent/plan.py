@@ -8,14 +8,14 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from . import config
 
-STOCK_FULL = ("price", "scores", "indicators", "fundamentals", "news", "twitter", "filings")
+STOCK_FULL = ("price", "scores", "probability", "indicators", "fundamentals", "news", "twitter", "filings")
 COMPARE_TOOLS = ("price", "scores", "indicators", "fundamentals")
 STOCK_INTENTS = frozenset({"stock_overview", "decision_question", "price", "pattern", "news", "compare"})
 FAST_INTENTS = frozenset({"price", "news", "pattern", "education", "market"})
 # Intents whose data product does not exist yet: the tool answers `unavailable` (spec/capabilities/ask-ai-chatbot.md section J).
 # Market (Nifty 50 live quote), ranked lists (stored scores) and trade review (Impulse Analyzer) are real tools since Stage 2b.
 UNAVAILABLE_ONLY = {"sector": "sector", "past_performance": "base_rates"}
-OVERVIEW_UNAVAILABLE = ("probability", "patterns", "base_rates")
+OVERVIEW_UNAVAILABLE = ("patterns", "base_rates")
 MAX_COMPARE_STOCKS = 4
 
 

@@ -187,7 +187,14 @@ class Agent:
 
     @staticmethod
     def _done(st: Dict[str, Any], thread_id: str, run_id: str, outcome: Optional[str] = None) -> Dict[str, Any]:
-        dates = sorted(str(f["as_of"])[:10] for f in st.get("facts", []) if f.get("as_of"))
+        # The streamed footer date is the answer's own "Data as of" (answer.answer_as_of: the date of its main data), the same
+        # date the stored message carries. It used to be the OLDEST fact read, so company figures from October made a
+        # same-day answer read "Data as of 31 Oct". Only a turn with no composed answer falls back to the facts.
+        ans = st.get("answer") or {}
+        if ans.get("data_as_of"):
+            dates = [ans["data_as_of"]]
+        else:
+            dates = sorted(str(f["as_of"])[:10] for f in st.get("facts", []) if f.get("as_of"))
         outcome = outcome or st.get("outcome") or "answered"
         pending_id = (st.get("pending") or {}).get("pending_id") if outcome == "asked" else None
         return events.done(run_id, thread_id, assistant_message_id(run_id, "choices" if outcome == "asked" else "answer", pending_id), outcome,

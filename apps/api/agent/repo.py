@@ -90,6 +90,7 @@ class Repository(Protocol):
     def score_on_date(self, symbol: str, day: Any, bucket: str) -> Optional[Dict[str, Any]]: ...
     def candle_range(self, symbol: str, start: Any, end: Any) -> List[Tuple[Any, float, float, float, float, float]]: ...
     def close_on_or_before(self, symbol: str, day: Any, lookback_days: int = ...) -> Optional[Dict[str, Any]]: ...
+    def probability_rows(self, symbol: str) -> Optional[Dict[str, Any]]: ...
 
 
 class SqlRepository:
@@ -391,4 +392,24 @@ class SqlRepository:
                          C.date < ist_midnight_utc(d + timedelta(days=1)), C.date >= ist_midnight_utc(d - timedelta(days=lookback_days)))
                  .order_by(C.date.desc()).limit(1).first())
             return None if r is None else {"close": float(r[1]), "date": ist_date(r[0])}
+        return self._q(run)
+
+    # ------------------------------------------------------------------ the scores card (probability-scores.md rule 62)
+    PROBABILITY_FIELDS = ("timeframe", "horizon_days", "score_rank", "rank_total", "beats_most", "beats_most_avg", "beat_nifty",
+                          "beat_nifty_avg", "mv_conf", "mv_up_pct", "mv_up_came_true", "mv_up_lowest_year", "mv_up_highest_year",
+                          "mv_dn_pct", "mv_dn_came_true", "mv_dn_lowest_year", "mv_dn_highest_year")
+
+    def probability_rows(self, symbol):
+        """The stock's latest stored scores-card rows, one per timeframe, as GET /stocks/{symbol}/probability reads them:
+        {"score_date": date, "rows": [dict]}; None when the daily stage has written none. Read only."""
+        import models
+        from sqlalchemy import func
+        T = models.StockProbabilityDaily
+
+        def run(db):
+            latest = db.query(func.max(T.score_date)).filter(T.stock_symbol == symbol).scalar()
+            if latest is None:
+                return None
+            rows = db.query(T).filter(T.stock_symbol == symbol, T.score_date == latest).all()
+            return {"score_date": latest, "rows": [{f: getattr(r, f) for f in self.PROBABILITY_FIELDS} for r in rows]}
         return self._q(run)

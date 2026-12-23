@@ -29,7 +29,6 @@ INDICATOR_TIMEFRAMES = ("D", "W", "M")
 PORTFOLIO_READ_CONCURRENCY = 8   # holdings read at the same time by tool_portfolio
 
 UNAVAILABLE_REASONS = {
-    "probability": "probability_scores_not_built",
     "patterns": "patterns_not_built",
     "sector": "sector_data_not_built",
     "base_rates": "base_rates_not_built",
@@ -38,6 +37,7 @@ UNAVAILABLE_REASONS = {
 TOOL_LABELS = {
     "price": "Checking the latest price...",
     "scores": "Reading the Finwerse scores...",
+    "probability": "Reading the scores card...",
     "indicators": "Reading the technical indicators...",
     "fundamentals": "Reading the company numbers...",
     "news": "Reading recent news...",
@@ -174,6 +174,52 @@ async def tool_scores(env: ToolEnv, symbol: str, **_: Any) -> ToolResult:
     if under_review:
         status = "under_review"
     return _result("scores", symbol, data, status, as_of, "stock_scores", t0, 3)
+
+
+# ------------------------------------------------------------------------------------ the scores card
+# The stock page's scores card (spec/capabilities/probability-scores.md rule 71 and "Which move row is shown"): ONE move row,
+# chosen by the day's rank (top half: the rise row; bottom half: the fall row), except that a bottom-half stock whose rise
+# row came true at least PROFIT_OVERRIDE_PTS more often than its fall row shows the rise. Must match
+# apps/mobile/src/probability/lines.ts (PROFIT_OVERRIDE_PTS) so the chat and the stock page show the same row.
+PROFIT_OVERRIDE_PTS = 7
+
+
+def move_side(row: Dict[str, Any]) -> Optional[str]:
+    """'rise' or 'fall': which stored move row the scores card shows; None when the row has no move numbers."""
+    if row.get("mv_up_pct") is None or row.get("mv_dn_pct") is None:
+        return None
+    rank, total = row.get("score_rank"), row.get("rank_total")
+    lower_half = rank is not None and total is not None and rank > total / 2
+    up_c, dn_c = row.get("mv_up_came_true"), row.get("mv_dn_came_true")
+    override = up_c is not None and dn_c is not None and up_c - dn_c >= PROFIT_OVERRIDE_PTS
+    return "fall" if (lower_half and not override) else "rise"
+
+
+def card_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    """One stored timeframe row reduced to what the scores card shows (a selection of stored numbers, nothing computed)."""
+    side = move_side(row)
+    pre = "mv_up" if side == "rise" else "mv_dn"
+    out = {"rank": row.get("score_rank"), "total": row.get("rank_total"), "side": side,
+           "beat_most": row.get("beats_most"), "beat_most_avg": row.get("beats_most_avg"),
+           "beat_nifty": row.get("beat_nifty"), "beat_nifty_avg": row.get("beat_nifty_avg")}
+    if side:
+        out.update({"move_pct": row.get(f"{pre}_pct"), "move_conf": row.get("mv_conf") or 60, "came_true": row.get(f"{pre}_came_true"),
+                    "lowest_year": row.get(f"{pre}_lowest_year"), "highest_year": row.get(f"{pre}_highest_year")})
+    return out
+
+
+async def tool_probability(env: ToolEnv, symbol: str, **_: Any) -> ToolResult:
+    """The stock's latest scores-card rows from the daily probability stage (stock_probability_daily). Read only."""
+    t0 = time.perf_counter()
+    got, under_review = await asyncio.gather(_read(env.repo.probability_rows, symbol), _review_status(env, symbol))
+    if not got or not got.get("rows"):
+        return _result("probability", symbol, {}, "missing", None, "stock_probability_daily", t0, 2, reason="no_probability_rows")
+    as_of = ist_date(got["score_date"])
+    rows = {r["timeframe"]: card_row(r) for r in got["rows"] if r.get("timeframe") in HORIZONS}
+    if under_review:
+        return _result("probability", symbol, {}, "under_review", as_of, "stock_probability_daily", t0, 2, reason="under_review")
+    status = freshness_weekdays(env, as_of, config.STALE_SCORES_DAYS)
+    return _result("probability", symbol, {"score_date": as_of, "rows": rows}, status, as_of, "stock_probability_daily", t0, 2)
 
 
 # ------------------------------------------------------------------------------------ indicators
@@ -463,7 +509,7 @@ async def tool_unavailable(env: ToolEnv, kind: str, symbol: Optional[str] = None
 
 ToolFn = Callable[..., Awaitable[ToolResult]]
 TOOLS: Dict[str, ToolFn] = {
-    "price": tool_price, "scores": tool_scores, "indicators": tool_indicators, "fundamentals": tool_fundamentals,
+    "price": tool_price, "scores": tool_scores, "probability": tool_probability, "indicators": tool_indicators, "fundamentals": tool_fundamentals,
     "news": tool_news, "twitter": tool_twitter, "filings": tool_filings,
     "portfolio": tool_portfolio, "portfolio_health": tool_portfolio_health,
     "market": tool_market, "ranked": tool_ranked, "impulse": tool_impulse, "trade_facts": tool_trade_facts,

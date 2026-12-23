@@ -277,7 +277,7 @@ dq = templates.safe_template(facts_for_scores("X", 10, 50, 60), {"X": "Xco"}, []
 check("the decision variant keeps its note and failure line as lines 1 and 2, then adds the verdict", dq.split("\n")[0].startswith("Ask AI cannot advise") and dq.split("\n")[1] == prompts.SAFE_TEMPLATE_INTRO and dq.split("\n")[2].startswith("Xco: mixed readings"))
 fc = templates.safe_template(facts_for_scores("X", 10, 50, 60), {"X": "Xco"}, [], horizon={"buckets": ["medium"], "source": "user_words"}, asks_forecast=True)
 check("a chance question: the fixed 'cannot forecast' sentence first, then the stated period's verdict",
-      fc.split("\n")[0] == templates.FORECAST_SENTENCE and fc.split("\n")[1].startswith("Xco: the Medium period reads okayish (Amber band): 50.") and "probability scores" in fc.split("\n")[0])
+      fc.split("\n")[0] == templates.FORECAST_SENTENCE and fc.split("\n")[1].startswith("Xco: the Medium period reads okayish (Amber band): 50.") and "scores card" in fc.split("\n")[0] and "no probability scores" not in fc)
 busy = templates.safe_template(facts_for_scores("X", 10, 50, 60), {"X": "Xco"}, [], model_busy=True)
 check("a rate-limit failure adds the one busy line; without it the line is absent", templates.BUSY_LINE in busy.split("\n") and templates.BUSY_LINE not in out)
 check("no verdict score, no list of bare numbers: with only a price fact the old first-fact lead is used",

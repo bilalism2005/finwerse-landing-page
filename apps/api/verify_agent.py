@@ -364,7 +364,9 @@ evs, agent, deps, clock = agent_run("u_none", "Tell me about Reliance")
 rec = last_record(deps)
 check("overview: tools in parallel step, answer shape, card-explained, outcome partial (Twitter gap)", rec["intents"] == ["stock_overview"] and {"price", "scores", "indicators", "fundamentals", "news", "filings"} <= {t["tool"] for t in rec["tools_used"]} and events.validate_order(evs) is None)
 check("a score of 0 is shown as 0, never 'no data' (v3: in the score strip, one decimal)", "Long 0.0 weak" in text_of(evs))
-check("done carries run id, thread id, message id, outcome and the oldest as-of", evs[-1].event == "done" and evs[-1].data["data_as_of"] == "2026-11-20" and len(evs[-1].data["run_id"]) == 36)
+# The streamed footer date is the answer's own "Data as of" (the date of its main data: scores, price), not the oldest fact read
+# (company figures dated 2026-11-20 used to make a same-day answer read "Data as of 20 Nov"; owner screenshot 2026-12-23).
+check("done carries run id, thread id, message id, outcome and the answer's main as-of (not the oldest fact's)", evs[-1].event == "done" and evs[-1].data["data_as_of"] == "2026-12-18" and len(evs[-1].data["run_id"]) == 36)
 check("run logs cards version, prompt version and graph version", rec["cards_version"] == deps.cards.version and rec["prompt_version"] == config.PROMPT_VERSION and rec["graph_version"] == config.GRAPH_VERSION)
 
 evs, agent, deps, clock = agent_run("u_none", "should I buy or sell Reliance for 3 months?")
