@@ -41,7 +41,7 @@ export function ProbabilityCard({ symbol, initialTimeframe, tokens }: { symbol: 
   const s = styles(tokens);
   // While the first copy loads, hold the card's place so the screen does not jump when it arrives (owner 2026-12-24: the
   // page seemed to scroll by itself). A stock with no rows at all shows no card.
-  if (!q.data) return q.loading ? <View style={[s.card, s.placeholder]} accessibilityLabel="Loading past cases" /> : null;
+  if (!q.data) return q.loading ? <View style={[s.card, s.placeholder]} accessible accessibilityRole="progressbar" accessibilityLabel="Loading what happened before" /> : null;
   if (!q.data.timeframes.length) return null;
   const row = q.data.timeframes.find((t) => t.timeframe === timeframe);
   const v = row ? visualFor(row, q.data.score_date ? formatAsOf(q.data.score_date) : null) : null;
@@ -108,7 +108,7 @@ function RingTile({ st, s, t }: { st: VisualStat; s: ReturnType<typeof styles>; 
     <View style={s.ringTile} accessible accessibilityLabel={st.a11y}>
       <Ring value={st.value} size={60} stroke={6} color={color} track={t.canvas} textColor={t.textPrimary}
         tick={st.avg} tickColor={t.textSecondary} />
-      <Text style={s.ringHead} numberOfLines={2}>{st.head ?? st.label}</Text>
+      <Text style={s.ringHead}>{st.head ?? st.label}</Text>
       <Text style={s.ringTail}>{st.big ?? `${st.value} of 100`} {st.tail ?? ''}</Text>
     </View>
   );

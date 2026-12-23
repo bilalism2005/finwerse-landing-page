@@ -38,8 +38,8 @@ export function Ring({
         {tickLine}
       </Svg>
       <View style={[StyleSheet.absoluteFill, styles.center]}>
-        <Text style={[styles.num, { color: textColor, fontSize: Math.round(size * 0.3) }]}>{Math.round(v)}</Text>
-        {label ? <Text style={[styles.label, { color: labelColor ?? textColor }]}>{label}</Text> : null}
+        <Text maxFontSizeMultiplier={1.3} style={[styles.num, { color: textColor, fontSize: Math.round(size * 0.3) }]}>{Math.round(v)}</Text>
+        {label ? <Text maxFontSizeMultiplier={1.3} style={[styles.label, { color: labelColor ?? textColor }]}>{label}</Text> : null}
       </View>
     </View>
   );

@@ -187,7 +187,7 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
       c != null ? { cameTrue: c, lowestYear: lo ?? null, highestYear: hi ?? null } : null;
     const sentence = (dir: 'rose' | 'fell', x: number, c: number | null | undefined) =>
       `In ${conf} of 100 similar past cases the price ${dir} at least ${pct(x)} at some point in ${period}.`
-      + (c != null ? ` When the model said this before, it came true ${c} times in 100.` : '');   // no single-year range (owner 2026-12-24)
+      + (c != null ? ` When we showed this before, it was right ${c} of 100 times.` : '');   // no single-year range (owner 2026-12-24)
     stats.push({ key: 'move_up', label: 'Rose at some point', value: conf, valueText: `+${pct(row.mv_up_pct)}`, barPct: (100 * row.mv_up_pct) / scale,
       avg: null, higherIsBetter: true,
       accuracy: acc(row.mv_up_came_true, row.mv_up_lowest_year, row.mv_up_highest_year),
@@ -212,11 +212,11 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
     stats.push({ key: 'touch_up', label: `Rose ${x}+ at some point`, value: row.tup_n, avg: null, higherIsBetter: true,
       accuracy: acc(row.tup_came_true, row.tup_lowest_year, row.tup_highest_year),
       a11y: `In similar past situations the price rose ${x} or more at some point in ${period}, ${row.tup_n} times in 100.`
-        + (row.tup_came_true != null ? ` When the model said this before, it came true ${row.tup_came_true} times in 100.` : '') });
+        + (row.tup_came_true != null ? ` When we showed this before, it was right ${row.tup_came_true} of 100 times.` : '') });
     stats.push({ key: 'touch_dn', label: `Fell ${x}+ at some point`, value: row.tdn_n, avg: null, higherIsBetter: false,
       accuracy: acc(row.tdn_came_true, row.tdn_lowest_year, row.tdn_highest_year),
       a11y: `In similar past situations the price fell ${x} or more at some point in ${period}, ${row.tdn_n} times in 100.`
-        + (row.tdn_came_true != null ? ` When the model said this before, it came true ${row.tdn_came_true} times in 100.` : '') });
+        + (row.tdn_came_true != null ? ` When we showed this before, it was right ${row.tdn_came_true} of 100 times.` : '') });
   } else if (row.dir_n != null && row.dir_shown) {
     const up = row.dir_shown === 'up';
     const label = up ? 'Went up' : 'Went down';
@@ -224,7 +224,7 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
       ? { cameTrue: row.dir_came_true, lowestYear: row.dir_lowest_year ?? null, highestYear: row.dir_highest_year ?? null } : null;
     stats.push({ key: 'updown', label, value: row.dir_n, avg: null, higherIsBetter: up, accuracy: acc,
       a11y: `In similar past situations it ${up ? 'went up' : 'went down'} ${row.dir_n} times in 100 over ${period}.`
-        + (acc ? ` When the model said this before, it came true ${acc.cameTrue} times in 100.` : '') });
+        + (acc ? ` When we showed this before, it was right ${acc.cameTrue} of 100 times.` : '') });
   } else if (row.went_up != null) {
     const up = row.went_up >= 50;
     const value = up ? row.went_up : 100 - row.went_up;
@@ -239,10 +239,10 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
     const ref = avgN ?? 50;
     if (n >= ref) {
       return { key, label: better, value: n, avg: avgN ?? null, higherIsBetter: true,
-        a11y: `${sayBetter} ${n} times in 100 similar past cases${avgN != null ? `; average stock ${avgN}` : ''}.` };
+        a11y: `${sayBetter} ${n} of 100 times in similar past cases${avgN != null ? `; usual stock ${avgN}` : ''}.` };
     }
     return { key, label: worse, value: 100 - n, avg: avgN != null ? 100 - avgN : null, higherIsBetter: false,
-      a11y: `${sayWorse} ${100 - n} times in 100 similar past cases${avgN != null ? `; average stock ${100 - avgN}` : ''}.` };
+      a11y: `${sayWorse} ${100 - n} of 100 times in similar past cases${avgN != null ? `; usual stock ${100 - avgN}` : ''}.` };
   };
   stats.push(side(row.beats_most, row.beats_most_avg, 'Beat most stocks', 'Did worse than most stocks',
     'Did better than most stocks', 'Did worse than most stocks', 'most'));

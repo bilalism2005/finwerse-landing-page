@@ -424,7 +424,7 @@ function createStyles(tokens: ThemeTokens) {
     },
     pillarRowDivider: {
       borderBottomWidth: 1,
-      borderBottomColor: tokens.dividerSubtle,
+      borderBottomColor: tokens.dividerStrong,   // inside the elevated card the subtle divider was 1.08:1 (design review 2026-12-24)
     },
     pillarRowTop: {
       flexDirection: 'row',
@@ -449,7 +449,7 @@ function createStyles(tokens: ThemeTokens) {
     pillarBarTrack: {
       height: 3,
       borderRadius: 2,
-      backgroundColor: tokens.dividerSubtle,
+      backgroundColor: tokens.canvas,            // track visible on the elevated card
       overflow: 'hidden',
       marginTop: 12,
     },
