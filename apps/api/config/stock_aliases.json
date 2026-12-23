@@ -19,8 +19,24 @@
     "firstcry": "FIRSTCRY",
     "mamaearth": "HONASA",
     "tata motors": [
-      {"symbol": "TMPV", "priority": 1},
-      {"symbol": "TMCV", "priority": 0}
-    ]
+      {
+        "symbol": "TMPV",
+        "priority": 1
+      },
+      {
+        "symbol": "TMCV",
+        "priority": 0
+      }
+    ],
+    "vi": "IDEA",
+    "vodafone": "IDEA",
+    "vodafone idea": "IDEA",
+    "airtel": "BHARTIARTL",
+    "l&t": "LT",
+    "larsen": "LT",
+    "m&m": "M&M",
+    "mahindra": "M&M",
+    "icici": "ICICIBANK",
+    "kotak": "KOTAKBANK"
   }
 }

@@ -1400,6 +1400,36 @@ _eO = run(collect(_agB, user_id="u_none", message="What about the other probabil
 check("'What about the other probability scores': the full card with the vs most stocks and vs Nifty 50 rows",
       "Better than most stocks 56 in 100" in text_of(_eO) and "Beat the Nifty 50 47 in 100" in text_of(_eO))
 
+from agent import blocks as B  # noqa: E402
+print("--- nicknames and short-ticker typos (owner 2026-12-23: 'VI', 'half')")
+from agent.resolver import EntityResolver as _ER, index_from_rows as _ifr  # noqa: E402
+_rows = [("HAL", "Hindustan Aeronautics Limited", None, 1), ("QGOLDHALF", "Quantum Gold Fund Half", None, 3),
+         ("IDEA", "Vodafone Idea Limited", '["vi","vodafone"]', 1)] + [(f"VI{c}X", f"Vi{c} Company Limited", None, 2) for c in "ABCDEFGHIJKL"]
+_r = _ER(_ifr(_rows))
+_vi, _hf = _r.resolve_phrase("VI"), _r.resolve_phrase("half")
+check("'VI' (an exact alias) resolves to Vodafone Idea even with a dozen tickers starting with VI",
+      _vi.kind == "clear" and _vi.chosen.symbol == "IDEA")
+check("'half' is a 'Do you mean HAL?' (one letter from a short ticker), ahead of a fund that only contains the word",
+      _hf.kind == "confirm" and _hf.candidates[0].symbol == "HAL")
+_agH, _dpH, _ = make_agent(extra_rows=[("HAL", "Hindustan Aeronautics Limited", None, 1)],
+                           router_models=[ScriptedModel("fake-router", _empty_router_for({"Tell me about half"}))])
+_eH = run(collect(_agH, user_id="u_none", message="Tell me about half", thread_id="hf", client_message_id="hf1"))
+_ch = [e for e in _eH if e.event in ("choices", "confirm")]
+check("'Tell me about half' (router: nothing) asks 'Do you mean Hindustan Aeronautics Limited?' instead of the general help text",
+      "What would you like to know" not in text_of(_eH) and bool(_ch) and "Hindustan Aeronautics" in str(_ch[0].data))
+
+print("--- company numbers: the report date once, placeholders hidden (design review 2026-12-23)")
+_ff = lambda fld, v, d="2026-11-30": {"id": f"fundamentals.X.{fld}", "tool": "fundamentals", "field": fld, "value": v, "as_of": d, "source": "t", "status": "fresh",  # noqa: E731
+                                     "label": fld, "unit": "", "symbol": "X", "qualifier": None, "display": str(v), "external": False}
+_ctxF = B.BlockContext(facts=[_ff("pe_ratio", 12.5), _ff("roe", 0), _ff("roce", 14.0), _ff("debt_to_equity", 99), _ff("eps", 3.2, "2026-09-30")],
+                       stocks=[{"symbol": "X", "name": "X Ltd"}], periods=[])
+_fb, _ft = B.fact_list_fundamentals(_ctxF, "X")
+B.seal(_fb, _ft)
+_lab = [r["label"] for r in _fb["data"]["rows"]]
+check("the report date is in the caption once; only a different date shows on its row; ROE 0 and debt to equity 99 are not shown",
+      "30 Nov 2026" in _fb["caption"] and [r["as_of"] for r in _fb["data"]["rows"]].count(None) == len(_lab) - 1
+      and "ROE" not in _lab and "Debt to equity" not in _lab and "PE ratio" in _lab and not B.trace_mismatches(_fb, _ft.entries, {f["id"]: f for f in _ctxF.facts}))
+
 print()
 if failures:
     print(f"{len(failures)} FAILED:")

@@ -373,6 +373,15 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             elif not any(c.exact for c in ([m.chosen] if m.chosen else m.candidates)):
                 continue
             mentions.append(m)
+        if not rr.intents and not mentions and not unresolved:
+            # "Tell me about half": the router model named no stock and no intent, so the user got the general help text. The words after
+            # "tell me about" / "about" / "analyse" / "how is" are looked up; a close stock becomes a "Do you mean ...?" (owner 2026-12-23).
+            mt = re.match(r"^\s*(?:tell\s+me\s+about|what\s+about|about|analy[sz]e|how\s+is|show\s+me)\s+([A-Za-z&.\- ]{2,40}?)[\s?.!]*$", message, re.I)
+            if mt:
+                mm = resolver.resolve_phrase(mt.group(1).strip())
+                if mm.kind != "none":
+                    mentions = [mm]
+                    rr.intents = ["stock_overview"]
         solid = [m for m in mentions if m.kind in ("clear", "choices")]
         my_or_that = rr.uses_my_stock or rr.uses_that_stock
         if solid:
@@ -1761,9 +1770,16 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         flags = state.get("flags", {})
         if flags.get("non_english"):
             after_first.append(templates.NON_ENGLISH)
+        leading: List[str] = []
         for s in state.get("entities", {}).get("stocks", []):
-            if s.get("assumed"):
-                closing.append(f"Assuming you mean {s['name']}.")
+            # Design review 2026-12-23 (M3): an assumed match is said FIRST, so a wrong guess is seen before the numbers; and not at all
+            # when the answer's first line already starts with that company's name (every stock answer now does).
+            # Kept when the typed words are not visibly part of the name (a renamed company "zomato" -> Eternal, a typo, a nickname).
+            typed = re.sub(r"[^a-z0-9]", "", (s.get("phrase") or "").lower())
+            shown = re.sub(r"[^a-z0-9]", "", (s.get("name") or "").lower())
+            obvious = bool(typed) and typed in shown and text.lstrip().startswith(s["name"])
+            if s.get("assumed") and not obvious:
+                leading.append(f"Assuming you mean {s['name']}.")
         if flags.get("guarantee") and not skip_guarantee and state.get("route_kind") == "stock":
             after_first.append(templates.GUARANTEE)
         if flags.get("criteria_note") and state.get("route_kind") == "stock":
@@ -1771,7 +1787,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         if flags.get("beyond_12_months") and state.get("route_kind") == "stock":
             after_first.append(templates.BEYOND_12_MONTHS)
         if not after_first and not closing:
-            return text
+            return ("\n\n".join([" ".join(leading), text]) if leading else text)
         body = text.strip("\n")
         for sep in ("\n\n", "\n"):
             first, found, rest = body.partition(sep)
@@ -1784,6 +1800,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             blocks.append(rest.strip("\n"))
         if closing:
             blocks.append(" ".join(closing))
+        if leading:
+            blocks.insert(0, " ".join(leading))
         return "\n\n".join(blocks)
 
     # ============================================================ assemble

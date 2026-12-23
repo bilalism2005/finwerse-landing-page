@@ -205,6 +205,19 @@ def _word_start_match(form: str, q: str) -> bool:
             return True
 
 
+def _one_edit(a: str, b: str) -> bool:
+    """True when a and b differ by exactly one inserted, deleted or changed letter."""
+    if abs(len(a) - len(b)) > 1 or a == b:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) == 1
+    s_, l_ = (a, b) if len(a) < len(b) else (b, a)
+    for i in range(len(l_)):
+        if l_[:i] + l_[i + 1:] == s_:
+            return True
+    return False
+
+
 @dataclass
 class Match:
     symbol: str
@@ -335,6 +348,11 @@ def search(index: PreparedIndex, query: str, fuzzy_when_exact: bool = True, max_
             if m:
                 scored.append(m)
     scored.sort(key=_sort_key)
+    # An exact ticker / name / alias hit is never cut by the result limit (owner 2026-12-23: "VI" is Vodafone Idea's exact alias, but a
+    # dozen tickers starting with VI filled the list first, so the chat offered Vedanta Iron and Steel and others instead).
+    exact_hits = [s_ for s_ in scored if s_.exact]
+    if exact_hits and not all(s_ in scored[:MAX_RESULTS] for s_ in exact_hits):
+        scored = exact_hits + [s_ for s_ in scored if not s_.exact]
     return [Match(s.item.symbol, s.item.name, s.item.tier, s.item.priority, s.match_tier, s.distance, s.via,
                   s.alias if s.via == "alias" else None, s.exact) for s in scored[:MAX_RESULTS]]
 
@@ -468,6 +486,18 @@ class EntityResolver:
             # even when the router lists it as a mention: the user is asked "Do you mean ...?".
             mention.kind = "confirm"
             mention.confidence = "confirm"
+        # A short typed word one letter away from a short ticker with the same first letter ("half" for HAL) is offered first, before
+        # funds that only contain the word ("QGOLDHALF"). Never taken silently: it stays a "Do you mean ...?" (owner 2026-12-23).
+        if mention.kind in ("confirm", "none") and " " not in phrase.strip() and 3 <= len(q) <= 6:
+            near = [it for it in self.index.items if 2 <= len(it.ticker_compact) <= 6 and it.ticker_compact[0] == q[0]
+                    and it.ticker_compact != q and _one_edit(it.ticker_compact, q)]
+            if near:
+                near.sort(key=lambda it: (-it.priority, it.tier, it.ticker_compact))
+                cands = [Match(it.symbol, it.name, it.tier, it.priority, 7, 1, "ticker") for it in near[:3]]
+                mention.kind, mention.confidence, mention.assumed = "confirm", "confirm", True
+                mention.candidates = cands
+                mention.chosen = cands[0]
+                return mention
         if mention.kind == "confirm":
             top = matches[0]
             if top.match_tier == 7:

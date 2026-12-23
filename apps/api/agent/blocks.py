@@ -796,17 +796,27 @@ def fact_list_fundamentals(ctx: BlockContext, symbol: str) -> Tuple[Dict[str, An
         f = ctx.ix.get("fundamentals", fld, symbol)
         if f is None or f.get("value") is None or f["status"] == "missing":
             continue
-        if fld in ("pe_ratio", "market_cap", "sales", "eps") and is_num(f.get("value")) and float(f["value"]) == 0:
-            continue          # a stored 0 here means "not reported" (HLEGLAS showed PE 0, market cap Rs 0): not shown as a figure
+        v = float(f["value"]) if is_num(f.get("value")) else None
+        if v is not None and v == 0 and fld != "debt_to_equity":
+            continue          # a stored 0 means "not reported" (PE 0 for 1,116 of 2,440 stocks, ROE 0 for 746): never shown as a figure
+        if fld == "debt_to_equity" and v is not None and v >= 99:
+            continue          # 99 is a placeholder (35 stocks, nothing real near it): not shown
         k = len(rows)
         rows.append({"label": label, "value_text": f["display"], "as_of": str(f.get("as_of") or "")[:10] or None, "meaning": None})
         used.append(f)
         tr.add(["rows", k, "value_text"], f, "display")
         tr.add(["rows", k, "as_of"], f, "date_as_of")
+    # Design review 2026-12-23 (M1): the report date once, in the caption; a row shows its own date only when it differs.
+    dates = [r["as_of"] for r in rows if r["as_of"]]
+    common = max(set(dates), key=dates.count) if dates else None
+    for k, r in enumerate(rows):
+        if r["as_of"] == common:
+            r["as_of"] = None
+            tr.entries = [e for e in tr.entries if e["path"] != ["rows", k, "as_of"]]
     data = {"rows": rows}
-    caption = "From the last company report."
+    caption = f"From the last company report ({fmt_date(common)})." if common else "From the last company report."
     lines = [f"{r['label']}: {r['value_text']}" + (f" (as of {fmt_date(r['as_of'])})" if r["as_of"] else "") for r in rows]
-    text = f"Company numbers for {ctx.name(symbol)}:\n" + "\n".join(lines)
+    text = f"Company numbers for {ctx.name(symbol)}" + (f" (as of {fmt_date(common)})" if common else "") + ":\n" + "\n".join(lines)
     a11y = f"Company numbers for {ctx.name(symbol)}. " + " ".join(lines)
     return _envelope("fact_list", f"{ctx.name(symbol)} company numbers", caption, used, data, text, a11y), tr
 

@@ -503,13 +503,13 @@ def build_chips(workflow: str, ctx: BlockContext, blocks: Sequence[Dict[str, Any
     if workflow in DEEPABLE and depth != "deep":
         add("deeper", "Deeper analysis", "deeper", depth="deep")
     if workflow in ("stock_overview", "stock_decision", "my_stock", "compare_stocks") and explain_card:
-        add("explain_term", f"What does {explain_card[1]} mean?", "explain_term", workflow="education", intents=["education"], topic=explain_card[1], card_id=explain_card[0])
+        add("explain_term", f"What is {explain_card[1].lower()}?", "explain_term", workflow="education", intents=["education"], topic=explain_card[1], card_id=explain_card[0])
     if workflow in ("stock_overview", "stock_decision", "price_check") and first and can_alert:
-        add("alert", f"Set an alert on {first}", "alert", action="create_alert", symbol=first)
+        add("alert", "Set alert", "alert", action="create_alert", symbol=first)
     if workflow in ("stock_overview", "stock_decision") and first:
-        add("compare", "Compare with another stock", "compare", workflow="compare_stocks", intents=["compare"], symbols=[first], periods=None)
+        add("compare", "Compare", "compare", workflow="compare_stocks", intents=["compare"], symbols=[first], periods=None)
     if workflow == "my_stock" and first:
-        add("next_look", f"Deeper look at {first}", "next", workflow="stock_overview", intents=["stock_overview"], symbols=[first], depth="deep")
+        add("next_look", f"Look at {first}", "next", workflow="stock_overview", intents=["stock_overview"], symbols=[first], depth="deep")
     if workflow == "stock_news" and first:
         add("next_scores", f"Scores for {first}", "next", workflow="stock_overview", intents=["stock_overview"], symbols=[first], periods=None)
     if workflow == "market_view":
@@ -525,7 +525,7 @@ def build_chips(workflow: str, ctx: BlockContext, blocks: Sequence[Dict[str, Any
                 symbols=order[:DETAIL_PAGE], periods=[dp], ranked_detail={"period": dp, "order": order, "page": 0})
         top = [r for pb in (rb["data"]["periods"] if rb else []) for r in pb["rows"]]
         if top:
-            add("next_look", f"Deeper look at {top[0]['symbol']}", "next", workflow="stock_overview", intents=["stock_overview"], symbols=[top[0]["symbol"]], depth="deep", periods=None)
+            add("next_look", f"Look at {top[0]['symbol']}", "next", workflow="stock_overview", intents=["stock_overview"], symbols=[top[0]["symbol"]], depth="deep", periods=None)
         if len(ranked_periods) == 1:
             add("next_periods", "Show the other periods", "next", workflow="ranked_picks", intents=["ranked_list"], symbols=[], periods=[p for p in PERIODS if p not in ranked_periods])
         if len(top) >= 2:

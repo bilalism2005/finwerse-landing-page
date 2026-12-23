@@ -391,7 +391,7 @@ evs = turn(agent, "u_none", "Tell me about TCS", "c1")
 chips = ev(evs, "chips")[0].data["chips"]
 rec = deps.persister.records[-1]
 check("overview chips in order: Deeper analysis, What does <top term> mean?, Compare with another stock; at most four; 'Add to watchlist' absent",
-      [c["id"] for c in chips][:2] == ["deeper", "explain_term"] and len(chips) <= 4 and chips[0]["label"] == "Deeper analysis" and chips[1]["label"] == "What does Technical score mean?"
+      [c["id"] for c in chips][:2] == ["deeper", "explain_term"] and len(chips) <= 4 and chips[0]["label"] == "Deeper analysis" and chips[1]["label"] == "What is technical score?"
       and not any("watchlist" in c["label"].lower() for c in chips) and [c["id"] for c in chips] == ["deeper", "explain_term", "compare"])
 intents = rec["payload"]["chip_intents"]
 agent2, deps2, _ = make_agent()
@@ -409,7 +409,7 @@ cmp_ = turn(make_agent()[0], "u_none", "Compare with another stock", "c4", chip_
 check("the compare chip keeps the stock and asks for the second as a question card", [e.event for e in cmp_ if e.event in ("choices", "blocks", "chips")] == ["choices"] and "compare" in cmp_[-2].data.get("prompt", "").lower())
 rk = turn(make_agent()[0], "u_none", "best stocks for the long run", "c5")
 rk_chips = ev(rk, "chips")[0].data["chips"]
-check("ranked chips: Top two in detail (the stated period), Deeper look at <first>, Show the other periods (a period was stated), Compare the top two", [c["label"] for c in rk_chips] == ["Top two in detail (Long)", "Deeper look at GOLDETF", "Show the other periods", "Compare the top two"])
+check("ranked chips (short labels, design review 2026-12-23): Top two in detail (the stated period), Look at <first>, Show the other periods (a period was stated), Compare the top two", [c["label"] for c in rk_chips] == ["Top two in detail (Long)", "Look at GOLDETF", "Show the other periods", "Compare the top two"])
 trc = turn(make_agent()[0], "u_loss", "review my trades", "c6")
 check("trade review chips: Analyse another trade; no Deeper analysis", [c["label"] for c in ev(trc, "chips")[0].data["chips"]] == ["Analyse another trade"])
 check("no chips and no blocks on a question card, a fixed message or an out-of-scope message", all(not ev(turn(make_agent()[0], "u_none", q, "z" + str(i)), "chips") for i, q in enumerate(("what is the weather", "tell me about crypto futures", "hello"))))
@@ -476,7 +476,7 @@ for q_, bv_ in (("news on reliance", 1), ("Tell me about Reliance", 1)):
 e_ = turn(make_agent()[0], "u_none", "news on reliance", "hl9")
 check("the headline is only inside the news block, verbatim, with its source label", hl in blocks_of(e_)[0]["data"]["items"][0]["headline"] and blocks_of(e_)[0]["data"]["items"][0]["source"] in ("stored news", "live news"))
 cmp2 = ev(turn(make_agent()[0], "u_none", "compare tcs and infosys", "cmpc"), "chips")[0].data["chips"]
-check("compare keeps its 'What does <term> mean?' chip", [c["id"] for c in cmp2] == ["deeper", "explain_term"] and cmp2[1]["label"] == "What does Overall score mean?")
+check("compare keeps its 'What does <term> mean?' chip", [c["id"] for c in cmp2] == ["deeper", "explain_term"] and cmp2[1]["label"] == "What is overall score?")
 
 # ============================================================================ round 2: band on the shown value, tamper-proof blocks, no numbers in prose
 print("--- F1: the band is read on the one-decimal value that is shown")
