@@ -276,6 +276,39 @@ Expected total, from sending to the full answer on screen (estimates to be measu
 
 **Key rule: numbers are never remembered.** Any number or date in an answer is fetched again for that turn (or taken from a cache with its as-of time), never reused from earlier turns, the summary or entity memory. Thread deletion removes messages, summary, entity memory and checkpoints, and nulls the text in `chat_runs` for that thread.
 
+### 11.1 Conversation state (PROPOSED 2026-12-23, awaiting owner approval; not built)
+
+**Problem.** The chat's memory is three separate pieces (the message window, `entity_memory` with the last stock, the rolling summary
+after 12 turns), and each decision reads a different one. What the user narrowed in one turn (the period, the rise or fall side, what
+the last answer showed) is lost on the next. Real failures from the query log: "Tell me about the fall scores" after a stock answer
+(fixed by rule 10t); "for 6 months?" or "what about Infosys" cannot carry the period or the side over.
+
+**Design.** One small record per thread, `chat_threads.entity_memory` extended to a `state` object (same JSONB column, no migration),
+written by `persist` after every answer and read at the start of the next turn:
+
+| Field | Example | Set when | Cleared when |
+|---|---|---|---|
+| `stocks` | ["HAL", "TCS"] (newest first, at most 3) | a stock is answered about | a new chat; idle past `ENTITY_MEMORY_IDLE_HOURS` |
+| `period` | "long" | the user names a period ("6 months") | the user names another period, or a new stock with "for all periods" |
+| `side` | "fall" | the user asks about only rises or falls | the user asks about the other side, or a general question |
+| `wants` | ["card"] | the last answer was for something specific | the next answer |
+| `last_workflow` | "stock_overview" | every answer | the next answer |
+| `open_question` | the pending "Do you mean HAL?" | a question card is shown | it is answered or expires |
+
+**Rules.**
+1. Anything the user says in the new message wins: a named stock, period or side replaces the stored one.
+2. The router model sees the state as one line ("In focus: HAL; period Long; side fall") with the instruction that a message naming
+   none of these continues them; the code safety net (rule 10t) fills a missing stock, period or side from the state when the model misses.
+3. A follow-up that changes only one thing keeps the rest: "for 6 months?" keeps the stock and side; "and Infosys?" keeps the period
+   and side; "compare with TCS" compares the stock in focus with TCS for the period in use.
+4. Numbers are never stored in the state (key rule above): only symbols, the period, the side and labels.
+5. Deleting a thread deletes its state; nothing leaves the thread.
+
+**Tests.** The owner's real multi-turn conversations from the query log become fixed tests: HAL -> "fall scores" -> "for 6 months?" ->
+"compare with TCS" -> "and Infosys?" must give HAL fall rows, then HAL Long fall, then HAL vs TCS Long, then Infosys Long fall.
+
+**Cost.** About one day after approval (state read / write in `load_context` and `persist`, the router line, the safety-net rules, tests).
+
 ## 12. Concurrency, identity and observability
 
 - **Run isolation:** one graph run per `thread_id` at a time; a second request on a thread that is mid-run is rejected with `409 thread_busy` (a paused thread is not mid-run). Different threads and users do not interact.
