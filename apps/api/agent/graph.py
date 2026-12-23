@@ -261,6 +261,11 @@ def _mention_to_dict(m: Mention) -> Dict[str, Any]:
     }
 
 
+def _plain_state(v: Any) -> Any:
+    from .tools import _plain
+    return _plain(v)
+
+
 def _stock_entry(resolver: EntityResolver, symbol: str, how: str, phrase: str = "", assumed: bool = False, confidence: str = "high") -> Dict[str, Any]:
     return {"symbol": symbol, "name": resolver.display(symbol), "how": how, "phrase": phrase, "assumed": assumed, "confidence": confidence}
 
@@ -281,7 +286,9 @@ def traced(name: str):
         async def wrapper(state: AgentState) -> Dict[str, Any]:
             t0 = time.perf_counter()
             out = await fn(state)
-            out = dict(out or {})
+            # Plain Python values only before LangGraph saves the state (numpy numbers from the price adjustment failed the turn: "Type is
+            # not msgpack serializable: numpy.float64", found 2026-12-23 on HAL / GLENMARK detail pages).
+            out = _plain_state(dict(out or {}))
             out["trace"] = list(out.get("trace", state.get("trace", []))) + [{"node": name, "ms": round((time.perf_counter() - t0) * 1000, 2)}]
             return out
         wrapper.__name__ = name
@@ -412,7 +419,9 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         flags = {"guarantee": rr.guarantee, "asks_to_act": asks_to_act, "non_english": rr.non_english, "unresolved_phrases": unresolved,
                  "beyond_12_months": bool(horizon and horizon.beyond_12_months), "topic": rr.topic,
                  "asks_forecast": bool(rr.asks_forecast) and router_mod.forecast_cue(message) and not discovery and not criteria, "router_source": rr.source,
-                 "router_unavailable": rr.unavailable_reason, "card_side": router_mod.card_side(message)}
+                 "router_unavailable": rr.unavailable_reason, "card_side": router_mod.card_side(message),
+                 # what this stock question asks for (owner 2026-12-23): the model's reading, else the words; empty = a general question
+                 "wants": list(rr.wants) or router_mod.wants_from_words(message)}
         if discovery and rr.criteria_text.strip() and router_mod.parse_horizon(rr.criteria_text, []) is None:       # 'short term' is a period, not a filter
             flags["criteria_note"] = templates.criteria_sentence(rr.criteria_text)        # M1: the picks are shown, and the extra wish is named as not filterable
         # D8 (rule 21e): the router MODEL judged this a past-tense trade statement; code reads its details and decides what happens next.
@@ -463,6 +472,13 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 "models_used": list(state.get("models_used", [])) + ([{"role": "router", "model": rr.model, "source": rr.source}])}
 
 
+    def _ranked_detail(raw: Any) -> Optional[Dict[str, Any]]:
+        """The stored "in detail" page of a highest-scores list (a server-stored chip intent): period, the list's order, the page."""
+        if not isinstance(raw, dict) or raw.get("period") not in ("short", "medium", "long"):
+            return None
+        order = [s for s in (raw.get("order") or []) if isinstance(s, str)][:20]
+        return {"period": raw["period"], "order": order, "page": max(0, int(raw.get("page") or 0))} if order else None
+
     def _chip_route(state: AgentState, chip: Dict[str, Any], resolver: EntityResolver) -> Dict[str, Any]:
         """A tapped chip (spec/agent.md 15.5): the stored intent, loaded by the SERVER from the caller's own message, is the route. No router model
         runs and no client text is used; the message is only the chip's label, shown as the user's side of the thread."""
@@ -488,7 +504,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             extra = {"trade_ctx": {"origin": "chip", "symbol": None, "trade_ids": trade_ids, "details": {}}, "trade_choice": "analyse"}
         flags = {"guarantee": False, "asks_to_act": wf in ("stock_decision", "my_stock"), "non_english": False, "unresolved_phrases": [], "beyond_12_months": False,
                  "topic": chip.get("topic") or "", "asks_forecast": False, "router_source": "chip", "router_unavailable": "",
-                 "compare_with": syms[0] if intents == ["compare"] and syms else None}
+                 "compare_with": syms[0] if intents == ["compare"] and syms else None,
+                 "ranked_detail": _ranked_detail(chip.get("ranked_detail"))}
         return {"router": {"source": "chip", "uses_my_stock": bool(chip.get("uses_my_stock")), "uses_that_stock": False}, "mentions": mentions, "intents": intents,
                 "route_kind": kind, "fixed": fixed, "horizon": horizon, "flags": flags, "trade_ctx": None, "action_prefill": prefill, "depth": depth, **extra,
                 "models_used": list(state.get("models_used", [])) + [{"role": "router", "model": None, "source": "chip"}]}
@@ -1140,6 +1157,16 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             if i in visible:
                 _emit(events.tool_status(step_no, _label(steps[i], resolver), "failed" if res.status == "error" else "done"))
         ordered = [results[i].to_dict() for i in range(len(steps))]
+        # Owner 2026-12-23: a highest-scores list shows each listed stock's scores-card move next to its score, so those stocks' stored
+        # scores-card rows are read too (read only, in parallel, at most RANKED_PROB_MAX stocks).
+        have = {r["symbol"] for r in ordered if r["tool"] == "probability"}
+        listed = list(dict.fromkeys(row["symbol"] for r in ordered if r["tool"] == "ranked" for rows in (r["data"].get("lists") or {}).values() for row in rows))
+        extra = [s_ for s_ in listed if s_ not in have][:config.RANKED_PROB_MAX]
+        if extra:
+            from .tools import tool_probability
+            got = await asyncio.gather(*(asyncio.wait_for(tool_probability(deps.tool_env, s_), STEP_TIMEOUT_SECONDS) for s_ in extra), return_exceptions=True)
+            # only rows that exist are added: a listed stock with none (or under review) simply shows no move, and adds no limits line
+            ordered += [g.to_dict() for g in got if not isinstance(g, BaseException) and g.status in ("fresh", "stale")]
         budget = dict(state.get("budget", {}))
         budget["db_reads"] = budget.get("db_reads", 0) + sum(r["cost"].get("db_reads", 0) for r in ordered)
         budget["external_calls"] = budget.get("external_calls", 0) + sum(r["cost"].get("external_calls", 0) for r in ordered)
@@ -1246,13 +1273,17 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             return {}
         flags = state.get("flags", {})
         wf = answer_mod.pick_workflow(_effective_intents(state), bool(flags.get("asks_to_act")), bool(state.get("router", {}).get("uses_my_stock")))
+        if flags.get("ranked_detail") and wf is not None:
+            wf = "ranked_detail"
         if wf is None:
             return {}
         resolver = await deps.resolver.get()
         ctx = _block_ctx(state, resolver)
         depth = state.get("depth", "default") if wf in answer_mod.DEEPABLE else "default"
         ctx.depth = depth
-        built = answer_mod.build_blocks(wf, ctx, depth, _ranked_periods(state))
+        fl = state.get("flags") or {}
+        built = answer_mod.build_blocks(wf, ctx, depth, _ranked_periods(state), wants=fl.get("wants") or [],
+                                        forecast=bool(fl.get("asks_forecast") or fl.get("card_side")))
         blocks = answer_mod.limit_blocks(built.blocks, depth, wf)
         missing = list(state.get("missing_cards", []))
         for m in built.missing_cards:
@@ -1340,8 +1371,6 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         gaps = list(state.get("gaps", []))
         if any(e.get("tool") == "price" and e.get("final") != "recovered" for e in state.get("fallbacks_used", [])):
             gaps.append(gap("price_live_failed", "price"))             # the last stored price is shown: say so (the answer still carries its date)
-        if wf == "ranked_picks":
-            gaps.append(gap("ranked_footer", "ranked"))
         if wf == "market_view" and not any(g["code"] == "nifty_history_not_stored" for g in gaps):
             gaps.append(gap("nifty_history_not_stored", "market"))
         limits = answer_mod.limits_text(gaps, kept, dropped, busy, templates.unavailable_sentence, templates.GAP_SENTENCES)
@@ -1361,7 +1390,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                         break
             if explain:
                 break
-        chips = answer_mod.build_chips(wf, ctx, kept, depth, [i for i in state.get("intents", [])], _ranked_periods(state), explain, can_alert=deps.actions is not None)
+        chips = answer_mod.build_chips(wf, ctx, kept, depth, [i for i in state.get("intents", [])], _ranked_periods(state), explain, can_alert=deps.actions is not None,
+                                       ranked_ctx=(state.get("flags") or {}).get("ranked_detail"))
         as_of = answer_mod.answer_as_of(kept)
         # A decision answer that already opens with "Ask AI cannot advise whether to act on a stock." does not repeat it as the generic line (owner, 2026-12-21).
         # Owner 2026-12-23 (answers readable in 3-5 seconds): no not-advice line on top and no "What this means" section; the

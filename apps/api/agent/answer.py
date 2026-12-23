@@ -55,7 +55,7 @@ BUSY_LINE = "The helper is busy, so this is a short summary."
 WORKFLOWS: Dict[str, Dict[str, Any]] = {
     "stock_overview":   {"advice": False, "blocks": ("score_strip", "probability_card", "driver_list", "price_card"),
                          "deep": ("score_strip", "probability_card", "driver_list_all", "price_card", "fact_list", "news_list")},
-    "stock_decision":   {"advice": True, "blocks": ("score_strip", "probability_card", "driver_list"),
+    "stock_decision":   {"advice": True, "blocks": ("score_strip", "probability_card"),
                          "deep": ("score_strip", "probability_card", "driver_list_all", "price_card", "fact_list", "news_list")},
     "my_stock":         {"advice": True, "blocks": ("holdings_list", "score_strip", "probability_card", "driver_list"),
                          "deep": ("holdings_list", "score_strip", "probability_card", "driver_list_all", "price_card", "fact_list", "news_list")},
@@ -66,9 +66,12 @@ WORKFLOWS: Dict[str, Dict[str, Any]] = {
     "compare_stocks":   {"advice": True, "blocks": ("compare_grid", "score_strip"), "deep": ("compare_grid_all", "score_strip")},
     "portfolio_review": {"advice": True, "blocks": ("portfolio_strip", "holdings_list"), "deep": ("portfolio_strip", "holdings_list")},
     "trade_review":     {"advice": False, "blocks": ("trade_card",), "deep": ("trade_card",)},
+    # "Deeper analysis" on a highest-scores list (owner 2026-12-23): two stocks of the list in full, then "Next 2".
+    "ranked_detail":    {"advice": False, "blocks": ("ranked_detail",), "deep": ("ranked_detail",)},
     "pattern_check":    {"advice": False, "blocks": (), "deep": ()},
 }
-DEEPABLE = {"stock_overview", "stock_decision", "my_stock", "price_check", "stock_news", "ranked_picks", "compare_stocks", "portfolio_review"}
+DEEPABLE = {"stock_overview", "stock_decision", "my_stock", "price_check", "stock_news", "compare_stocks", "portfolio_review"}
+DETAIL_PAGE = 2              # stocks per "in detail" page of a highest-scores list
 
 
 def pick_workflow(intents: Sequence[str], asks_to_act: bool = False, uses_my_stock: bool = False) -> Optional[str]:
@@ -168,6 +171,10 @@ def code_summary(workflow: str, ctx: BlockContext, stocks: Sequence[Dict[str, An
             c = _cells_for(ctx, s["symbol"])[period]
             parts.append(f"{names[s['symbol']]} reads {_WORD[c['band']]}." if c.get("score") is not None else f"{names[s['symbol']]} has no score yet.")
         return (" ".join(parts) + f" This is for the {PERIOD_NAME[period]} period.") if parts else "No stocks could be compared."
+    if workflow == "ranked_detail":
+        period = PERIOD_NAME[([p for p in PERIODS if p in periods_asked] or ["medium"])[0]]
+        nm = " and ".join(names[s["symbol"]] for s in stocks[:DETAIL_PAGE])
+        return f"{nm} in detail, from the highest {period} scores." if nm else "No stock could be shown in detail."
     if workflow == "ranked_picks":
         phrase = _PERIOD_PHRASE[ranked_periods[0]] if len(ranked_periods) == 1 else "each holding period"
         first = RANKED_FIRST_SENTENCE.format(period=phrase)
@@ -281,10 +288,36 @@ def _all_missing(ctx: BlockContext, symbol: str, period: str) -> bool:
     return all(c["status"] == "missing" and c["band_label"] == B.NO_SCORE_LABEL for c in cells)
 
 
-def build_blocks(workflow: str, ctx: BlockContext, depth: str, ranked_periods: Sequence[str]) -> BuiltBlocks:
+# Owner 2026-12-23 ("it should be smart enough that it's there where needed"): a stock answer shows the blocks for what the question asks
+# (`wants`, read by the router model with a word fallback); a general question gets the workflow's default set.
+WANT_BLOCKS = {"scores": "score_strip", "card": "probability_card", "parts": "driver_list", "price": "price_card", "news": "news_list",
+               "fundamentals": "fact_list"}
+WANT_ORDER = ("scores", "card", "parts", "fundamentals", "news", "price")
+FORECAST_BLOCKS = ("probability_card", "score_strip")      # "will it fall?", "fall scores": the scores card first, then the overall score
+
+
+def stock_plan(workflow: str, depth: str, wants: Sequence[str] = (), forecast: bool = False) -> Tuple[str, ...]:
+    """The blocks of a stock answer: the deeper answer shows everything; a question that asks for something specific shows only that
+    (with the holdings list first for "my stock"); a rise / fall question shows the scores card first; otherwise the default set."""
+    base = WORKFLOWS[workflow]["deep" if depth == "deep" else "blocks"]
+    if depth == "deep" or workflow not in ("stock_overview", "stock_decision", "my_stock"):
+        return tuple(base)
+    lead = ("holdings_list",) if workflow == "my_stock" else ()
+    picked = tuple(WANT_BLOCKS[w] for w in WANT_ORDER if w in wants)
+    if picked == ("probability_card",):
+        return lead + FORECAST_BLOCKS      # "will it fall?": the scores card, then the overall score (owner's table 2026-12-23)
+    if picked:
+        return lead + picked
+    if forecast:
+        return lead + FORECAST_BLOCKS
+    return tuple(base)
+
+
+def build_blocks(workflow: str, ctx: BlockContext, depth: str, ranked_periods: Sequence[str], wants: Sequence[str] = (),
+                 forecast: bool = False) -> BuiltBlocks:
     """The ordered blocks of `workflow` at `depth`, built from facts only. A block with no data at all is left out (the limits line says
     what is missing) rather than shown as an empty frame."""
-    plan = WORKFLOWS[workflow]["deep" if depth == "deep" else "blocks"]
+    plan = stock_plan(workflow, depth, wants, forecast)
     out = BuiltBlocks()
     first = ctx.stocks[0]["symbol"] if ctx.stocks else None
     stated = ctx.stated
@@ -337,6 +370,21 @@ def build_blocks(workflow: str, ctx: BlockContext, depth: str, ranked_periods: S
             pc = B.probability_card(ctx, first, stated or PERIODS)
             if pc[0]["data"]["rows"]:
                 add(pc)
+        elif kind == "ranked_detail":
+            # Each listed stock in full: its scores card (all three periods), the parts of the list's period, company numbers, price.
+            # Titles carry the company name (two stocks share the answer).
+            for s in ctx.stocks[:DETAIL_PAGE]:
+                sym, nm = s["symbol"], ctx.name(s["symbol"])
+                pieces = [B.probability_card(ctx, sym, PERIODS)]
+                if not _all_missing(ctx, sym, driver_period):
+                    pieces.append(B.driver_list(ctx, sym, driver_period))
+                pieces += [B.fact_list_fundamentals(ctx, sym), B.price_card(ctx, sym)]
+                for blk, tr in pieces:
+                    if blk["type"] == "fact_list" and not blk["data"]["rows"]:
+                        continue
+                    if not blk["title"].startswith(nm):
+                        blk["title"] = f"{nm} \u00b7 {blk['title']}"
+                    add((blk, tr))
         elif kind == "fact_list" and first:
             fl = B.fact_list_fundamentals(ctx, first)
             if fl[0]["data"]["rows"]:
@@ -349,6 +397,8 @@ def limit_blocks(blocks: List[Dict[str, Any]], depth: str, workflow: str) -> Lis
     cap = B.BLOCKS_MAX_DEEP if depth == "deep" else B.BLOCKS_MAX
     if workflow == "trade_review":
         cap = max(cap, 5)
+    if workflow == "ranked_detail":
+        cap = B.BLOCKS_MAX_DEEP
     return blocks[:cap]
 
 
@@ -436,7 +486,7 @@ def limits_text(gaps: Sequence[Dict[str, Any]], blocks: Sequence[Dict[str, Any]]
 
 # --------------------------------------------------------------------------------------------- chips (spec 15.5, E2)
 def build_chips(workflow: str, ctx: BlockContext, blocks: Sequence[Dict[str, Any]], depth: str, intents: Sequence[str], ranked_periods: Sequence[str],
-                explain_card: Optional[Tuple[str, str]] = None, can_alert: bool = True) -> List[Dict[str, Any]]:
+                explain_card: Optional[Tuple[str, str]] = None, can_alert: bool = True, ranked_ctx: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """Up to CHAT_MAX_CHIPS chips `{id, label, kind, intent}`. The intent is stored with the message and never sent to a client; a tap sends
     only the id and the server runs the stored intent. No chip leads to a 'not available yet' answer."""
     first = ctx.stocks[0]["symbol"] if ctx.stocks else None
@@ -466,6 +516,13 @@ def build_chips(workflow: str, ctx: BlockContext, blocks: Sequence[Dict[str, Any
         add("next_top", "Top scored stocks", "next", workflow="ranked_picks", intents=["ranked_list"], symbols=[], periods=None)
     if workflow == "ranked_picks":
         rb = next((b for b in blocks if b["type"] == "ranked_list"), None)
+        # Owner 2026-12-23: deeper = more detail per stock, not more stocks: the first two of the list's period in full, then "Next 2".
+        dp = ([p for p in PERIODS if p in ranked_periods and len(ranked_periods) == 1] or ["medium"])[0]
+        plist = next((pb["rows"] for pb in (rb["data"]["periods"] if rb else []) if pb["period"] == dp), [])
+        order = [r["symbol"] for r in plist]
+        if order:
+            add("detail", f"Top two in detail ({PERIOD_NAME[dp]})", "deeper", workflow="ranked_detail", intents=["stock_overview"],
+                symbols=order[:DETAIL_PAGE], periods=[dp], ranked_detail={"period": dp, "order": order, "page": 0})
         top = [r for pb in (rb["data"]["periods"] if rb else []) for r in pb["rows"]]
         if top:
             add("next_look", f"Deeper look at {top[0]['symbol']}", "next", workflow="stock_overview", intents=["stock_overview"], symbols=[top[0]["symbol"]], depth="deep", periods=None)
@@ -477,6 +534,15 @@ def build_chips(workflow: str, ctx: BlockContext, blocks: Sequence[Dict[str, Any
         w = _weakest_holding(blocks)
         if w:
             add("next_weakest", f"Look at {w}", "next", workflow="stock_overview", intents=["stock_overview"], symbols=[w], periods=None)
+    if workflow == "ranked_detail" and ranked_ctx:
+        order, page, dp = ranked_ctx.get("order") or [], int(ranked_ctx.get("page") or 0) + 1, ranked_ctx.get("period") or "medium"
+        nxt = order[page * DETAIL_PAGE:(page + 1) * DETAIL_PAGE]
+        if nxt:
+            add("detail_next", "Next two", "next", workflow="ranked_detail", intents=["stock_overview"], symbols=nxt, periods=[dp],
+                ranked_detail={"period": dp, "order": order, "page": page})
+        shown = [s["symbol"] for s in ctx.stocks[:DETAIL_PAGE]]
+        if len(shown) == 2:
+            add("compare", "Compare these two", "compare", workflow="compare_stocks", intents=["compare"], symbols=shown, periods=None)
     if workflow == "trade_review":
         add("next_trade", "Analyse another trade", "next", workflow="trade_review", intents=["trade_review"], symbols=[], periods=None)
     return chips

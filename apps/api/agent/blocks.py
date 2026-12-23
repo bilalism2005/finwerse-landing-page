@@ -50,7 +50,7 @@ FIXED_NUMBERS = {"-100", "100", "40", "65", "1", "2", "3", "4", "5", "6", "7", "
 RUPEE = "\u20b9"
 
 RANKED_HEADING = "Highest Finwerse scores, not recommendations"
-RANKED_FILTER_NOTE = "Only stocks that trade a lot and have a current score are listed. Some may use older company data."
+RANKED_FILTER_NOTE = "Only actively traded stocks with a current score."
 
 PILLAR_LABEL = {"overall": "Overall score", "technical": "Technical score", "safety": "Safety score", "sentiment": "Sentiment score"}
 PILLAR_CARD = {"overall": "score.overall", "technical": "score.technical", "safety": "score.safety", "sentiment": "score.sentiment"}
@@ -552,21 +552,38 @@ def ranked_list(ctx: BlockContext, periods: Sequence[str], rows_per_period: int)
         for ri, f in enumerate(rows):
             used.append(f)
             cell = _score_cell(f)
+            # The listed stock's scores-card move for this period (owner 2026-12-23), when its stored row exists.
+            mv = ctx.ix.get("probability", f"move_{p}", f["symbol"])
+            ct = ctx.ix.get("probability", f"move_came_true_{p}", f["symbol"])
+            move = None
+            if mv is not None and mv["status"] != "missing" and is_num(mv.get("value")):
+                move = {"dir": "up" if float(mv["value"]) >= 0 else "down", "move_text": mv["display"],
+                        "came_true": int(round(float(ct["value"]))) if ct is not None and is_num(ct.get("value")) else None}
             out.append({"rank": ri + 1, "symbol": f["symbol"], "name": ctx.name(f["symbol"]), "score": cell["score"], "score_text": cell["score_text"], "band": cell["band"],
-                        "band_label": cell["band_label"], "as_of": str(f.get("as_of") or "")[:10] or None})
+                        "band_label": cell["band_label"], "as_of": str(f.get("as_of") or "")[:10] or None, "move": move})
             _trace_cell(tr, ["periods", pi, "rows", ri], f, cell)
             tr.add(["periods", pi, "rows", ri, "as_of"], f, "date_as_of")
+            if move:
+                tr.add(["periods", pi, "rows", ri, "move", "move_text"], mv, "display")
+                if move["came_true"] is not None:
+                    tr.add(["periods", pi, "rows", ri, "move", "came_true"], ct, "num", 0)
         plist.append({"period": p, "rows": out})
-    data = {"heading": RANKED_HEADING, "periods": plist, "filter_note": RANKED_FILTER_NOTE}
+    data = {"heading": "", "periods": plist, "filter_note": RANKED_FILTER_NOTE}      # the title already says it (no duplicate heading line)
     lines = []
+
+    def _mv(r: Dict[str, Any]) -> str:
+        m = r.get("move")
+        if not m:
+            return ""
+        return f" {UP if m['dir'] == 'up' else DOWN} {m['move_text']}" + (f", came true {m['came_true']} in 100" if m["came_true"] is not None else "")
     for pb in plist:
-        body = " ".join(f"{r['rank']}. {r['name']} ({r['symbol']}) {r['score_text']} {str(r['band_label']).lower()} ({BAND_COLOUR_WORD[r['band']]})." for r in pb["rows"]) or "none listed."
+        body = " ".join(f"{r['rank']}. {r['name']} ({r['symbol']}) {r['score_text']} {str(r['band_label']).lower()} ({BAND_COLOUR_WORD[r['band']]}){_mv(r)}." for r in pb["rows"]) or "none listed."
         lines.append(f"{PERIOD_NAME[pb['period']]}: {body}")
     when = _as_of(used)
     text = RANKED_HEADING + ". " + " ".join(lines) + (f" As of {fmt_date(when)}." if when else "")
     a11y = RANKED_HEADING + "." + (f" As of {fmt_date(when)}." if when else "") + " " + " ".join(lines)
-    caption = ("Highest overall scores today. Not a prediction. "
-               "Scores go from -100 to 100. Weak is under 40. Okayish is 40 to 65. Strong is above 65.")
+    caption = (f"Highest overall scores today (-100 to 100). {UP}/{DOWN}: the move reached in 60 of 100 similar past cases."
+               if any(r.get("move") for pb in plist for r in pb["rows"]) else "Highest overall scores today (-100 to 100). Not a prediction.")
     blk = _envelope("ranked_list", RANKED_HEADING, caption, used, data, text, a11y, status=("missing" if not used else None))
     return blk, tr
 
@@ -779,6 +796,8 @@ def fact_list_fundamentals(ctx: BlockContext, symbol: str) -> Tuple[Dict[str, An
         f = ctx.ix.get("fundamentals", fld, symbol)
         if f is None or f.get("value") is None or f["status"] == "missing":
             continue
+        if fld in ("pe_ratio", "market_cap", "sales", "eps") and is_num(f.get("value")) and float(f["value"]) == 0:
+            continue          # a stored 0 here means "not reported" (HLEGLAS showed PE 0, market cap Rs 0): not shown as a figure
         k = len(rows)
         rows.append({"label": label, "value_text": f["display"], "as_of": str(f.get("as_of") or "")[:10] or None, "meaning": None})
         used.append(f)

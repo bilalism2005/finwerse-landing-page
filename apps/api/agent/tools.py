@@ -109,8 +109,28 @@ async def _read(fn: Callable[..., Any], *args: Any, timeout: Optional[float] = N
     return await asyncio.wait_for(asyncio.to_thread(fn, *args), config.DB_TOOL_TIMEOUT_SECONDS if timeout is None else timeout)
 
 
+def _plain(v: Any) -> Any:
+    """Plain Python values only. The price adjustment (services/price_adjustment.py) returns numpy numbers for a stock with an applied
+    split or bonus, and the graph's checkpointer cannot store them ("Type is not msgpack serializable: numpy.float64"), which failed the
+    turn for stocks such as HAL and GLENMARK (found 2026-12-23)."""
+    if isinstance(v, dict):
+        return {k: _plain(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_plain(x) for x in v]
+    if v is None or type(v) in (bool, str, int, float):      # exact types: numpy.float64 IS a float subclass, so isinstance would let it through
+        return v
+    item = getattr(v, "item", None)          # numpy scalars (float64, int64, bool_)
+    if callable(item):
+        try:
+            return item()
+        except (TypeError, ValueError):
+            pass
+    return v
+
+
 def _result(tool: str, symbol: Optional[str], data: Dict[str, Any], status: str, as_of: Optional[str], source: str,
             t0: float, reads: int = 0, calls: int = 0, reason: Optional[str] = None) -> ToolResult:
+    data = _plain(data)
     return ToolResult(tool, symbol, data, status, as_of, source,
                       {"db_reads": reads, "external_calls": calls, "ms": round((time.perf_counter() - t0) * 1000, 1)}, reason)
 

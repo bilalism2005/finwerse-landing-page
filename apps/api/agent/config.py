@@ -65,6 +65,7 @@ INDIANAPI_CHAT_PER_USER_PER_DAY = 3      # C2
 INDIANAPI_CHAT_GLOBAL_PER_HOUR = 4       # architecture.md proposal
 NIFTY50_KEY = "^NIFTY50"                 # internal key of the Nifty 50 index quote (Angel One token 99926000, exchange NSE)
 RANKED_LIST_SIZE = 5                     # rows per holding period in a highest-scores list
+RANKED_PROB_MAX = 15                     # listed stocks whose scores-card rows are read for the list's ▲/▼ moves (3 periods x 5)
 RANKED_CANDIDATE_POOL = 60               # top scores read before the liquidity filter
 LIQUIDITY_DAYS = 60                      # price-adjustment.md Open Decision 9 (proposal): median traded value over ~60 trading days
 LIQUIDITY_FLOOR_RS = _env_float("ASK_AI_LIQUIDITY_FLOOR_RS", 5_000_000.0)   # proposal: 50 lakh median daily traded value

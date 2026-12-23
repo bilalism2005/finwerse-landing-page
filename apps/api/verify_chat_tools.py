@@ -1031,8 +1031,8 @@ rec = last_rec(deps)
 check("highest scores: headed 'not recommendations', all three holding periods, as-of date, stored scores, no model call", "Highest Finwerse scores, not recommendations" in txt and all(h in txt for h in ("Short: 1.", "Medium: 1.", "Long: 1.")) and "18 Dec 2026" in txt
       and not any(m.get("role") == "writer" for m in rec["models"]) and {f["source"] for f in rec["facts"] if f["tool"] == "ranked"} == {"stock_scores"})
 check("... only thinly traded stocks are hidden (owner decision 2026-12-21)", "THINCO" not in txt and "TCS" in txt)
-check("... descriptive wording only: starts with the fixed 'cannot pick a single best stock' sentence (D1), no banned word, each score has its band in words, and it says the list is ordered by today's overall scores (never that probability scores are missing)",
-      txt.startswith("Ask AI cannot pick a single best stock.") and txt.lower().count("best") == 1 and not find_banned_wording(txt, [], "highest scores today") and "green band" in txt and "amber band" in txt and "ordered by today's overall scores" in txt and "no probability scores" not in txt)
+check("... descriptive wording only: starts with the fixed 'cannot pick a single best stock' sentence (D1), no banned word, each score has its band in words, with no footer line (owner 2026-12-23) and never a claim that probability scores are missing",
+      txt.startswith("Ask AI cannot pick a single best stock.") and txt.lower().count("best") == 1 and not find_banned_wording(txt, [], "highest scores today") and "green band" in txt and "amber band" in txt and "ordered by today's overall scores" not in txt and "no probability scores" not in txt)
 rows_short = [f for f in rec["facts"] if f["tool"] == "ranked" and f["field"] == "overall_score_short"]
 check("... ranked by today's stored overall score, highest first, at most 5 per period", [f["symbol"] for f in rows_short][:3] == ["GOLDETF", "SPLITCO", "TCS"] and len(rows_short) <= config.RANKED_LIST_SIZE == 5 and [f["value"] for f in rows_short] == sorted([f["value"] for f in rows_short], reverse=True))
 evs, agent, deps = agent_run("u_none", "top stocks for the long term")
@@ -1315,6 +1315,52 @@ _ag4, _dp4, _ = make_agent(router_models=[ScriptedModel("fake-router", _empty_ro
 run(collect(_ag4, user_id="u_none", message="Tell me about Reliance", thread_id="focus4", client_message_id="fo6"))
 run(collect(_ag4, user_id="u_none", message="show me the best stocks by score", thread_id="focus4", client_message_id="fo7"))
 check("... a request for stock ideas is not pinned to the stock in focus (it stays the ranked list)", last_rec(_dp4)["intents"] == ["ranked_list"])
+
+print("--- data on demand: each answer shows what the question asks for (owner 2026-12-23)")
+from agent import answer as _A  # noqa: E402
+check("word fallback for 'wants': price / fundamentals / card / parts / news / none",
+      _router_mod.wants_from_words("price of reliance") == ["price"] and _router_mod.wants_from_words("reliance fundamentals") == ["fundamentals"]
+      and "card" in _router_mod.wants_from_words("will infosys fall") and _router_mod.wants_from_words("why is tcs weak") == ["parts"]
+      and _router_mod.wants_from_words("news on tcs") == ["news"] and _router_mod.wants_from_words("tell me about reliance") == [])
+check("block plans: general = the default set; fundamentals only; card + overall score for a rise/fall question; my stock keeps holdings first; deeper = everything",
+      _A.stock_plan("stock_overview", "default", []) == _A.WORKFLOWS["stock_overview"]["blocks"]
+      and _A.stock_plan("stock_overview", "default", ["fundamentals"]) == ("fact_list",)
+      and _A.stock_plan("stock_overview", "default", ["card"]) == ("probability_card", "score_strip")
+      and _A.stock_plan("stock_decision", "default", ["scores", "card"]) == ("score_strip", "probability_card")
+      and _A.stock_plan("my_stock", "default", ["news"]) == ("holdings_list", "news_list")
+      and _A.stock_plan("stock_overview", "deep", ["price"]) == _A.WORKFLOWS["stock_overview"]["deep"])
+_ag5, _dp5, _ = make_agent()
+_e5 = run(collect(_ag5, user_id="u_none", message="Reliance fundamentals", client_message_id="w1"))
+check("'Reliance fundamentals' shows only the company numbers (no scores card, no score tiles)",
+      [b["type"] for b in last_rec(_dp5)["payload"]["blocks"]] == ["fact_list"] and "company numbers" in last_rec(_dp5)["payload"]["blocks"][0]["title"])
+
+print("--- highest-scores list: each stock's move; 'Top 2 in detail' then 'Next 2' (owner 2026-12-23)")
+_ag6, _dp6, _ = make_agent()
+run(collect(_ag6, user_id="u_none", message="highest scores today", thread_id="rk", client_message_id="r1"))
+_p6 = last_rec(_dp6)["payload"]
+_rb = next(b for b in _p6["blocks"] if b["type"] == "ranked_list")
+_rows = [r for pb in _rb["data"]["periods"] for r in pb["rows"]]
+check("each listed stock with stored scores-card rows carries its move and came-true count; no duplicate heading, no footer line",
+      any(r.get("move") for r in _rows) and all((r["move"] is None) or (r["move"]["dir"] in ("up", "down") and r["move"]["move_text"]) for r in _rows)
+      and _rb["data"]["heading"] == "" and "ordered by today's overall scores" not in _p6["prose"]["limits"])
+check("the deeper chip of a list is 'Top 2 in detail' (no plain 'Deeper analysis' that repeats the list)",
+      "detail" in _p6["chip_intents"] and "deeper" not in _p6["chip_intents"])
+_order = _p6["chip_intents"]["detail"]["ranked_detail"]["order"]
+run(collect(_ag6, user_id="u_none", message="Top 2 in detail", thread_id="rk", client_message_id="r2", chip_intent=_p6["chip_intents"]["detail"]))
+_p7 = last_rec(_dp6)["payload"]
+check("'Top two in detail': the list's first two stocks in full (scores card, parts, company numbers, price), each block named, and a 'Next 2' chip",
+      _p7["workflow"] == "ranked_detail" and last_rec(_dp6)["stock_symbols"] == _order[:2]
+      and {b["type"] for b in _p7["blocks"]} >= {"driver_list", "price_card"} and len(_p7["blocks"]) <= 8
+      and all("\u00b7" in b["title"] or "company numbers" in b["title"] for b in _p7["blocks"]) and "detail_next" in _p7["chip_intents"])
+run(collect(_ag6, user_id="u_none", message="Next 2", thread_id="rk", client_message_id="r3", chip_intent=_p7["chip_intents"]["detail_next"]))
+check("'Next two': the list's next two stocks", last_rec(_dp6)["stock_symbols"] == _order[2:4])
+
+print("--- plain values only in the saved state (numpy from the price adjustment failed the turn, 2026-12-23)")
+import numpy as _np  # noqa: E402
+from agent.tools import _plain  # noqa: E402
+_pv = _plain({"a": _np.float64(1.5), "b": [_np.int64(2), (_np.float64(3.0),)], "c": "x", "d": None, "e": True})
+check("numpy numbers become plain Python numbers (float64 is a float subclass, so exact types are checked)",
+      type(_pv["a"]) is float and type(_pv["b"][0]) is int and type(_pv["b"][1][0]) is float and _pv["c"] == "x" and _pv["d"] is None and _pv["e"] is True)
 
 print()
 if failures:

@@ -34,6 +34,7 @@ class RouterResult:
     criteria_request: str = "none"    # "attribute_filter": the user describes stock CRITERIA (rule 15c); model-judged
     criteria_text: str = ""           # any property of the wanted stocks the user stated (also when the request is mainly picks)
     refers_to_own_trade: bool = False  # the user talks about a trade or position of their own (model-judged, any wording; M4)
+    wants: List[str] = field(default_factory=list)   # data the user asks for about a stock (owner 2026-12-23: show only what is needed)
     asks_to_act: bool = False         # the user asks whether to act (do something with money, shares or a position), about a stock or not (rule 10g; model-judged)
     unavailable_reason: str = ""      # "rate_limited" | "error" when the model could not be used (keyword fallback)
     source: str = "keyword"        # "model" | "keyword"
@@ -249,6 +250,7 @@ def normalise_router_data(data: Dict[str, Any]) -> Dict[str, Any]:
         "criteria_text": str(data.get("criteria_text") or "")[:80] if isinstance(data.get("criteria_text"), str) else "",
         "trade_statement": trades.clean_statement(data.get("trade_statement")),
         "refers_to_own_trade": _bool(data.get("refers_to_own_trade")),
+        "wants": [w for w in dict.fromkeys(data.get("wants") or []) if w in WANTS] if isinstance(data.get("wants"), list) else [],
     }
 
 
@@ -312,7 +314,7 @@ async def route(models: ModelChain, message: str, window: Sequence[Dict[str, str
         horizon_words=data["horizon_words"], topic=data["topic"], answers_pending=data["answers_pending"], trade_statement=data["trade_statement"],
         wants_stock_ideas=data["wants_stock_ideas"], asks_forecast=data["asks_forecast"], criteria_request=data["criteria_request"],
         criteria_text=data["criteria_text"], refers_to_own_trade=data["refers_to_own_trade"], asks_to_act=data["asks_to_act"],
-        source="model", model=chain.response.model, tokens_in=chain.response.tokens_in, tokens_out=chain.response.tokens_out)
+        wants=data["wants"], source="model", model=chain.response.model, tokens_in=chain.response.tokens_in, tokens_out=chain.response.tokens_out)
     logger.info("router answered by model %s (attempts %s)", chain.response.model, [a.get("outcome") for a in chain.attempts])
     res.guarantee = kw.guarantee
     res.non_english = kw.non_english
@@ -351,6 +353,28 @@ _STOCK_DATA_CUE_RE = re.compile(r"\b(?:scores?|scores?\s+card|fall\w*|fell|drops
 def stock_data_cue(message: str) -> bool:
     """The message asks about a stock's data (scores, moves, price, news, indicators...), whatever stock it means."""
     return bool(_STOCK_DATA_CUE_RE.search(message or ""))
+
+
+# What a stock question asks for (owner 2026-12-23: "it should be smart enough that it's there where needed"). The router model reads it
+# (`wants`); these word cues are the fallback when the model is down and a safety net when it names nothing.
+WANTS = ("price", "scores", "card", "parts", "news", "fundamentals")
+_WANT_RES = {
+    "price": re.compile(r"\b(?:price|quote|ltp|cmp|trading\s+at|how\s+much\s+is)\b", re.I),
+    "card": re.compile(r"\b(?:falls?|falling|fell|drops?|rises?|rising|rose|gains?|loss(?:es)?|upside|downside|chances?|probabilit\w*|likel\w*|"
+                       r"scores?\s+card|how\s+(?:far|much)\s+(?:can|could|will|might)|girne|girega|badhne|badhega|upar|neeche)\b", re.I),
+    "parts": re.compile(r"\b(?:technical|safety|sentiment|parts?|breakdown|why)\b", re.I),
+    "news": re.compile(r"\b(?:news|headlines?)\b", re.I),
+    "fundamentals": re.compile(r"\b(?:fundamentals?|financials?|pe|p/e|roe|roce|eps|debt|sales|revenue|profit|margins?|market\s+cap|company\s+numbers|valuation)\b", re.I),
+    "scores": re.compile(r"\b(?:scores?|rating|reads?)\b", re.I),
+}
+
+
+def wants_from_words(message: str) -> List[str]:
+    """The kinds of data a message asks for, from its words (fallback for the router model's `wants`)."""
+    found = [w for w in WANTS if _WANT_RES[w].search(message or "")]
+    if "card" in found and "scores" in found and not re.search(r"\bscores?\b(?!\s+card)", message or "", re.I):
+        found.remove("scores")            # "scores card" / "fall scores" is the card, not the score tiles
+    return found
 
 
 def card_cue(message: str) -> bool:

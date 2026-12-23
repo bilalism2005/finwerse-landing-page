@@ -194,7 +194,7 @@ check("sentiment unavailable: three rows, the sentiment row last as 'Not availab
 
 evs = turn(agent, "u_none", "highest scores today", "b2")
 bl = blocks_of(evs)
-check("ranked_list: fixed heading, all three periods, at most 5 rows, band and label per row, as-of date", [b["type"] for b in bl] == ["ranked_list"] and bl[0]["data"]["heading"] == "Highest Finwerse scores, not recommendations"
+check("ranked_list: the fixed title (no duplicate heading line), all three periods, at most 5 rows, band and label per row, as-of date", [b["type"] for b in bl] == ["ranked_list"] and bl[0]["title"] == "Highest Finwerse scores, not recommendations" and bl[0]["data"]["heading"] == ""
       and [p["period"] for p in bl[0]["data"]["periods"]] == ["short", "medium", "long"] and all(len(p["rows"]) <= 5 and all(r["band_label"] in ("Weak", "Okayish", "Strong") for r in p["rows"]) for p in bl[0]["data"]["periods"]))
 evs = turn(agent, "u_none", "compare tcs and infosys", "b3")
 bl = blocks_of(evs)
@@ -334,10 +334,11 @@ evs = turn(agent, "u_none", "Should I buy graphyte reliance", "h1")
 check("no period stated: the summary speaks about all three periods (the 'only Short' defect)", all(w in part(evs, "summary") for w in ("Short", "Medium", "Long")) and not digits(part(evs, "summary")))
 evs = turn(agent, "u_none", "is reliance good for 6 months", "h2")
 bl = blocks_of(evs)
-check("a stated period (6 months = Long): the strip highlights Long, the driver list is the Long list, the summary names Long only", bl[0]["data"]["highlight_period"] == "long"
-      and next(b for b in bl if b["type"] == "driver_list")["data"]["period"] == "long" and [("Long" in r["label"]) for r in next(b for b in bl if b["type"] == "fact_list")["data"]["rows"]] == [True] and "Long period" in part(evs, "summary") and "Short period" not in part(evs, "summary"))
+check("a stated period (6 months = Long): the strip highlights Long, the scores card shows Long only (owner's table: score + scores card), the summary names Long only", bl[0]["data"]["highlight_period"] == "long"
+      and [b["type"] for b in bl] == ["score_strip", "fact_list"] and [("Long" in r["label"]) for r in next(b for b in bl if b["type"] == "fact_list")["data"]["rows"]] == [True] and "Long period" in part(evs, "summary") and "Short period" not in part(evs, "summary"))
 evs = turn(make_agent()[0], "u_single", "Should I buy TCS", "h3")
-check("a held stock's own period applies (TCS is held for Long): highlighted and driver list for Long", blocks_of(evs)[0]["data"]["highlight_period"] == "long" and next(b for b in blocks_of(evs) if b["type"] == "driver_list")["data"]["period"] == "long")
+check("a held stock's own period applies (TCS is held for Long): highlighted, and the scores card shows the Long row only", blocks_of(evs)[0]["data"]["highlight_period"] == "long"
+      and [("Long" in r["label"]) for r in next(b for b in blocks_of(evs) if b["type"] == "fact_list")["data"]["rows"]] == [True])
 deps_none_advice = False
 rk_ev = turn(make_agent()[0], "u_none", "highest scores today", "adv1")
 check("no answer carries the long not-advice line any more (owner 2026-12-23: 'Not advice' is in the app's footer); ranked picks keep 'not recommendations' in their heading",
@@ -408,7 +409,7 @@ cmp_ = turn(make_agent()[0], "u_none", "Compare with another stock", "c4", chip_
 check("the compare chip keeps the stock and asks for the second as a question card", [e.event for e in cmp_ if e.event in ("choices", "blocks", "chips")] == ["choices"] and "compare" in cmp_[-2].data.get("prompt", "").lower())
 rk = turn(make_agent()[0], "u_none", "best stocks for the long run", "c5")
 rk_chips = ev(rk, "chips")[0].data["chips"]
-check("ranked chips: Deeper analysis, Deeper look at <first>, Show the other periods (a period was stated), Compare the top two", [c["label"] for c in rk_chips] == ["Deeper analysis", "Deeper look at GOLDETF", "Show the other periods", "Compare the top two"])
+check("ranked chips: Top two in detail (the stated period), Deeper look at <first>, Show the other periods (a period was stated), Compare the top two", [c["label"] for c in rk_chips] == ["Top two in detail (Long)", "Deeper look at GOLDETF", "Show the other periods", "Compare the top two"])
 trc = turn(make_agent()[0], "u_loss", "review my trades", "c6")
 check("trade review chips: Analyse another trade; no Deeper analysis", [c["label"] for c in ev(trc, "chips")[0].data["chips"]] == ["Analyse another trade"])
 check("no chips and no blocks on a question card, a fixed message or an out-of-scope message", all(not ev(turn(make_agent()[0], "u_none", q, "z" + str(i)), "chips") for i, q in enumerate(("what is the weather", "tell me about crypto futures", "hello"))))
