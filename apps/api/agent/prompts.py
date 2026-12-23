@@ -21,7 +21,7 @@ intents (choose one or more):
 - news: news or headlines about a stock
 - price: the current price or quote of a stock
 - pattern: chart patterns, candlesticks, breakouts
-- compare: two or more stocks side by side
+- compare: two or more stocks side by side (whether ONE stock beats the Nifty 50 or most stocks is a stock_overview with wants ["card"], not compare)
 - market: the overall market or Nifty 50
 - sector: sector strength
 - ranked_list: best or top stocks, rankings (also set wants_stock_ideas when the user wants picks)

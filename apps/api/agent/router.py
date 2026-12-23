@@ -344,10 +344,18 @@ _RISE_RE = re.compile(r"\b(?:rises?|rising|rose|gains?|upside|up|profit|badhne|b
 
 
 # A message about a stock's own data (owner 2026-12-23): with a stock in focus and no company named, it is about that stock.
-_STOCK_DATA_CUE_RE = re.compile(r"\b(?:scores?|scores?\s+card|fall\w*|fell|drops?|rise\w*|rose|gains?|loss(?:es)?|upside|downside|chances?|"
+_STOCK_DATA_CUE_RE = re.compile(r"\b(?:beats?|beating|outperform\w*|nifty|scores?|scores?\s+card|fall\w*|fell|drops?|rise\w*|rose|gains?|loss(?:es)?|upside|downside|chances?|"
                                 r"probabilit\w*|likel\w*|price|prices|quote|news|headlines?|chart|technical|safety|sentiment|rsi|macd|cci|"
                                 r"indicators?|rank\w*|trend\w*|momentum|outlook|period|short\s+term|medium\s+term|long\s+term|deeper|details?|"
                                 r"more\s+about|why)\b", re.IGNORECASE)
+
+
+_BEAT_CUE_RE = re.compile(r"\b(?:beats?|beating|outperform\w*|better\s+than\s+(?:the\s+)?(?:nifty|market|most|other))\b", re.IGNORECASE)
+
+
+def beat_cue(message: str) -> bool:
+    """'Does it beat Nifty', 'will it outperform the market': a one-stock question about the scores card's comparison rows."""
+    return bool(_BEAT_CUE_RE.search(message or ""))
 
 
 def stock_data_cue(message: str) -> bool:
@@ -361,6 +369,7 @@ WANTS = ("price", "scores", "card", "parts", "news", "fundamentals")
 _WANT_RES = {
     "price": re.compile(r"\b(?:price|quote|ltp|cmp|trading\s+at|how\s+much\s+is)\b", re.I),
     "card": re.compile(r"\b(?:falls?|falling|fell|drops?|rises?|rising|rose|gains?|loss(?:es)?|upside|downside|chances?|probabilit\w*|likel\w*|"
+                       r"beats?|beating|outperform\w*|nifty|other\s+stocks|most\s+stocks|"
                        r"scores?\s+card|how\s+(?:far|much)\s+(?:can|could|will|might)|girne|girega|badhne|badhega|upar|neeche)\b", re.I),
     "parts": re.compile(r"\b(?:technical|safety|sentiment|parts?|breakdown|why)\b", re.I),
     "news": re.compile(r"\b(?:news|headlines?)\b", re.I),

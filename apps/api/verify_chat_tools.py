@@ -1217,14 +1217,15 @@ check("... no stored rows -> missing (a labelled gap), and a stock under review 
 evs, agent, deps = agent_run("u_none", "Tell me about Reliance")
 txt = text_of(evs)
 rec = last_rec(deps)
-check("an overview reads the scores card and shows it compactly: ▲ rise row, its past accuracy and rank (beat counts only in the deeper answer)",
+check("an overview reads the scores card and shows it: ▲ rise row, its past accuracy, rank and (since the full card, 2026-12-23) the beat counts",
       "probability" in {t["tool"] for t in rec["tools_used"]} and "Scores card for Reliance Industries Limited" in txt
       and "\u25b2 Short \u00b7 two weeks: +4.7%" in txt and "Came true 58 in 100" in txt and "Rank 120 of 2,000" in txt
-      and "Better than most stocks" not in txt and "single years" not in txt)
+      and "Better than most stocks 56 in 100" in txt and "single years" not in txt)
 _pc = next((b for b in last_rec(deps)["payload"]["blocks"] if b["title"] == "Scores card"), None)
-check("... the card is sent as tiles (layout 'tiles'): each row's tile has period, direction, move, came-true count and rank (owner 2026-12-23)",
-      _pc is not None and _pc["data"]["layout"] == "tiles"
-      and _pc["data"]["rows"][0]["tile"] == {"period": "short", "dir": "up", "move_text": "+4.7%", "came_true": 58, "rank": 120, "total": 2000})
+check("... the card is sent as a grid: each row's tile has period, direction, move, came-true count, rank and the two comparisons (owner 2026-12-23)",
+      _pc is not None and _pc["data"]["layout"] == "grid"
+      and _pc["data"]["rows"][0]["tile"] == {"period": "short", "dir": "up", "move_text": "+4.7%", "came_true": 58, "rank": 120, "total": 2000,
+                                             "vs_most": {"side": "better", "n": 56, "avg": 50}, "vs_nifty": {"side": "better", "n": 47, "avg": 44}})
 check("... and never says probability scores are not ready (the old 'not ready yet' line is gone)",
       "probability scores" not in txt.lower() and "not ready" not in txt.split("Chart patterns")[0].lower())
 evs, agent, deps = agent_run("u_none", "Tell me about Infosys")
@@ -1366,6 +1367,38 @@ print("--- design review 2026-12-23 (H3): the news note only when the answer is 
 _ag9, _dp9, _ = make_agent(live_news=FakeLiveNews(fail_code="indianapi_http_429"))
 _ov = text_of(run(collect(_ag9, user_id="u_none", message="Tell me about Reliance", client_message_id="h3a")))
 check("an overview with no news card does not carry the 'news could not be refreshed' note", "could not be refreshed" not in _ov)
+
+print("--- the full scores card: move, vs most stocks, vs Nifty 50, rank (owner 2026-12-23)")
+_agF, _dpF, _ = make_agent()
+run(collect(_agF, user_id="u_none", message="Tell me about Reliance", thread_id="fg", client_message_id="fg1"))
+_pc = next(b for b in last_rec(_dpF)["payload"]["blocks"] if b["title"] == "Scores card")
+_t0 = _pc["data"]["rows"][0]["tile"]
+check("the card is a grid whose Short tile carries the move, came-true, rank, vs most stocks and vs Nifty 50 (stored numbers)",
+      _pc["data"]["layout"] == "grid" and _t0["vs_most"] == {"side": "better", "n": 56, "avg": 50} and _t0["vs_nifty"] == {"side": "better", "n": 47, "avg": 44}
+      and _t0["came_true"] == 58 and _t0["rank"] == 120)
+_agI, _dpI, _ = make_agent()
+run(collect(_agI, user_id="u_none", message="Tell me about Infosys", thread_id="fi", client_message_id="fi1"))
+_ti = next(b for b in last_rec(_dpI)["payload"]["blocks"] if b["title"] == "Scores card")["data"]["rows"][0]["tile"]
+check("... a below-average stock shows the worse side (100 - N against 100 - the average)", _ti["vs_most"] == {"side": "worse", "n": 56, "avg": 50} and _ti["vs_nifty"] == {"side": "worse", "n": 60, "avg": 56})
+
+
+def _compare_router(req):
+    """The live router model's reading in the replay: 'Does it beat nifty' after a stock = compare, no stock named."""
+    out = _json.loads(keyword_router_json(req))
+    if req.meta.get("message", "") == "Does it beat nifty":
+        out.update({"intents": ["compare"], "stock_mentions": [], "uses_that_stock": True})
+    return _json.dumps(out)
+
+
+_agB, _dpB, _ = make_agent(router_models=[ScriptedModel("fake-router", _compare_router)])
+run(collect(_agB, user_id="u_none", message="Tell me about Reliance", thread_id="bn", client_message_id="bn1"))
+_eB = run(collect(_agB, user_id="u_none", message="Does it beat nifty", thread_id="bn", client_message_id="bn2"))
+check("'Does it beat nifty' after Reliance (router: compare): Reliance's scores card, not 'Which stocks would you like to compare?'",
+      not any(e.event == "choices" for e in _eB) and "Scores card" in [b["title"] for b in last_rec(_dpB)["payload"]["blocks"]]
+      and last_rec(_dpB)["stock_symbols"] == ["RELIANCE"] and "Beat the Nifty 50 47 in 100" in text_of(_eB))
+_eO = run(collect(_agB, user_id="u_none", message="What about the other probability scores", thread_id="bn", client_message_id="bn3"))
+check("'What about the other probability scores': the full card with the vs most stocks and vs Nifty 50 rows",
+      "Better than most stocks 56 in 100" in text_of(_eO) and "Beat the Nifty 50 47 in 100" in text_of(_eO))
 
 print()
 if failures:

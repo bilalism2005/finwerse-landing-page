@@ -832,6 +832,16 @@ def _side_text(ctx: "BlockContext", symbol: str, key: str, p: str, better: str, 
     return None, None
 
 
+def _side_cell(ctx: "BlockContext", symbol: str, key: str, p: str) -> Optional[Tuple[str, Dict[str, Any], Optional[Dict[str, Any]]]]:
+    """("better" | "worse", the count fact, the average-stock fact) for one comparison, from whichever side the facts carry."""
+    for pre, side in (("beat", "better"), ("worse", "worse")):
+        f = ctx.ix.get("probability", f"{pre}_{key}_{p}", symbol)
+        if f is not None and is_num(f.get("value")):
+            a = ctx.ix.get("probability", f"{pre}_{key}_avg_{p}", symbol)
+            return side, f, (a if a is not None and is_num(a.get("value")) else None)
+    return None
+
+
 def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PERIODS) -> Tuple[Dict[str, Any], Trace]:
     """The stock page's scores card as a fact_list, one tight row per holding period (owner 2026-12-23: readable in 3-5 seconds):
     "▲ Short · two weeks   +4.4%" with "Came true 58 in 100 · Rank 226 of 2,014" under it. The move row is the one the stock page
@@ -853,7 +863,8 @@ def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PE
         ranked = rank is not None and total is not None and is_num(rank.get("value")) and is_num(total.get("value"))
         # Owner 2026-12-23: the card is drawn as three tiles like the score strip. These fields carry the tile (an older app ignores
         # them and shows the label / value / meaning list).
-        tile: Dict[str, Any] = {"period": p, "dir": None, "move_text": None, "came_true": None, "rank": None, "total": None}
+        tile: Dict[str, Any] = {"period": p, "dir": None, "move_text": None, "came_true": None, "rank": None, "total": None,
+                                "vs_most": None, "vs_nifty": None}
         if move is not None and move["status"] != "missing":
             rise = float(move["value"]) >= 0
             label = f"{UP if rise else DOWN} {H} \u00b7 {PROB_PERIOD[p]}"
@@ -881,17 +892,26 @@ def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PE
             tile.update({"rank": int(round(float(rank["value"]))), "total": int(round(float(total["value"])))})
             tr.add(["rows", k, "tile", "rank"], rank, "num", 0)
             tr.add(["rows", k, "tile", "total"], total, "num", 0)
-        if deep:
-            for key, better, worse in (("most", "Better than most stocks", "Worse than most stocks"),
-                                       ("nifty", "Beat the Nifty 50", "Worse than the Nifty 50")):
-                t, f = _side_text(ctx, symbol, key, p, better, worse)
-                if t:
-                    parts.append(t)
-                    used.append(f)
+        # Owner 2026-12-23: the full scores card always carries the other model numbers too: how often similar cases did better (or
+        # worse) than most stocks and than the Nifty 50, against the average stock. Shown as rows of the grid (and in the text).
+        for key, better, worse in (("most", "Better than most stocks", "Worse than most stocks"),
+                                   ("nifty", "Beat the Nifty 50", "Worse than the Nifty 50")):
+            sc = _side_cell(ctx, symbol, key, p)
+            if not sc:
+                tile[f"vs_{key}"] = None
+                continue
+            side, f, a = sc
+            tile[f"vs_{key}"] = {"side": side, "n": int(round(float(f["value"]))), "avg": int(round(float(a["value"]))) if a else None}
+            tr.add(["rows", k, "tile", f"vs_{key}", "n"], f, "num", 0)
+            if a:
+                tr.add(["rows", k, "tile", f"vs_{key}", "avg"], a, "num", 0)
+            used.append(f)
+            parts.append(f"{better if side == 'better' else worse} {_n(f['value'])} in 100" + (f" (average stock {_n(a['value'])})" if a else ""))
         rows.append({"label": label, "value_text": value_text, "as_of": None, "meaning": " \u00b7 ".join(parts) or None, "tile": tile})
-    data = {"rows": rows, "layout": "tiles"}
+    # "grid": periods across, rows for the move, vs most stocks, vs the Nifty 50 and the rank (owner 2026-12-23). An older app shows the list.
+    data = {"rows": rows, "layout": "grid"}
     name = ctx.name(symbol)
-    caption = (f"{UP} rise or {DOWN} fall the price reached in {cases_shown or 'most'} of 100 similar past cases. Not a forecast."
+    caption = (f"From 100 similar past cases each. Move: reached in {cases_shown} of 100. Not a forecast."
                if cases_shown else "From similar past cases. Not a forecast.")
     lines = [f"{r['label']}: {r['value_text']}." + (f" {r['meaning']}." if r["meaning"] else "") for r in rows]
     text = f"Scores card for {name}:\n" + "\n".join(lines)

@@ -386,6 +386,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                     and not rr.wants_stock_ideas and rr.criteria_request == "none" and "ranked_list" not in rr.intents)
         if in_focus and not intents:
             intents = ["stock_overview"]
+        # "Does it beat Nifty" was read as compare and asked "Which stocks would you like to compare?" (owner 2026-12-23). One stock and a
+        # beat / outperform cue is that stock's scores card (its vs most stocks and vs Nifty 50 rows), not a comparison of stocks.
+        if "compare" in intents and len(solid) < 2 and (solid or focus_syms) and router_mod.beat_cue(message):
+            intents = ["stock_overview"]
         if "past_performance" in intents and (solid or my_or_that or in_focus) and router_mod.card_cue(message):
             intents = list(dict.fromkeys("stock_overview" if i == "past_performance" else i for i in intents))   # rule 10r: the scores card answers it
         criteria = router_mod.is_criteria_request(rr, bool(solid) or my_or_that or in_focus) and set(intents) <= (router_mod.DISCOVERY_GENERIC | {"sector"})
@@ -421,7 +425,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                  "asks_forecast": bool(rr.asks_forecast) and router_mod.forecast_cue(message) and not discovery and not criteria, "router_source": rr.source,
                  "router_unavailable": rr.unavailable_reason, "card_side": router_mod.card_side(message),
                  # what this stock question asks for (owner 2026-12-23): the model's reading, else the words; empty = a general question
-                 "wants": list(rr.wants) or router_mod.wants_from_words(message)}
+                 "wants": (["card"] if router_mod.beat_cue(message) and "compare" not in intents else []) or list(rr.wants) or router_mod.wants_from_words(message)}
         if discovery and rr.criteria_text.strip() and router_mod.parse_horizon(rr.criteria_text, []) is None:       # 'short term' is a period, not a filter
             flags["criteria_note"] = templates.criteria_sentence(rr.criteria_text)        # M1: the picks are shown, and the extra wish is named as not filterable
         # D8 (rule 21e): the router MODEL judged this a past-tense trade statement; code reads its details and decides what happens next.
