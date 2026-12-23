@@ -165,8 +165,6 @@ def facts_for(res: ToolResult) -> List[Fact]:
                                "%", H, display=f"{'+' if rise else '-'}{fmt(pct)}%"))
                 out.append(_mk(res, f"move_cases_{h}", r["move_conf"], f"Similar past cases out of 100 that reached that move ({H})", "", H))
                 out.append(_mk(res, f"move_came_true_{h}", r.get("came_true"), f"Times in 100 that this {'rise' if rise else 'fall'} reading came true before ({H})", "", H))
-                out.append(_mk(res, f"move_lowest_year_{h}", r.get("lowest_year"), f"Lowest single-year count of it coming true, in 100 ({H})", "", H))
-                out.append(_mk(res, f"move_highest_year_{h}", r.get("highest_year"), f"Highest single-year count of it coming true, in 100 ({H})", "", H))
             # Like the stock page, each comparison is given from its telling side: at or above the average stock, how often similar
             # cases did BETTER (field beat_*); below it, how often they did WORSE (field worse_*, 100 - N, against 100 - M).
             for key, n, avg, better, worse in (("most", r.get("beat_most"), r.get("beat_most_avg"), "did better than most stocks", "did worse than most stocks"),

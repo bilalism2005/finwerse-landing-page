@@ -1235,10 +1235,10 @@ _intents = last_rec(deps)["payload"]["chip_intents"] if last_rec(deps).get("payl
 if "deeper" in _intents:
     _a2, _d2, _ = make_agent()
     _dt = text_of(run(collect(_a2, user_id="u_none", message="Deeper analysis", client_message_id="dp2", chip_intent=_intents["deeper"])))
-    check("... the deeper answer adds the single-year range and the did-worse side",
-          "single years 35 to 72" in _dt and "Worse than most stocks 56 in 100 (average stock 50)" in _dt)
+    check("... the deeper answer has the did-worse side and no single-year range (owner 2026-12-24)",
+          "single years" not in _dt and "Worse than most stocks 56 in 100 (average stock 50)" in _dt)
 else:
-    check("... the deeper answer adds the single-year range and the did-worse side (a Deeper analysis chip exists)", False)
+    check("... the deeper answer has the did-worse side (a Deeper analysis chip exists)", False)
 evs, agent, deps = agent_run("u_none", "Tell me about New Co")
 check("... a stock with no scores card rows answers without the card and without a 'not ready' claim",
       "scores card" not in text_of(evs) and "probability scores" not in text_of(evs).lower())

@@ -582,7 +582,7 @@ def ranked_list(ctx: BlockContext, periods: Sequence[str], rows_per_period: int)
     when = _as_of(used)
     text = RANKED_HEADING + ". " + " ".join(lines) + (f" As of {fmt_date(when)}." if when else "")
     a11y = RANKED_HEADING + "." + (f" As of {fmt_date(when)}." if when else "") + " " + " ".join(lines)
-    caption = (f"Highest overall scores today (-100 to 100). {UP}/{DOWN}: the move reached in 60 of 100 similar past cases."
+    caption = (f"Highest overall scores today (-100 to 100). {UP}/{DOWN}: the move seen in similar past cases."
                if any(r.get("move") for pb in plist for r in pb["rows"]) else "Highest overall scores today (-100 to 100). Not a prediction.")
     blk = _envelope("ranked_list", RANKED_HEADING, caption, used, data, text, a11y, status=("missing" if not used else None))
     return blk, tr
@@ -855,13 +855,11 @@ def _side_cell(ctx: "BlockContext", symbol: str, key: str, p: str) -> Optional[T
 def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PERIODS) -> Tuple[Dict[str, Any], Trace]:
     """The stock page's scores card as a fact_list, one tight row per holding period (owner 2026-12-23: readable in 3-5 seconds):
     "▲ Short · two weeks   +4.4%" with "Came true 58 in 100 · Rank 226 of 2,014" under it. The move row is the one the stock page
-    shows (rank rule, 7-point profit override, agent/tools.py) or the side the user asked about. The deeper answer adds the single-year
-    range and the beat-most / beat-Nifty counts. Every number is a stored fact of the `probability` tool."""
+    shows (rank rule, 7-point profit override, agent/tools.py) or the side the user asked about, with the beat-most / beat-Nifty
+    counts. No single-year range (owner 2026-12-24). Every number is a stored fact of the `probability` tool."""
     tr = Trace()
-    deep = ctx.depth == "deep"
     rows: List[Dict[str, Any]] = []
     used: List[Dict[str, Any]] = []
-    cases_shown: Optional[str] = None
     for p in periods:
         H = PERIOD_NAME[p]
         g = lambda fld: ctx.ix.get("probability", f"{fld}_{p}", symbol)   # noqa: E731
@@ -883,15 +881,11 @@ def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PE
             tile.update({"dir": "up" if rise else "down", "move_text": move["display"]})
             tr.add(["rows", k, "tile", "move_text"], move, "display")
             used.append(move)
-            cases, came, lo, hi = g("move_cases"), g("move_came_true"), g("move_lowest_year"), g("move_highest_year")
-            if cases is not None and is_num(cases.get("value")):
-                cases_shown = _n(cases["value"])
+            came = g("move_came_true")
             if came is not None and is_num(came.get("value")):
                 parts.append(f"Came true {_n(came['value'])} in 100")
                 tile["came_true"] = int(round(float(came["value"])))
                 tr.add(["rows", k, "tile", "came_true"], came, "num", 0)
-                if deep and lo is not None and hi is not None and is_num(lo.get("value")) and is_num(hi.get("value")):
-                    parts.append(f"single years {_n(lo['value'])} to {_n(hi['value'])}")
             if ranked:
                 parts.append(f"Rank {_n(rank['value'])} of {_n(total['value'])}")
         else:
@@ -921,8 +915,8 @@ def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PE
     # "grid": periods across, rows for the move, vs most stocks, vs the Nifty 50 and the rank (owner 2026-12-23). An older app shows the list.
     data = {"rows": rows, "layout": "grid"}
     name = ctx.name(symbol)
-    caption = (f"From 100 similar past cases each. Move: reached in {cases_shown} of 100. Not a forecast."
-               if cases_shown else "From similar past cases. Not a forecast.")
+    # Owner 2026-12-24: no "reached in 60 of 100" line and no single-year range anywhere; "came true N in 100" is enough.
+    caption = "From similar past cases. Not a forecast."
     lines = [f"{r['label']}: {r['value_text']}." + (f" {r['meaning']}." if r["meaning"] else "") for r in rows]
     text = f"Scores card for {name}:\n" + "\n".join(lines)
     a11y = f"Scores card for {name}. " + " ".join(lines)
