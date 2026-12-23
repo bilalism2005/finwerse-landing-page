@@ -46,7 +46,7 @@ const vsOf = (v: any): Vs => (v && (v.side === 'better' || v.side === 'worse') &
 
 /**
  * The full scores card (owner 2026-12-23): a small table, periods across; rows for the move (▲/▼ size, how often it came true),
- * against most stocks and against the Nifty 50 (▲ Better / ▼ Worse N in 100, the average stock under it) and the day's rank.
+ * against most stocks and against the Nifty 50 (▲ N "beat" / ▼ N "lost" in 100, against the average stock) and the day's rank.
  * Every cell has an arrow and a word as well as a colour. With very large text the list view is used instead (nothing is cut).
  */
 function ProbGrid({ block, ctx, focus, rows }: { block: Block; ctx: BlockCtx; focus?: boolean; rows: any[] }) {
@@ -63,9 +63,10 @@ function ProbGrid({ block, ctx, focus, rows }: { block: Block; ctx: BlockCtx; fo
       {v ? (
         <>
           <Text style={[big, { color: v.side === 'better' ? tokens.positive : tokens.negative }]} numberOfLines={1} adjustsFontSizeToFit>
-            {`${v.side === 'better' ? '\u25b2 Better' : '\u25bc Worse'} ${v.n}`}
+            {`${v.side === 'better' ? '\u25b2' : '\u25bc'} ${v.n}`}
           </Text>
-          {v.avg != null ? <Text style={small}>{`avg ${v.avg}`}</Text> : null}
+          {/* the arrow compares with the average stock; the word says what the number counts (46 "beat" can still be under half) */}
+          <Text style={small}>{`${v.side === 'better' ? 'beat' : 'lost'}${v.avg != null ? ` \u00b7 avg ${v.avg}` : ''}`}</Text>
         </>
       ) : <Text style={[small, { fontSize: 14 }]}>{'\u2014'}</Text>}
     </View>
