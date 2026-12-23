@@ -41,9 +41,87 @@ function ProbTiles({ block, ctx, focus, tiles }: { block: Block; ctx: BlockCtx; 
   );
 }
 
+type Vs = { side: 'better' | 'worse'; n: number; avg: number | null } | null;
+const vsOf = (v: any): Vs => (v && (v.side === 'better' || v.side === 'worse') && isNum(v.n) ? { side: v.side, n: v.n, avg: isNum(v.avg) ? v.avg : null } : null);
+
+/**
+ * The full scores card (owner 2026-12-23): a small table, periods across; rows for the move (▲/▼ size, how often it came true),
+ * against most stocks and against the Nifty 50 (▲ Better / ▼ Worse N in 100, the average stock under it) and the day's rank.
+ * Every cell has an arrow and a word as well as a colour. With very large text the list view is used instead (nothing is cut).
+ */
+function ProbGrid({ block, ctx, focus, rows }: { block: Block; ctx: BlockCtx; focus?: boolean; rows: any[] }) {
+  const { styles: s, tokens } = ctx;
+  const cols = rows.map((r) => ({ t: tileOf(r), raw: r?.tile ?? {} }));
+  const total = cols.find((c) => c.t?.total != null)?.t?.total ?? null;
+  const cell = { flex: 1, alignItems: 'center' as const, paddingVertical: 6 };
+  const label = { width: 84, color: tokens.textSecondary, fontSize: 13, fontWeight: '600' as const };
+  const small = { color: tokens.textSecondary, fontSize: 12, marginTop: 1 };
+  const big = { fontSize: 16, fontWeight: '700' as const };
+  const divider = { borderTopWidth: 1, borderTopColor: tokens.dividerSubtle };
+  const vsCell = (v: Vs, key: string) => (
+    <View key={key} style={cell}>
+      {v ? (
+        <>
+          <Text style={[big, { color: v.side === 'better' ? tokens.positive : tokens.negative }]} numberOfLines={1} adjustsFontSizeToFit>
+            {`${v.side === 'better' ? '\u25b2 Better' : '\u25bc Worse'} ${v.n}`}
+          </Text>
+          {v.avg != null ? <Text style={small}>{`avg ${v.avg}`}</Text> : null}
+        </>
+      ) : <Text style={[small, { fontSize: 14 }]}>{'\u2014'}</Text>}
+    </View>
+  );
+  const hasNifty = cols.some((c) => vsOf(c.raw.vs_nifty));
+  return (
+    <BlockFrame block={block} ctx={ctx} focus={focus}>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <View style={{ width: 84 }} />
+        {cols.map((c, i) => (
+          <View key={`h${i}`} style={cell}><Text style={s.pillPeriod}>{periodName(c.t?.period ?? c.raw.period)}</Text></View>
+        ))}
+      </View>
+      <View style={[{ flexDirection: 'row', alignItems: 'center' }, divider]}>
+        <Text style={label}>Move</Text>
+        {cols.map((c, i) => (
+          <View key={`m${i}`} style={cell}>
+            {c.t ? (
+              <>
+                <Text style={[big, { color: c.t.dir === 'up' ? tokens.positive : tokens.negative }]} numberOfLines={1} adjustsFontSizeToFit>
+                  {`${c.t.dir === 'up' ? '\u25b2' : '\u25bc'} ${c.t.move.replace(/^[+-]/, '')}`}
+                </Text>
+                {c.t.cameTrue != null ? <Text style={small}>{`${c.t.cameTrue}/100 true`}</Text> : null}
+              </>
+            ) : <Text style={[small, { fontSize: 14 }]}>{'\u2014'}</Text>}
+          </View>
+        ))}
+      </View>
+      <View style={[{ flexDirection: 'row', alignItems: 'center' }, divider]}>
+        <Text style={label}>vs most stocks</Text>
+        {cols.map((c, i) => vsCell(vsOf(c.raw.vs_most), `b${i}`))}
+      </View>
+      {hasNifty ? (
+        <View style={[{ flexDirection: 'row', alignItems: 'center' }, divider]}>
+          <Text style={label}>vs Nifty 50</Text>
+          {cols.map((c, i) => vsCell(vsOf(c.raw.vs_nifty), `n${i}`))}
+        </View>
+      ) : null}
+      <View style={[{ flexDirection: 'row', alignItems: 'center' }, divider]}>
+        <Text style={label}>{total != null ? `Rank of ${total.toLocaleString('en-IN')}` : 'Rank'}</Text>
+        {cols.map((c, i) => (
+          <View key={`r${i}`} style={cell}>
+            <Text style={[big, { color: tokens.textPrimary, fontSize: 15 }]}>{c.t?.rank != null ? `#${c.t.rank.toLocaleString('en-IN')}` : '\u2014'}</Text>
+          </View>
+        ))}
+      </View>
+    </BlockFrame>
+  );
+}
+
 export function FactList({ block, ctx, focus }: { block: Block; ctx: BlockCtx; focus?: boolean }) {
   const s = ctx.styles;
   const rows: any[] = block.data.rows;
+  if (block.data.layout === 'grid' && rows.length > 0 && rows.every((r) => r?.tile && typeof r.tile.period === 'string') && !stripWraps(ctx.fontScale)) {
+    return <ProbGrid block={block} ctx={ctx} focus={focus} rows={rows} />;
+  }
   if (block.data.layout === 'tiles') {
     const tiles = rows.map(tileOf);
     if (tiles.length > 0 && tiles.every((t) => t !== null)) {
