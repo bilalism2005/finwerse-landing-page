@@ -37,6 +37,27 @@ interface ScoresCache {
 
 export type IndexRefreshResult = 'updated' | 'not_modified' | 'failed';
 
+// -- Company name for a symbol (design review 2026-12-23, H2) ------------------
+let nameMap: Map<string, string> | null = null;
+
+/** The company name of `symbol` from the saved search list (no network); null when the list is not saved yet or has no such stock. */
+export async function cachedCompanyName(symbol: string): Promise<string | null> {
+  const sym = (symbol || '').toUpperCase();
+  if (!sym) return null;
+  if (!nameMap) {
+    try {
+      const raw = await AsyncStorage.getItem(INDEX_KEY);
+      const cache = raw ? (JSON.parse(raw) as IndexCache) : null;
+      if (!cache || !isValidItems(cache.items)) return null;
+      nameMap = new Map(cache.items.map((it) => [String(it[0]).toUpperCase(), String(it[1] ?? '')]));
+    } catch {
+      return null;
+    }
+  }
+  const n = nameMap.get(sym);
+  return n && n.trim() ? n : null;
+}
+
 // -- Index ------------------------------------------------------------------
 
 export interface LoadedIndex {

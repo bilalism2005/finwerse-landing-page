@@ -245,6 +245,8 @@ import { buildRowLabel, scoreDisplay } from './rowLabel.ts';
 
 test('scoreDisplay bands the rounded value (65.6 -> 66 green Strong)', () => {
   assert.deepEqual(scoreDisplay(65.6), { rounded: 66, band: 'green', word: 'Strong' });
+  assert.equal(scoreDisplay(50)?.word, 'Okayish');
+  assert.equal(scoreDisplay(20)?.word, 'Weak');   // design review 2026-12-23: never 'Building' for a weak score
   assert.equal(scoreDisplay(65.4)?.band, 'amber');
   assert.equal(scoreDisplay(39.4)?.band, 'red');
   assert.equal(scoreDisplay(undefined), null);

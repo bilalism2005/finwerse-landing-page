@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { cachedCompanyName } from '../../src/search/searchIndexService';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -74,6 +75,8 @@ export default function StockDetailScreen() {
   // One cached request holds all three timeframes (UI pass 2026-12-22): the saved copy shows at once, a fresh one
   // loads quietly behind it, and switching Short / Medium / Long never re-downloads or blanks the screen.
   const upper = symbol ? String(symbol).toUpperCase() : null;
+  const [companyName, setCompanyName] = useState<string | null>(null);
+  useEffect(() => { let alive = true; void cachedCompanyName(String(symbol ?? '')).then((n) => { if (alive) setCompanyName(n); }); return () => { alive = false; }; }, [symbol]);
   const scores = useCached(upper ? `stock:${upper}` : null, () => getStockDetailAll(upper as string), 10 * MINUTE);
   const data = scores.data?.[timeframe] ?? null;
   const loading = scores.loading;
@@ -108,8 +111,9 @@ export default function StockDetailScreen() {
       </View>
 
       <View style={styles.headerTitleBlock}>
-        <Text style={styles.ticker}>{symbol?.toUpperCase()}</Text>
-        <Text style={styles.descriptor}>· NSE</Text>
+        {/* Design review 2026-12-23 (H2): the company name first, the ticker under it (name from the saved search list) */}
+        <Text style={styles.ticker} numberOfLines={2}>{companyName ?? symbol?.toUpperCase()}</Text>
+        <Text style={styles.descriptor}>{companyName ? `${symbol?.toUpperCase()} \u00b7 NSE` : 'NSE'}</Text>
       </View>
 
       {/* Timeframe control — restyled to Home's segmented-control token, same 3-way selector */}
@@ -163,7 +167,8 @@ export default function StockDetailScreen() {
               <Text style={[styles.heroScore, { color: getBandColor(tokens, getBand(Number(data!.overall))) }]}>
                 {Math.round(Number(data!.overall))}
               </Text>
-              <Text style={styles.heroScoreSuffix}> / 100</Text>
+              {/* Design review 2026-12-23 (C2): the score runs from -100 to 100, so no "/ 100" */}
+              <Text style={styles.heroScoreSuffix}>  (-100 to 100)</Text>
             </View>
             {(() => {
               const band = getBand(Number(data!.overall));

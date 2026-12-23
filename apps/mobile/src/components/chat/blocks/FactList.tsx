@@ -29,7 +29,7 @@ function ProbTiles({ block, ctx, focus, tiles }: { block: Block; ctx: BlockCtx; 
               <Text style={[s.pillScore, { color }]} numberOfLines={1} adjustsFontSizeToFit>
                 {`${t.dir === 'up' ? '\u25b2' : '\u25bc'} ${t.move.replace(/^[+-]/, '')}`}
               </Text>
-              {t.cameTrue != null ? <Text style={s.pillBand}>{`${t.cameTrue}/100 came true`}</Text> : null}
+              {t.cameTrue != null ? <Text style={[s.pillBand, { color: tokens.textSecondary }]}>{`${t.cameTrue}/100 came true`}</Text> : null}
               {t.rank != null ? (
                 <Text style={s.tag}>{`Rank ${t.rank.toLocaleString('en-IN')}${t.total != null ? ` of ${t.total.toLocaleString('en-IN')}` : ''}`}</Text>
               ) : null}

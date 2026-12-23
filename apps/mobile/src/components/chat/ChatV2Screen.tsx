@@ -14,6 +14,7 @@ import { StatusIndicator } from './StatusIndicator';
 import { useAnnounceReplies } from './useScreenReader';
 import { NoticeScreen } from './NoticeScreen';
 import { ThreadsModal } from './ThreadsModal';
+import { useReduceMotion } from './useReduceMotion';
 import {
   COMPOSER_PLACEHOLDER, COUNTER_THRESHOLD, EMPTY_HELP, EMPTY_TITLE, FOOTER_DISCLAIMER, HEADER_SUBTITLE,
   HEADER_TITLE, MAX_MESSAGE_CHARS, SUGGESTIONS,
@@ -48,6 +49,7 @@ export function ChatV2Screen() {
   // Jump buttons while scrolling (owner 2026-12-23, "like Claude"): a small ↑ takes the reader to the start of the message above
   // the top of the screen (the most recent message's start first), a small ↓ to the bottom. They show while the reader scrolls,
   // and fade after a short pause once back at the bottom.
+  const reduceMotion = useReduceMotion();       // design review 2026-12-23: the jumps do not animate with Reduce Motion on
   const scrollY = useRef(0);
   const starts = useRef<Record<number, number>>({});
   const [nav, setNav] = useState<{ up: boolean; down: boolean }>({ up: false, down: false });
@@ -62,11 +64,11 @@ export function ChatV2Screen() {
   const jumpUp = () => {
     const y = previousStart(Object.values(starts.current), scrollY.current);
     pinned.current = false;
-    listRef.current?.scrollToOffset({ offset: Math.max(0, y - 8), animated: true });
+    listRef.current?.scrollToOffset({ offset: Math.max(0, y - 8), animated: !reduceMotion });
   };
   const jumpDown = () => {
     pinned.current = true;
-    listRef.current?.scrollToEnd({ animated: true });
+    listRef.current?.scrollToEnd({ animated: !reduceMotion });
   };
   const lastUserId = [...s.messages].reverse().find((m) => m.role === 'user')?.id;
   const seen = useRef<{ thread: string | null; user?: string }>({ thread: null });

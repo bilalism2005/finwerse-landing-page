@@ -7,8 +7,8 @@ import { getBand, type Band } from '../theme/score-band.ts';
 export interface ScoreDisplay {
   rounded: number;
   band: Band;
-  /** "Strong" when the rounded score is Green (>= 66), else "Building". */
-  word: 'Strong' | 'Building';
+  /** The shared band word (design review 2026-12-23, C3: "Building" for a weak score contradicted every other screen). */
+  word: 'Strong' | 'Okayish' | 'Weak';
 }
 
 /** Band is computed on the displayed integer so number and colour can never disagree. */
@@ -16,7 +16,7 @@ export function scoreDisplay(score: number | null | undefined): ScoreDisplay | n
   if (score === null || score === undefined || !Number.isFinite(score)) return null;
   const rounded = Math.round(score);
   const band = getBand(rounded);
-  return { rounded, band, word: band === 'green' ? 'Strong' : 'Building' };
+  return { rounded, band, word: band === 'green' ? 'Strong' : band === 'amber' ? 'Okayish' : 'Weak' };
 }
 
 export function buildRowLabel(opts: {

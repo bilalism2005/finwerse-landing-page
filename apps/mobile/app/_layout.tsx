@@ -2,7 +2,7 @@ import { useFonts } from 'expo-font';
 import { Stack, router, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo, View, ActivityIndicator } from 'react-native';
+import { AccessibilityInfo, View, ActivityIndicator, Text } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StatusBar } from 'expo-status-bar';
 import { initSupabase, AuthProvider, useAuth } from '@finwerse/shared';
@@ -75,6 +75,8 @@ function AuthGate() {
         }}
       >
         <ActivityIndicator size="large" color={tokens.accent} />
+        {/* Design review 2026-12-23 (H1): say what is happening, never a bare spinner */}
+        <Text style={{ marginTop: 12, color: tokens.textSecondary, fontSize: 15 }}>Opening Finwerse…</Text>
       </View>
     );
   }

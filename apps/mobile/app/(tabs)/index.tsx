@@ -60,7 +60,7 @@ function DelayedSearching({ styles, color }: { styles: ReturnType<typeof createS
   );
 }
 
-/** Shared score column for search rows and ranked rows: banded number + Strong/Building, or a reserved-width empty state. */
+/** Shared score column for search rows and ranked rows: banded number + Weak / Okayish / Strong, or a reserved-width empty state. */
 function ScoreBlock({ score, tokens, styles }: { score: number | null | undefined; tokens: ThemeTokens; styles: ReturnType<typeof createStyles> }) {
   const d = scoreDisplay(score);
   if (!d) {
@@ -79,7 +79,7 @@ function ScoreBlock({ score, tokens, styles }: { score: number | null | undefine
         {d.rounded}
       </Text>
       <Text
-        style={[styles.statusLabel, { color: d.band === 'green' ? tokens.positive : tokens.textSecondary }]}
+        style={[styles.statusLabel, { color: getBandColor(tokens, d.band) }]}
         maxFontSizeMultiplier={1.6}
       >
         {d.word}
