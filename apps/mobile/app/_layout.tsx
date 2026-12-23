@@ -153,6 +153,7 @@ export default function RootLayout() {
             <Stack.Screen name="alerts" options={{ headerShown: false }} />
             <Stack.Screen name="impulse" options={{ headerShown: false }} />
             <Stack.Screen name="news" options={{ headerShown: false }} />
+            <Stack.Screen name="connection" options={{ headerShown: false }} />
             <Stack.Screen name="+not-found" />
           </Stack>
         </AuthProvider>

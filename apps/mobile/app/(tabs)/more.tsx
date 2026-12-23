@@ -15,13 +15,14 @@ interface MoreRow {
   key: string;
   label: string;
   icon: IconSymbolName;
-  route: '/alerts' | '/impulse' | '/news';
+  route: '/alerts' | '/impulse' | '/news' | '/connection';
 }
 
 const ROWS: MoreRow[] = [
   { key: 'alerts', label: 'Alerts', icon: 'bell.fill', route: '/alerts' },
   { key: 'impulse', label: 'Impulse Analyzer', icon: 'chart.line.down.right', route: '/impulse' },
   { key: 'news', label: 'Market News', icon: 'newspaper.fill', route: '/news' },
+  { key: 'connection', label: 'Check connection', icon: 'bolt.fill', route: '/connection' },
 ];
 
 const APPEARANCE_OPTIONS: { value: ThemeMode; label: string }[] = [
