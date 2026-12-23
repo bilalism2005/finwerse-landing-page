@@ -28,6 +28,7 @@ const MAPPING: Record<string, React.ComponentProps<typeof MaterialIcons>['name']
   'star': 'star-border',
   'chart.line.uptrend.xyaxis': 'show-chart',
   'arrow.up': 'arrow-upward',
+  'arrow.down': 'arrow-downward',
   'bolt.fill': 'bolt',
   'rectangle.portrait.and.arrow.right': 'logout',
   'hand.thumbsup': 'thumb-up-off-alt',

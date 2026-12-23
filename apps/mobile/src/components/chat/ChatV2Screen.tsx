@@ -8,7 +8,7 @@ import { latestAssistantId } from '../../chat/store';
 import { useThemeStore, useThemeTokens } from '../../store/themeStore';
 import { IconSymbol } from '../../../components/ui/IconSymbol';
 import { createChatStyles } from './chatStyles';
-import { isNearBottom, shouldStick } from '../../chat/scroll';
+import { isNearBottom, previousStart, shouldStick } from '../../chat/scroll';
 import { MessageItem } from './MessageItem';
 import { StatusIndicator } from './StatusIndicator';
 import { useAnnounceReplies } from './useScreenReader';
@@ -44,6 +44,30 @@ export function ChatV2Screen() {
     requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
   };
   const stickIfPinned = () => { if (pinned.current) toEnd(); };
+
+  // Jump buttons while scrolling (owner 2026-12-23, "like Claude"): a small ↑ takes the reader to the start of the message above
+  // the top of the screen (the most recent message's start first), a small ↓ to the bottom. They show while the reader scrolls,
+  // and fade after a short pause once back at the bottom.
+  const scrollY = useRef(0);
+  const starts = useRef<Record<number, number>>({});
+  const [nav, setNav] = useState<{ up: boolean; down: boolean }>({ up: false, down: false });
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const Cell = useMemo(() => function Cell({ index, style, onLayout, children, ...rest }: any) {
+    return (
+      <View {...rest} style={style} onLayout={(e) => { starts.current[index] = e.nativeEvent.layout.y; onLayout?.(e); }}>
+        {children}
+      </View>
+    );
+  }, []);
+  const jumpUp = () => {
+    const y = previousStart(Object.values(starts.current), scrollY.current);
+    pinned.current = false;
+    listRef.current?.scrollToOffset({ offset: Math.max(0, y - 8), animated: true });
+  };
+  const jumpDown = () => {
+    pinned.current = true;
+    listRef.current?.scrollToEnd({ animated: true });
+  };
   const lastUserId = [...s.messages].reverse().find((m) => m.role === 'user')?.id;
   const seen = useRef<{ thread: string | null; user?: string }>({ thread: null });
   useEffect(() => {
@@ -168,8 +192,10 @@ export function ChatV2Screen() {
             </View>
           </View>
         ) : (
+          <View style={styles.flex}>
           <FlatList
             ref={listRef}
+            CellRendererComponent={Cell}
             data={s.messages}
             keyExtractor={(m) => m.id}
             contentContainerStyle={styles.list}
@@ -184,6 +210,11 @@ export function ChatV2Screen() {
             onScroll={(e) => {
               const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
               pinned.current = isNearBottom(contentOffset.y, layoutMeasurement.height, contentSize.height);
+              scrollY.current = contentOffset.y;
+              const scrollable = contentSize.height > layoutMeasurement.height + 40;
+              setNav({ up: scrollable && contentOffset.y > 24, down: scrollable && !pinned.current });
+              if (hideTimer.current) clearTimeout(hideTimer.current);
+              hideTimer.current = setTimeout(() => setNav((n) => (pinned.current ? { up: false, down: false } : n)), 2000);
             }}
             scrollEventThrottle={100}
             renderItem={({ item }) => (
@@ -203,6 +234,21 @@ export function ChatV2Screen() {
               />
             )}
           />
+          {nav.up || nav.down ? (
+            <View style={styles.jumpBar} pointerEvents="box-none">
+              {nav.up ? (
+                <Pressable onPress={jumpUp} style={styles.jumpBtn} hitSlop={8} accessibilityRole="button" accessibilityLabel="Go to the start of the previous message">
+                  <IconSymbol name="arrow.up" size={18} color={tokens.textSecondary} />
+                </Pressable>
+              ) : null}
+              {nav.down ? (
+                <Pressable onPress={jumpDown} style={styles.jumpBtn} hitSlop={8} accessibilityRole="button" accessibilityLabel="Go to the latest message">
+                  <IconSymbol name="arrow.down" size={18} color={tokens.textSecondary} />
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+          </View>
         )}
 
         {s.error ? (

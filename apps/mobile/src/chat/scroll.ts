@@ -19,3 +19,13 @@ export function isNearBottom(offsetY: number, viewportHeight: number, contentHei
 export function shouldStick(opts: { pinned: boolean; threadChanged?: boolean; newUserMessage?: boolean }): boolean {
   return !!(opts.threadChanged || opts.newUserMessage || opts.pinned);
 }
+
+
+/**
+ * The start (y) of the message to jump to with the ↑ button: the last message start above the top of the screen (a few points of
+ * slack so a message already at the top jumps to the one before it); 0 when there is none.
+ */
+export function previousStart(starts: number[], offsetY: number, slack = 8): number {
+  const above = starts.filter((y) => y < offsetY - slack);
+  return above.length ? Math.max(...above) : 0;
+}

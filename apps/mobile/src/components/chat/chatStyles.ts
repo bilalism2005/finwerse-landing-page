@@ -24,6 +24,12 @@ export function createChatStyles(t: ThemeTokens) {
     pressed: { opacity: 0.75 },
     // messages
     list: { padding: 16, paddingBottom: 12, flexGrow: 1 },
+    // ↑ / ↓ jump buttons while scrolling (owner 2026-12-23): small and quiet; hitSlop on each brings the touch target to 50 points.
+    jumpBar: { position: 'absolute', right: 12, bottom: 12, gap: 8, alignItems: 'center' },
+    jumpBtn: {
+      width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center',
+      backgroundColor: t.elevatedSurface, borderWidth: 1, borderColor: t.dividerStrong, opacity: 0.92,
+    },
     row: { marginBottom: 16 },
     userRow: { alignItems: 'flex-end' },
     userBubble: {

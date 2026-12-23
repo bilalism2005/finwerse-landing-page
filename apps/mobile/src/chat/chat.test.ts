@@ -600,3 +600,13 @@ test('one money formatter: Indian grouping, paise on prices, whole rupees on tot
   assert.equal(plural(2, 'trade', 'trades'), '2 trades');
   assert.equal(plural(12500, 'share', 'shares'), '12,500 shares');
 });
+
+test('↑ jump: goes to the start of the message above the top of the screen, then the one before it', async () => {
+  const { previousStart } = await import('./scroll.ts');
+  const starts = [0, 400, 900, 1500];
+  assert.equal(previousStart(starts, 1200), 900);   // reading inside the 3rd message: its own start
+  assert.equal(previousStart(starts, 900), 400);    // already at a message start: the one before it
+  assert.equal(previousStart(starts, 905), 400);    // within the slack of a start counts as "at" it
+  assert.equal(previousStart(starts, 3), 0);        // near the top: the top
+  assert.equal(previousStart([], 500), 0);
+});
