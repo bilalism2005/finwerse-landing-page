@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { getSupabase } from '@finwerse/shared';
+import { sessionQuick } from '@finwerse/shared';
 
 const isProd = process.env.APP_ENV === 'production';
 export const API_BASE_URL = isProd
@@ -15,8 +15,8 @@ export const apiClient = axios.create({
 // verify the authenticated user.
 apiClient.interceptors.request.use(async (config) => {
   try {
-    const supabase = getSupabase();
-    const { data: { session } } = await supabase.auth.getSession();
+    // Never waits more than a few seconds for the sign-in (a slow renewal used to hold every request back with no limit).
+    const session = await sessionQuick();
     if (session?.access_token) {
       config.headers.Authorization = `Bearer ${session.access_token}`;
     }

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { hapticLight, hapticSuccess, withHaptics } from '../haptics';
 import { currentUserId, readCache, writeCache } from '../cache/cache';
-import { getSupabase } from '@finwerse/shared';
+import { getSupabase, sessionQuick } from '@finwerse/shared';
 import { apiClient } from '../api/client';
 
 // Most actions here try a direct Supabase call FIRST (sub-50ms, no FastAPI
@@ -88,7 +88,7 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
     // 1. Try Direct Supabase Query (sub-50ms instant response)
     try {
       const supabase = getSupabase();
-      const { data: { session } } = await supabase.auth.getSession();
+      const session = await sessionQuick();
       
       if (session?.user?.id) {
         let q = supabase
@@ -130,7 +130,7 @@ export const usePortfolioStore = create<PortfolioState>((set, get) => ({
     // 1. Try Direct Supabase Insert
     try {
       const supabase = getSupabase();
-      const { data: { session } } = await supabase.auth.getSession();
+      const session = await sessionQuick();
 
       if (session?.user?.id) {
         const row: any = {

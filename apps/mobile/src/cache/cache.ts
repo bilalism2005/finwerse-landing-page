@@ -7,6 +7,8 @@
 // (`clearAllCache`), so a second account on the same phone never sees the first one's data.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { limited } from './limit';
+export { FetchTimeout } from './limit';
 
 const PREFIX = '@finwerse/cache_v1/';
 type Entry<T> = { at: number; data: T };
@@ -40,11 +42,20 @@ export function writeCache<T>(key: string, data: T): Entry<T> {
   return e;
 }
 
+/**
+ * The longest one shared fetch may take. Before this limit (owner report 2026-12-23) a fetch that never finished stayed
+ * "in flight" for good: every later refresh of that screen joined it, so the spinner turned forever and no new request
+ * was ever sent. Now it fails after this long, the screen shows its "couldn't refresh" state and the next refresh starts
+ * a new request.
+ */
+export const FETCH_LIMIT_MS = 45_000;
+
+
 /** One request per key at a time: a second screen asking for the same data shares the first request. */
 export function fetchShared<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
   const running = inFlight.get(key) as Promise<T> | undefined;
   if (running) return running;
-  const p = fetcher()
+  const p = limited(fetcher(), FETCH_LIMIT_MS)
     .then((data) => { writeCache(key, data); return data; })
     .finally(() => { inFlight.delete(key); });
   inFlight.set(key, p);
@@ -140,8 +151,8 @@ export const MINUTE = 60_000;
 /** The signed-in user's id, for keys of private data (portfolio, health, alerts); null when signed out. */
 export async function currentUserId(): Promise<string | null> {
   try {
-    const { getSupabase } = await import('@finwerse/shared');
-    const { data: { session } } = await getSupabase().auth.getSession();
+    const { sessionQuick } = await import('@finwerse/shared');
+    const session = await sessionQuick();
     return session?.user?.id ?? null;
   } catch {
     return null;

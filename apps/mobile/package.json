@@ -47,7 +47,8 @@
     "web": "expo start --web",
     "test:search": "node --test src/search/matcher.test.ts",
     "test:chat": "node --test src/chat/chat.test.ts src/chat/store.test.ts",
-    "test:probability": "node --test src/probability/lines.test.ts"
+    "test:probability": "node --test src/probability/lines.test.ts",
+    "test:limits": "node --test src/cache/limit.test.ts"
   },
   "private": true
 }
