@@ -1282,6 +1282,40 @@ check("'Tell me about the fall scores of this stock' after Reliance: the scores 
       "Past-results data is not available" not in _txt and "Scores card for Reliance Industries Limited" in _txt
       and "\u25bc Short \u00b7 two weeks: -5.2%" in _txt and "\u25bc Medium \u00b7 six weeks: -8.8%" in _txt and "\u25b2" not in _txt)
 
+print("--- the stock in focus carries over to a follow-up that names no stock (owner screenshot 2026-12-23, logged turn: intents [])")
+
+
+def _empty_router_for(msgs, ideas=False):
+    """The live router model's reading in the owner's log: NO intents and no stock for a follow-up like 'Tell me about the fall scores'."""
+    def fn(req):
+        out = _json.loads(keyword_router_json(req))
+        if req.meta.get("message", "") in msgs:
+            out.update({"intents": [], "stock_mentions": [], "uses_that_stock": False, "wants_stock_ideas": ideas})
+        return _json.dumps(out)
+    return fn
+
+
+_fr = ScriptedModel("fake-router", _empty_router_for({"Tell me about the fall scores"}))
+_ag, _dp, _ = make_agent(router_models=[_fr])
+run(collect(_ag, user_id="u_none", message="Tell me about Reliance", thread_id="focus1", client_message_id="fo1"))
+_e = run(collect(_ag, user_id="u_none", message="Tell me about the fall scores", thread_id="focus1", client_message_id="fo2"))
+_t = text_of(_e)
+check("'Tell me about the fall scores' after Reliance (router: no intents): Reliance's scores card with the FALL rows, not 'What would you like to know?'",
+      "Scores card for Reliance Industries Limited" in _t and "\u25bc Short \u00b7 two weeks: -5.2%" in _t and "What would you like to know" not in _t
+      and last_rec(_dp)["stock_symbols"] == ["RELIANCE"])
+check("... and the router model is told which stock is in focus", any("Stock in focus (the last stock discussed): Reliance Industries Limited (RELIANCE)" in r.system for r in _fr.requests))
+_ag2, _dp2, _ = make_agent(router_models=[ScriptedModel("fake-router", _empty_router_for({"Tell me about the fall scores"}))])
+_e2 = run(collect(_ag2, user_id="u_none", message="Tell me about the fall scores", thread_id="focus2", client_message_id="fo3"))
+check("... with no stock discussed yet, the same message still gets the plain 'which stock' help (nothing is invented)", "Scores card" not in text_of(_e2))
+_ag3, _dp3, _ = make_agent()
+run(collect(_ag3, user_id="u_none", message="Tell me about Reliance", thread_id="focus3", client_message_id="fo4"))
+run(collect(_ag3, user_id="u_none", message="Tell me about TCS", thread_id="focus3", client_message_id="fo5"))
+check("... a newly named stock always wins over the stock in focus", last_rec(_dp3)["stock_symbols"] == ["TCS"])
+_ag4, _dp4, _ = make_agent(router_models=[ScriptedModel("fake-router", _empty_router_for({"show me the best stocks by score"}, ideas=True))])
+run(collect(_ag4, user_id="u_none", message="Tell me about Reliance", thread_id="focus4", client_message_id="fo6"))
+run(collect(_ag4, user_id="u_none", message="show me the best stocks by score", thread_id="focus4", client_message_id="fo7"))
+check("... a request for stock ideas is not pinned to the stock in focus (it stays the ranked list)", last_rec(_dp4)["intents"] == ["ranked_list"])
+
 print()
 if failures:
     print(f"{len(failures)} FAILED:")

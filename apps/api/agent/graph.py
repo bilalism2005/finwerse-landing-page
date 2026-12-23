@@ -327,8 +327,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         if state.get("chip_intent"):
             return _chip_route(state, state["chip_intent"], resolver)
         ctx = state.get("context", {})
+        focus_syms = (ctx.get("entity_memory") or {}).get("stocks") or []
+        focus = f"{resolver.display(focus_syms[0])} ({focus_syms[0]})" if focus_syms else ""
         rr, scan = await asyncio.gather(
-            router_mod.route(deps.models.router, message, ctx.get("messages", []), ctx.get("summary", "")),
+            router_mod.route(deps.models.router, message, ctx.get("messages", []), ctx.get("summary", ""), focus=focus),
             asyncio.to_thread(resolver.scan_message, message))
         # D12 (rule 15c): the router model is the authority on whether a company was NAMED. Its phrases are resolved; the free scan of the
         # whole message adds a stock only when it is an exact ticker/name/alias hit while the model is up, and never from an ordinary word.
@@ -370,11 +372,18 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             mentions = solid                                  # a clear mention suppresses weaker typo candidates
 
         intents = list(rr.intents)
-        if "past_performance" in intents and (solid or my_or_that) and router_mod.card_cue(message):
+        # Owner 2026-12-23 ("Tell me about the fall scores" right after a stock answer got "What would you like to know?"): a message that
+        # names no company but asks about a stock's data is about the stock in focus, whatever the router model labelled it. Checked in code
+        # so a model slip cannot drop the conversation's stock; a newly named stock always wins (solid), and an unfound name is not this.
+        in_focus = (bool(focus_syms) and not solid and not unresolved and router_mod.stock_data_cue(message)
+                    and not rr.wants_stock_ideas and rr.criteria_request == "none" and "ranked_list" not in rr.intents)
+        if in_focus and not intents:
+            intents = ["stock_overview"]
+        if "past_performance" in intents and (solid or my_or_that or in_focus) and router_mod.card_cue(message):
             intents = list(dict.fromkeys("stock_overview" if i == "past_performance" else i for i in intents))   # rule 10r: the scores card answers it
-        criteria = router_mod.is_criteria_request(rr, bool(solid) or my_or_that) and set(intents) <= (router_mod.DISCOVERY_GENERIC | {"sector"})
+        criteria = router_mod.is_criteria_request(rr, bool(solid) or my_or_that or in_focus) and set(intents) <= (router_mod.DISCOVERY_GENERIC | {"sector"})
         # D10 (rule 15b): discovery is decided by structure over the model's judgement, not by words.
-        discovery = not criteria and router_mod.is_discovery(intents, rr.wants_stock_ideas, bool(solid) or bool(unresolved) or my_or_that)
+        discovery = not criteria and router_mod.is_discovery(intents, rr.wants_stock_ideas, bool(solid) or bool(unresolved) or my_or_that or in_focus)
         if criteria or discovery:
             mentions = [m for m in mentions if m.kind != "confirm"]     # a loose typo is never a stock the user named here
         if discovery:

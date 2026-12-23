@@ -261,7 +261,7 @@ def _count(key: str) -> None:
 
 
 async def route(models: ModelChain, message: str, window: Sequence[Dict[str, str]], summary: str = "",
-                pending_prompt: Optional[str] = None, profile_line: str = "") -> RouterResult:
+                pending_prompt: Optional[str] = None, profile_line: str = "", focus: str = "") -> RouterResult:
     """Model first (JSON object, validated and normalised in code), a retry of the whole model chain on a 400 or an unusable answer
     (never on a rate limit), keyword router when every model failed. The deterministic flags (out of scope, guarantee, non-English)
     are merged in either way so a model slip cannot skip a safety rule."""
@@ -273,6 +273,11 @@ async def route(models: ModelChain, message: str, window: Sequence[Dict[str, str
         ctx_parts.append(f"Profile: {profile_line}")
     if pending_prompt:
         ctx_parts.append(f"Open question shown to the user: {pending_prompt}")
+    if focus:
+        # Owner 2026-12-23: "Tell me about the fall scores" right after a stock answer was read as no stock question at all.
+        ctx_parts.append(f"Stock in focus (the last stock discussed): {focus}. A message that names no company but asks about a stock's "
+                         "scores, rises or falls, chances, price, news, chart or indicators is about this stock: set uses_that_stock to true "
+                         "and the matching intent (stock_overview when unsure).")
     system = prompts.ROUTER_SYSTEM + ("\n\n" + "\n".join(ctx_parts) if ctx_parts else "")
     msgs = [{"role": m["role"], "content": m["text"]} for m in window[-config.ROUTER_WINDOW_MESSAGES:] if m.get("text")]
     msgs.append({"role": "user", "content": message})
@@ -334,6 +339,18 @@ _CARD_CUE_RE = re.compile(r"\b(?:falls?|falling|fell|drops?|dropping|loss(?:es)?
                           r"probabilit\w*|chances?|likel\w*|girne|girega|badhne|badhega)\b", re.IGNORECASE)
 _FALL_RE = re.compile(r"\b(?:falls?|falling|fell|drops?|dropping|loss(?:es)?|downside|down|girne|girega|neeche)\b", re.IGNORECASE)
 _RISE_RE = re.compile(r"\b(?:rises?|rising|rose|gains?|upside|up|profit|badhne|badhega|upar)\b", re.IGNORECASE)
+
+
+# A message about a stock's own data (owner 2026-12-23): with a stock in focus and no company named, it is about that stock.
+_STOCK_DATA_CUE_RE = re.compile(r"\b(?:scores?|scores?\s+card|fall\w*|fell|drops?|rise\w*|rose|gains?|loss(?:es)?|upside|downside|chances?|"
+                                r"probabilit\w*|likel\w*|price|prices|quote|news|headlines?|chart|technical|safety|sentiment|rsi|macd|cci|"
+                                r"indicators?|rank\w*|trend\w*|momentum|outlook|period|short\s+term|medium\s+term|long\s+term|deeper|details?|"
+                                r"more\s+about|why)\b", re.IGNORECASE)
+
+
+def stock_data_cue(message: str) -> bool:
+    """The message asks about a stock's data (scores, moves, price, news, indicators...), whatever stock it means."""
+    return bool(_STOCK_DATA_CUE_RE.search(message or ""))
 
 
 def card_cue(message: str) -> bool:
