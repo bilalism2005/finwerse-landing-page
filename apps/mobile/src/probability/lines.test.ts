@@ -77,7 +77,7 @@ test('rule 65: bottom group shows the fall line with its baseline and no "fell m
   assert.ok(!BANNED.test(all), all);
 });
 
-import { visualFor } from './lines.ts';
+import { visualFor, INTRO, rankLine, rightLine } from './lines.ts';
 
 test('visual card: big rank, three short stats with averages, two chips, one-line footer', () => {
   const v = visualFor(grouped, '22 Dec 2026');
@@ -175,4 +175,19 @@ test('owner 2026-12-24: no "at least this much in 60 of 100 cases" line and no s
       assert.ok(!/single years|years:|at least this much/.test(st.a11y + st.label), st.a11y);
     }
   }
+});
+
+test('owner 2026-12-24: every number is said inside a short plain sentence', () => {
+  const v = visualFor({ ...grouped, timeframe: 'short', score_rank: 15, rank_total: 2054, mv_conf: 60, mv_up_pct: 3.1, mv_up_came_true: 58, mv_dn_pct: 3, mv_dn_came_true: 50,
+    beats_most: 58, beats_most_avg: 50, beat_nifty: 48, beat_nifty_avg: 43, usual_loss_pct: 3.2, usual_loss_avg_pct: 4.3 });
+  const mv = v.stats[0];
+  assert.deepEqual([mv.head, mv.big, mv.tail], ['The price went up at least', '+3.1%', 'at some time within 2 weeks']);
+  assert.equal(rightLine(mv.accuracy!.cameTrue), 'When we showed this before, it was right 58 of 100 times.');
+  const most = v.stats.find((s) => s.key === 'most')!;
+  assert.deepEqual([most.head, most.big, most.tail], ['Did better than most stocks', '58 of 100', 'times · usual stock: 50']);
+  const loss = v.chips.find((c) => c.key === 'loss')!;
+  assert.deepEqual([loss.head, loss.big, loss.tail], ['When it fell, it usually fell', '3.2%', 'Usual stock: 4.3%']);
+  assert.equal(rankLine(15, 2054, v.rank!.group), `Rank today: 15 of 2,054 stocks (${v.rank!.group.toLowerCase()})`);
+  const all = [INTRO, ...v.stats.flatMap((s) => [s.head, s.big, s.tail]), ...v.chips.flatMap((c) => [c.head, c.big, c.tail])].join(' ');
+  assert.ok(!BANNED.test(all), all);
 });
