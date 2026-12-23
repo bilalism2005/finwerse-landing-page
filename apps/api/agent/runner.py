@@ -169,7 +169,11 @@ class Agent:
             elif "stream_out" in payload and not state["done_sent"]:
                 state["done_sent"] = True
                 st = (await self.graph.aget_state(cfg)).values
-                put(self._done(st, thread_id, run_id))
+                # The date and outcome come from stream_out's OWN update, not from the saved state: the Postgres checkpointer saves
+                # in the background, so reading the state here could return a checkpoint from before this turn's answer (owner
+                # screenshot 2026-12-23: a same-day answer still read "Data as of 31 Oct" on staging, never in the in-memory tests).
+                out = payload.get("stream_out") or {}
+                put(self._done(st, thread_id, run_id, outcome=out.get("outcome"), as_of=((out.get("answer_payload") or {}).get("data_as_of"))))
 
     @staticmethod
     def _reply(req: TurnRequest, pending: Dict[str, Any]) -> Dict[str, str]:
@@ -186,15 +190,12 @@ class Agent:
                 "blocks_v": int(req.blocks_v or 0), "chip_intent": req.chip_intent}
 
     @staticmethod
-    def _done(st: Dict[str, Any], thread_id: str, run_id: str, outcome: Optional[str] = None) -> Dict[str, Any]:
-        # The streamed footer date is the answer's own "Data as of" (answer.answer_as_of: the date of its main data), the same
-        # date the stored message carries. It used to be the OLDEST fact read, so company figures from October made a
-        # same-day answer read "Data as of 31 Oct". Only a turn with no composed answer falls back to the facts.
-        ans = st.get("answer") or {}
-        if ans.get("data_as_of"):
-            dates = [ans["data_as_of"]]
-        else:
-            dates = sorted(str(f["as_of"])[:10] for f in st.get("facts", []) if f.get("as_of"))
+    def _done(st: Dict[str, Any], thread_id: str, run_id: str, outcome: Optional[str] = None, as_of: Optional[str] = None) -> Dict[str, Any]:
+        # The streamed footer date is the answer's own "Data as of" (answer.answer_as_of: the date of its main data), the same date the
+        # stored message carries, handed over by the caller from stream_out's update. A turn with no composed answer (a fixed message,
+        # a question card) has no footer date: the old fallback, the OLDEST fact in the state, could include facts of earlier turns and
+        # made a same-day answer read "Data as of 31 Oct".
+        dates = [as_of] if as_of else []
         outcome = outcome or st.get("outcome") or "answered"
         pending_id = (st.get("pending") or {}).get("pending_id") if outcome == "asked" else None
         return events.done(run_id, thread_id, assistant_message_id(run_id, "choices" if outcome == "asked" else "answer", pending_id), outcome,

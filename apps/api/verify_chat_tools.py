@@ -1237,6 +1237,37 @@ check("... and no fixed chat sentence still claims probability scores do not exi
               for v in list(_answer_mod.LIMIT_SENTENCES.values()) + list(_templates_mod.UNAVAILABLE_SENTENCES.values() if hasattr(_templates_mod, "UNAVAILABLE_SENTENCES") else [])
               + [_templates_mod.RANKED_SHORT_FOOTER]))
 
+print("--- the scores card answers rise / fall questions about a stock (owner screenshot 2026-12-23: 'fall scores of this stock')")
+from agent import router as _router_mod  # noqa: E402
+from agent_testing.fakes import ScriptedModel, keyword_router_json  # noqa: E402
+import json as _json  # noqa: E402
+check("the asked-about side is read from the words: fall, rise, or neither / both",
+      _router_mod.card_side("Tell me about the fall scores of this stock") == "fall" and _router_mod.card_side("how much can it rise") == "rise"
+      and _router_mod.card_side("Tell me about Reliance") is None and _router_mod.card_side("rise or fall chances") is None
+      and _router_mod.card_cue("fall scores") and not _router_mod.card_cue("what happened last time it looked like this"))
+_fall = asyncio.run(tool_probability(ToolEnv(repo=FakeRepository(), clock=_clk), "RELIANCE", side="fall"))
+_rise = asyncio.run(tool_probability(ToolEnv(repo=FakeRepository(), clock=_clk), "INFY", side="rise"))
+check("... a top-half stock asked about falls shows its fall row; a bottom-half stock asked about rises shows its rise row (stored numbers)",
+      _fall.data["rows"]["short"]["side"] == "fall" and _fall.data["rows"]["short"]["move_pct"] == 5.2 and _fall.data["rows"]["short"]["came_true"] == 53
+      and _rise.data["rows"]["short"]["side"] == "rise" and _rise.data["rows"]["short"]["move_pct"] == 3.1)
+
+
+def _past_perf_router(req):
+    """The live router model's reading in the owner's screenshot: past_performance, pointing back to the earlier stock."""
+    out = _json.loads(keyword_router_json(req))
+    if "fall scores" in req.meta.get("message", ""):
+        out.update({"intents": ["past_performance"], "stock_mentions": [], "uses_that_stock": True})
+    return _json.dumps(out)
+
+
+_agent, _deps, _ = make_agent(router_models=[ScriptedModel("fake-router", _past_perf_router)])
+run(collect(_agent, user_id="u_none", message="Tell me about Reliance", thread_id="fall1", client_message_id="f1"))
+_evs = run(collect(_agent, user_id="u_none", message="Tell me about the fall scores of this stock", thread_id="fall1", client_message_id="f2"))
+_txt = text_of(_evs)
+check("'Tell me about the fall scores of this stock' after Reliance: the scores card with the FALL row for each period, not 'past-results not available'",
+      "Past-results data is not available" not in _txt and "Scores card for Reliance Industries Limited" in _txt
+      and "fell at some point -5.2%" in _txt and "fell at some point -8.8%" in _txt and "rose at some point" not in _txt)
+
 print()
 if failures:
     print(f"{len(failures)} FAILED:")

@@ -367,6 +367,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             mentions = solid                                  # a clear mention suppresses weaker typo candidates
 
         intents = list(rr.intents)
+        if "past_performance" in intents and (solid or my_or_that) and router_mod.card_cue(message):
+            intents = list(dict.fromkeys("stock_overview" if i == "past_performance" else i for i in intents))   # rule 10r: the scores card answers it
         criteria = router_mod.is_criteria_request(rr, bool(solid) or my_or_that) and set(intents) <= (router_mod.DISCOVERY_GENERIC | {"sector"})
         # D10 (rule 15b): discovery is decided by structure over the model's judgement, not by words.
         discovery = not criteria and router_mod.is_discovery(intents, rr.wants_stock_ideas, bool(solid) or bool(unresolved) or my_or_that)
@@ -398,7 +400,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         flags = {"guarantee": rr.guarantee, "asks_to_act": asks_to_act, "non_english": rr.non_english, "unresolved_phrases": unresolved,
                  "beyond_12_months": bool(horizon and horizon.beyond_12_months), "topic": rr.topic,
                  "asks_forecast": bool(rr.asks_forecast) and router_mod.forecast_cue(message) and not discovery and not criteria, "router_source": rr.source,
-                 "router_unavailable": rr.unavailable_reason}
+                 "router_unavailable": rr.unavailable_reason, "card_side": router_mod.card_side(message)}
         if discovery and rr.criteria_text.strip() and router_mod.parse_horizon(rr.criteria_text, []) is None:       # 'short term' is a period, not a filter
             flags["criteria_note"] = templates.criteria_sentence(rr.criteria_text)        # M1: the picks are shown, and the extra wish is named as not filterable
         # D8 (rule 21e): the router MODEL judged this a past-tense trade statement; code reads its details and decides what happens next.
@@ -1092,6 +1094,9 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         wanted = hz.get("buckets") or [] if hz.get("source") == "user_words" else []
         steps = build_steps(state.get("intents", []), symbols, held, state.get("step", 0), state.get("followup"),
                             trades=ents.get("trades") or [], horizons=wanted)
+        side = (state.get("flags") or {}).get("card_side")
+        if side:                                   # rule 10r: a question about only falls (or only rises) shows that side of the scores card
+            steps = [{**s, "side": side} if s["tool"] == "probability" else s for s in steps]
         if set(state.get("intents", [])) & {"stock_overview", "decision_question"} and ents.get("others_not_shown", 0) and state.get("step", 0) == 0:
             steps.append({"tool": "portfolio", "symbol": None})
         return {"plan": {"steps": steps, "step_count": state.get("step", 0) + 1}}

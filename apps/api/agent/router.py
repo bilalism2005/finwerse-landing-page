@@ -327,5 +327,25 @@ _FORECAST_CUE_RE = re.compile(
     re.IGNORECASE)
 
 
+# The scores card (rule 10r, owner 2026-12-23): "tell me about the fall scores of this stock" was routed to past_performance (base rates,
+# not built) and answered "Past-results data is not available yet". A stock question about rises or falls, chances or the scores card is
+# answered from the stored scores card instead; past_performance stays only for "what happened last time" statistics.
+_CARD_CUE_RE = re.compile(r"\b(?:falls?|falling|fell|drops?|dropping|loss(?:es)?|downside|rises?|rising|rose|gains?|upside|scores?\s+card|"
+                          r"probabilit\w*|chances?|likel\w*|girne|girega|badhne|badhega)\b", re.IGNORECASE)
+_FALL_RE = re.compile(r"\b(?:falls?|falling|fell|drops?|dropping|loss(?:es)?|downside|down|girne|girega|neeche)\b", re.IGNORECASE)
+_RISE_RE = re.compile(r"\b(?:rises?|rising|rose|gains?|upside|up|profit|badhne|badhega|upar)\b", re.IGNORECASE)
+
+
+def card_cue(message: str) -> bool:
+    """The message asks about rises or falls, chances or the scores card (so a stock answer with the scores card answers it)."""
+    return bool(_CARD_CUE_RE.search(message or ""))
+
+
+def card_side(message: str) -> Optional[str]:
+    """'fall' or 'rise' when the message asks about only one side; None otherwise (the card then follows the stock page's rule)."""
+    fall, rise = bool(_FALL_RE.search(message or "")), bool(_RISE_RE.search(message or ""))
+    return "fall" if fall and not rise else "rise" if rise and not fall else None
+
+
 def forecast_cue(message: str) -> bool:
     return bool(_FORECAST_CUE_RE.search(message or ""))

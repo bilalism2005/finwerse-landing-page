@@ -195,9 +195,11 @@ def move_side(row: Dict[str, Any]) -> Optional[str]:
     return "fall" if (lower_half and not override) else "rise"
 
 
-def card_row(row: Dict[str, Any]) -> Dict[str, Any]:
-    """One stored timeframe row reduced to what the scores card shows (a selection of stored numbers, nothing computed)."""
-    side = move_side(row)
+def card_row(row: Dict[str, Any], side: Optional[str] = None) -> Dict[str, Any]:
+    """One stored timeframe row reduced to what the scores card shows (a selection of stored numbers, nothing computed). `side` ('rise' or
+    'fall') is set when the user asked about only that side; otherwise the stock page's rule chooses (move_side)."""
+    if side not in ("rise", "fall") or row.get("mv_up_pct") is None or row.get("mv_dn_pct") is None:
+        side = move_side(row)
     pre = "mv_up" if side == "rise" else "mv_dn"
     out = {"rank": row.get("score_rank"), "total": row.get("rank_total"), "side": side,
            "beat_most": row.get("beats_most"), "beat_most_avg": row.get("beats_most_avg"),
@@ -208,14 +210,14 @@ def card_row(row: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-async def tool_probability(env: ToolEnv, symbol: str, **_: Any) -> ToolResult:
+async def tool_probability(env: ToolEnv, symbol: str, side: Optional[str] = None, **_: Any) -> ToolResult:
     """The stock's latest scores-card rows from the daily probability stage (stock_probability_daily). Read only."""
     t0 = time.perf_counter()
     got, under_review = await asyncio.gather(_read(env.repo.probability_rows, symbol), _review_status(env, symbol))
     if not got or not got.get("rows"):
         return _result("probability", symbol, {}, "missing", None, "stock_probability_daily", t0, 2, reason="no_probability_rows")
     as_of = ist_date(got["score_date"])
-    rows = {r["timeframe"]: card_row(r) for r in got["rows"] if r.get("timeframe") in HORIZONS}
+    rows = {r["timeframe"]: card_row(r, side) for r in got["rows"] if r.get("timeframe") in HORIZONS}
     if under_review:
         return _result("probability", symbol, {}, "under_review", as_of, "stock_probability_daily", t0, 2, reason="under_review")
     status = freshness_weekdays(env, as_of, config.STALE_SCORES_DAYS)
@@ -526,7 +528,7 @@ async def run_step(env: ToolEnv, step: Dict[str, Any], user_id: str, fast: bool)
         if tool in UNAVAILABLE_REASONS:
             return await tool_unavailable(env, tool, symbol)
         return await TOOLS[tool](env, symbol=symbol, user_id=user_id, fast=fast, horizons=step.get("horizons"), trade_id=step.get("trade_id"),
-                                    compact=step.get("compact"), tag=step.get("tag"), extra_only=step.get("extra_only"))
+                                    compact=step.get("compact"), tag=step.get("tag"), extra_only=step.get("extra_only"), side=step.get("side"))
     except asyncio.TimeoutError:
         return _result(tool, symbol, {}, "error", None, "database", t0, reason="timeout")
     except Exception as e:   # noqa: BLE001  -- degrade, log the type only
