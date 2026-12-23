@@ -1221,6 +1221,10 @@ check("an overview reads the scores card and shows it compactly: ▲ rise row, i
       "probability" in {t["tool"] for t in rec["tools_used"]} and "Scores card for Reliance Industries Limited" in txt
       and "\u25b2 Short \u00b7 two weeks: +4.7%" in txt and "Came true 58 in 100" in txt and "Rank 120 of 2,000" in txt
       and "Better than most stocks" not in txt and "single years" not in txt)
+_pc = next((b for b in last_rec(deps)["payload"]["blocks"] if b["title"] == "Scores card"), None)
+check("... the card is sent as tiles (layout 'tiles'): each row's tile has period, direction, move, came-true count and rank (owner 2026-12-23)",
+      _pc is not None and _pc["data"]["layout"] == "tiles"
+      and _pc["data"]["rows"][0]["tile"] == {"period": "short", "dir": "up", "move_text": "+4.7%", "came_true": 58, "rank": 120, "total": 2000})
 check("... and never says probability scores are not ready (the old 'not ready yet' line is gone)",
       "probability scores" not in txt.lower() and "not ready" not in txt.split("Chart patterns")[0].lower())
 evs, agent, deps = agent_run("u_none", "Tell me about Infosys")

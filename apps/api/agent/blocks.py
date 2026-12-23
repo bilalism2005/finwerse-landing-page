@@ -832,17 +832,24 @@ def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PE
         k = len(rows)
         parts: List[str] = []
         ranked = rank is not None and total is not None and is_num(rank.get("value")) and is_num(total.get("value"))
+        # Owner 2026-12-23: the card is drawn as three tiles like the score strip. These fields carry the tile (an older app ignores
+        # them and shows the label / value / meaning list).
+        tile: Dict[str, Any] = {"period": p, "dir": None, "move_text": None, "came_true": None, "rank": None, "total": None}
         if move is not None and move["status"] != "missing":
             rise = float(move["value"]) >= 0
             label = f"{UP if rise else DOWN} {H} \u00b7 {PROB_PERIOD[p]}"
             value_text = move["display"]
             tr.add(["rows", k, "value_text"], move, "display")
+            tile.update({"dir": "up" if rise else "down", "move_text": move["display"]})
+            tr.add(["rows", k, "tile", "move_text"], move, "display")
             used.append(move)
             cases, came, lo, hi = g("move_cases"), g("move_came_true"), g("move_lowest_year"), g("move_highest_year")
             if cases is not None and is_num(cases.get("value")):
                 cases_shown = _n(cases["value"])
             if came is not None and is_num(came.get("value")):
                 parts.append(f"Came true {_n(came['value'])} in 100")
+                tile["came_true"] = int(round(float(came["value"])))
+                tr.add(["rows", k, "tile", "came_true"], came, "num", 0)
                 if deep and lo is not None and hi is not None and is_num(lo.get("value")) and is_num(hi.get("value")):
                     parts.append(f"single years {_n(lo['value'])} to {_n(hi['value'])}")
             if ranked:
@@ -852,6 +859,9 @@ def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PE
             value_text = f"{_n(rank['value'])} of {_n(total['value'])}" if ranked else "Not available"
         if ranked:
             used += [rank, total]
+            tile.update({"rank": int(round(float(rank["value"]))), "total": int(round(float(total["value"])))})
+            tr.add(["rows", k, "tile", "rank"], rank, "num", 0)
+            tr.add(["rows", k, "tile", "total"], total, "num", 0)
         if deep:
             for key, better, worse in (("most", "Better than most stocks", "Worse than most stocks"),
                                        ("nifty", "Beat the Nifty 50", "Worse than the Nifty 50")):
@@ -859,8 +869,8 @@ def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PE
                 if t:
                     parts.append(t)
                     used.append(f)
-        rows.append({"label": label, "value_text": value_text, "as_of": None, "meaning": " \u00b7 ".join(parts) or None})
-    data = {"rows": rows}
+        rows.append({"label": label, "value_text": value_text, "as_of": None, "meaning": " \u00b7 ".join(parts) or None, "tile": tile})
+    data = {"rows": rows, "layout": "tiles"}
     name = ctx.name(symbol)
     caption = (f"{UP} rise or {DOWN} fall the price reached in {cases_shown or 'most'} of 100 similar past cases. Not a forecast."
                if cases_shown else "From similar past cases. Not a forecast.")
