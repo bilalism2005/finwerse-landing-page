@@ -440,9 +440,8 @@ def score_strip(ctx: BlockContext, symbol: Optional[str], getter: Callable[[str]
     sym = f" ({symbol})" if symbol else ""
     text = f"{name}{sym} {word} scores. {parts}" + (f" As of {fmt_date(when)}." if when else "")
     a11y = f"{name}, {word} score." + (f" As of {fmt_date(when)}." if when else "") + " " + " ".join(f"{PERIOD_NAME[p['period']]}: {_cell_words(p)}." for p in periods)
-    title = f"{PILLAR_LABEL.get(score_type, 'Score')} for each period"
-    caption = ("Scores go from -100 to 100. Weak is under 40. Okayish is 40 to 65. Strong is above 65. "
-               + ("The marked period is the one you asked about." if highlight else "You did not name a period, so all three are shown."))
+    title = f"{PILLAR_LABEL.get(score_type, 'Score')} (-100 to 100)"
+    caption = ""          # owner 2026-12-23: the band word in each tile (Weak / Okayish / Strong) is the meaning; no paragraph
     blk = _envelope("score_strip", title, caption, used, data, text, a11y)
     return blk, tr
 
@@ -476,7 +475,7 @@ def driver_list(ctx: BlockContext, symbol: str, period: str, labelled_default: b
         wpts = r["weight_in_overall"]
         row = {"rank": rank, "key": r["key"], "label": r["label"], "fact_id": r["fact_id"], "value_text": r["value_text"], "score": r["score"], "band": r["band"],
                "band_label": r["band_label"], "weight_pct": round(wpts, 1) if wpts is not None else None, "influence": importance.influence_word(wpts),
-               "bar": {"min": -100, "max": 100, "value": r["score"]}, "meaning": r["meaning"]}
+               "bar": {"min": -100, "max": 100, "value": r["score"]}, "meaning": None}       # no per-row description (owner 2026-12-23)
         out_rows.append(row)
         if r["score"] is not None:
             tr.add(["rows", i, "score"], f, "num", 1)
@@ -491,11 +490,11 @@ def driver_list(ctx: BlockContext, symbol: str, period: str, labelled_default: b
         lines.append(f"{r['rank']}. {r['label'].replace(' score', '')}{infl}: {shown}." + (f" {r['meaning']}" if r["meaning"] else ""))
     when = _as_of(facts_used)
     note = f" You did not name a period, so this shows {label}." if labelled_default else ""
-    caption = importance.driver_caption(label) + note
+    caption = "Biggest part first."
     text = f"{ctx.name(symbol)}, parts of the {label} overall score, in order of how much each counts:\n" + "\n".join(lines) + (f"\nAs of {fmt_date(when)}." if when else "")
     a11y = f"{ctx.name(symbol)}, parts of the {label} overall score." + (f" As of {fmt_date(when)}." if when else "") + " " + " ".join(
         f"{r['rank']}. {r['label'].replace(' score', '')}, {(r['influence'] or 'no').lower()} influence, {r['value_text']}, {str(r['band_label']).lower()}." for r in out_rows)
-    blk = _envelope("driver_list", f"What makes up the {label} score", caption, facts_used, data, text, a11y)
+    blk = _envelope("driver_list", f"{label} score parts", caption, facts_used, data, text, a11y)
     return blk, tr
 
 
@@ -537,9 +536,8 @@ def price_card(ctx: BlockContext, symbol: Optional[str], market: bool = False) -
     else:
         text = f"{name}: the price is not available right now."
         a11y = text
-    caption = ("The index level in points and how it changed from the last close." if market else
-               "The latest price in rupees and how it changed from the last close. A live price is marked live. Otherwise it is the last saved close.")
-    blk = _envelope("price_card", f"{name} {'level' if market else 'price'}", caption, [f_close, f_chg] if ok else [f_close], data, text, a11y)
+    caption = ""
+    blk = _envelope("price_card", "Nifty 50" if market else "Price", caption, [f_close, f_chg] if ok else [f_close], data, text, a11y)
     return blk, tr
 
 
@@ -567,7 +565,7 @@ def ranked_list(ctx: BlockContext, periods: Sequence[str], rows_per_period: int)
     when = _as_of(used)
     text = RANKED_HEADING + ". " + " ".join(lines) + (f" As of {fmt_date(when)}." if when else "")
     a11y = RANKED_HEADING + "." + (f" As of {fmt_date(when)}." if when else "") + " " + " ".join(lines)
-    caption = ("These are the highest saved overall scores, as the data looks today. A high score shows the data. It does not predict. "
+    caption = ("Highest overall scores today. Not a prediction. "
                "Scores go from -100 to 100. Weak is under 40. Okayish is 40 to 65. Strong is above 65.")
     blk = _envelope("ranked_list", RANKED_HEADING, caption, used, data, text, a11y, status=("missing" if not used else None))
     return blk, tr
@@ -600,8 +598,7 @@ def compare_grid(ctx: BlockContext, symbols: Sequence[str], period: str, labelle
             parts.append(f"{r['label'].replace(' score', '')} {c['value_text']}" + (f" {str(c['band_label']).lower()}" if c["score"] is not None else ""))
         lines.append(f"{ctx.name(s)}: " + ", ".join(parts) + ".")
     note = f" You did not name a period, so this shows {label}." if labelled_default else ""
-    caption = (f"The {label} scores of each stock side by side, from -100 to 100. Weak is under 40. Okayish is 40 to 65. Strong is above 65. "
-               "No stock is marked as better. This compares scores. It is not advice." + note)
+    caption = ("Scores -100 to 100." + note).strip()
     when = _as_of(used)
     text = f"Comparison for the {label} period:\n" + "\n".join(lines) + (f"\nAs of {fmt_date(when)}." if when else "")
     a11y = f"Comparison of {', '.join(ctx.name(s) for s in syms)} for the {label} period." + (f" As of {fmt_date(when)}." if when else "") + " " + " ".join(lines)
@@ -640,8 +637,7 @@ def holdings_list(ctx: BlockContext) -> Tuple[Dict[str, Any], Trace]:
         w = f"{r['weight_pct']:.1f} percent of the portfolio" if r["weight_pct"] is not None else "share not available"
         sc = f"{r['score_text']} {str(r['band_label']).lower()} ({BAND_COLOUR_WORD[r['band']]})" if r["score"] is not None else str(r["band_label"]).lower()
         lines.append(f"{r['name']} ({r['symbol']}): {w}, {sc}, {PERIOD_NAME.get(r['period'] or '', 'no period')} period.")
-    caption = ("Your holdings, with the biggest share of the portfolio first. Each score is the overall score for that holding's own period. "
-               "Weak is under 40. Okayish is 40 to 65. Strong is above 65.")
+    caption = "Biggest holding first. Overall score for each holding's own period."
     when = _as_of(used)
     text = "Your holdings:\n" + "\n".join(lines) + (f"\nAs of {fmt_date(when)}." if when else "")
     a11y = "Your holdings." + (f" As of {fmt_date(when)}." if when else "") + " " + " ".join(lines)
@@ -739,8 +735,7 @@ def trade_cards(ctx: BlockContext) -> List[Tuple[Dict[str, Any], Trace]]:
                         + (f" The avoidable cost of the timing is {data['impulse']['avoidable_cost'].replace(RUPEE, '')} rupees." if data["impulse"]["avoidable_cost"] else ""))
         text = " ".join(bits)
         a11y = "Closed trade. " + text
-        caption = ("Your own saved trade, from your own prices. The range shows where your sale price sat between the highest and lowest end-of-day prices while you held. "
-                   "It describes the trade. It does not judge it.")
+        caption = "From your own saved prices. The bar shows where your sale price sat in the price range while you held."
         out.append((_envelope("trade_card", f"{ctx.name(sym)} closed trade", caption, used, data, text, a11y, as_of=data["sell"]["date"]), tr))
     return out
 
@@ -765,8 +760,7 @@ def news_list(ctx: BlockContext, symbol: str) -> Tuple[Dict[str, Any], Trace]:
         tr.add(["items", k, "date"], h, "date_as_of")
     data = {"items": items}
     lines = [f"{fmt_date(it['date'])}, {it['source']}: {it['headline']} (tone: {it['tone']})" for it in items]
-    caption = ("The latest headlines Finwerse has for this stock, with the date and tone of each. A tone is a label for how the headline reads. It is not a forecast. "
-               "Headlines come from other sources.")
+    caption = "Latest headlines and their tone. From other sources."
     text = f"News for {ctx.name(symbol)}:\n" + "\n".join(lines) if items else f"No news is stored for {ctx.name(symbol)}."
     a11y = f"News for {ctx.name(symbol)}. " + " ".join(lines)
     return _envelope("news_list", f"{ctx.name(symbol)} news", caption, used, data, text, a11y, status=("fresh" if items and all(u["status"] == "fresh" for u in used) else None)), tr
@@ -791,7 +785,7 @@ def fact_list_fundamentals(ctx: BlockContext, symbol: str) -> Tuple[Dict[str, An
         tr.add(["rows", k, "value_text"], f, "display")
         tr.add(["rows", k, "as_of"], f, "date_as_of")
     data = {"rows": rows}
-    caption = ("Company numbers as last saved, each with its date. They describe the last report. They are not a forecast.")
+    caption = "From the last company report."
     lines = [f"{r['label']}: {r['value_text']}" + (f" (as of {fmt_date(r['as_of'])})" if r["as_of"] else "") for r in rows]
     text = f"Company numbers for {ctx.name(symbol)}:\n" + "\n".join(lines)
     a11y = f"Company numbers for {ctx.name(symbol)}. " + " ".join(lines)
@@ -799,9 +793,8 @@ def fact_list_fundamentals(ctx: BlockContext, symbol: str) -> Tuple[Dict[str, An
 
 
 # ====================================================================================== the scores card (fact_list form)
-PROB_PERIOD = {"short": "next two weeks", "medium": "next six weeks", "long": "next six months"}
-PROB_CAPTION = ("From past cases like today's for this stock. Each line shows how far the price moved at some point, and how often "
-                "that reading came true before. It is not a forecast and not advice.")
+PROB_PERIOD = {"short": "two weeks", "medium": "six weeks", "long": "six months"}
+UP, DOWN = "\u25b2", "\u25bc"     # ▲ ▼
 
 
 def _n(v: Any) -> str:
@@ -815,18 +808,21 @@ def _side_text(ctx: "BlockContext", symbol: str, key: str, p: str, better: str, 
         f = ctx.ix.get("probability", f"{pre}_{key}_{p}", symbol)
         if f is not None and is_num(f.get("value")):
             a = ctx.ix.get("probability", f"{pre}_{key}_avg_{p}", symbol)
-            avg = f" (average stock {_n(a['value'])})." if a is not None and is_num(a.get("value")) else "."
-            return f"{words} {_n(f['value'])} times in 100{avg}", f
+            avg = f" (average stock {_n(a['value'])})" if a is not None and is_num(a.get("value")) else ""
+            return f"{words} {_n(f['value'])} in 100{avg}", f
     return None, None
 
 
 def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PERIODS) -> Tuple[Dict[str, Any], Trace]:
-    """The stock page's scores card as a fact_list: one row per holding period with the one move row the stock page shows
-    (rank decides rise or fall, with the 7-point profit override chosen in agent/tools.py), its past accuracy, the day's rank and
-    how often similar cases beat most stocks and the Nifty 50. Every number is a stored fact of the `probability` tool."""
+    """The stock page's scores card as a fact_list, one tight row per holding period (owner 2026-12-23: readable in 3-5 seconds):
+    "▲ Short · two weeks   +4.4%" with "Came true 58 in 100 · Rank 226 of 2,014" under it. The move row is the one the stock page
+    shows (rank rule, 7-point profit override, agent/tools.py) or the side the user asked about. The deeper answer adds the single-year
+    range and the beat-most / beat-Nifty counts. Every number is a stored fact of the `probability` tool."""
     tr = Trace()
+    deep = ctx.depth == "deep"
     rows: List[Dict[str, Any]] = []
     used: List[Dict[str, Any]] = []
+    cases_shown: Optional[str] = None
     for p in periods:
         H = PERIOD_NAME[p]
         g = lambda fld: ctx.ix.get("probability", f"{fld}_{p}", symbol)   # noqa: E731
@@ -835,39 +831,43 @@ def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PE
             continue
         k = len(rows)
         parts: List[str] = []
+        ranked = rank is not None and total is not None and is_num(rank.get("value")) and is_num(total.get("value"))
         if move is not None and move["status"] != "missing":
             rise = float(move["value"]) >= 0
-            label = f"{H}, {PROB_PERIOD[p]}: {'rose' if rise else 'fell'} at some point"
+            label = f"{UP if rise else DOWN} {H} \u00b7 {PROB_PERIOD[p]}"
             value_text = move["display"]
             tr.add(["rows", k, "value_text"], move, "display")
             used.append(move)
             cases, came, lo, hi = g("move_cases"), g("move_came_true"), g("move_lowest_year"), g("move_highest_year")
             if cases is not None and is_num(cases.get("value")):
-                parts.append(f"At least this much in {_n(cases['value'])} of 100 similar past cases.")
+                cases_shown = _n(cases["value"])
             if came is not None and is_num(came.get("value")):
-                yrs = (f" In single years it was {_n(lo['value'])} to {_n(hi['value'])}."
-                       if lo is not None and hi is not None and is_num(lo.get("value")) and is_num(hi.get("value")) else "")
-                parts.append(f"Past accuracy: came true {_n(came['value'])} times in 100.{yrs}")
+                parts.append(f"Came true {_n(came['value'])} in 100")
+                if deep and lo is not None and hi is not None and is_num(lo.get("value")) and is_num(hi.get("value")):
+                    parts.append(f"single years {_n(lo['value'])} to {_n(hi['value'])}")
+            if ranked:
+                parts.append(f"Rank {_n(rank['value'])} of {_n(total['value'])}")
         else:
-            label = f"{H}, {PROB_PERIOD[p]}: rank today"
-            value_text = f"{_n(rank['value'])} of {_n(total['value'])}" if rank and total and is_num(rank.get("value")) and is_num(total.get("value")) else "Not available"
-        if rank is not None and total is not None and is_num(rank.get("value")) and is_num(total.get("value")):
+            label = f"{H} \u00b7 {PROB_PERIOD[p]}: rank today"
+            value_text = f"{_n(rank['value'])} of {_n(total['value'])}" if ranked else "Not available"
+        if ranked:
             used += [rank, total]
-            if move is not None and move["status"] != "missing":
-                parts.append(f"Ranked {_n(rank['value'])} of {_n(total['value'])} stocks today.")
-        for key, better, worse in (("most", "Did better than most stocks", "Did worse than most stocks"),
-                                   ("nifty", "Beat the Nifty 50", "Did worse than the Nifty 50")):
-            t, f = _side_text(ctx, symbol, key, p, better, worse)
-            if t:
-                parts.append(t)
-                used.append(f)
-        rows.append({"label": label, "value_text": value_text, "as_of": None, "meaning": " ".join(parts) or None})
+        if deep:
+            for key, better, worse in (("most", "Better than most stocks", "Worse than most stocks"),
+                                       ("nifty", "Beat the Nifty 50", "Worse than the Nifty 50")):
+                t, f = _side_text(ctx, symbol, key, p, better, worse)
+                if t:
+                    parts.append(t)
+                    used.append(f)
+        rows.append({"label": label, "value_text": value_text, "as_of": None, "meaning": " \u00b7 ".join(parts) or None})
     data = {"rows": rows}
     name = ctx.name(symbol)
-    lines = [f"{r['label']} {r['value_text']}." + (f" {r['meaning']}" if r["meaning"] else "") for r in rows]
+    caption = (f"{UP} rise or {DOWN} fall the price reached in {cases_shown or 'most'} of 100 similar past cases. Not a forecast."
+               if cases_shown else "From similar past cases. Not a forecast.")
+    lines = [f"{r['label']}: {r['value_text']}." + (f" {r['meaning']}." if r["meaning"] else "") for r in rows]
     text = f"Scores card for {name}:\n" + "\n".join(lines)
     a11y = f"Scores card for {name}. " + " ".join(lines)
-    return _envelope("fact_list", f"{name} scores card", PROB_CAPTION, used, data, text, a11y), tr
+    return _envelope("fact_list", "Scores card", caption, used, data, text, a11y), tr
 
 
 # ====================================================================================== fixed-text wording scan

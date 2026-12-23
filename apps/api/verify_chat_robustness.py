@@ -127,7 +127,7 @@ DISC_MODEL_INTENTS = [["decision_question"], ["stock_overview"], ["ranked_list"]
 disc_ok = disc_bad = 0
 for i, (q, hw, periods) in enumerate(DISCOVERY):
     said = DISC_MODEL_INTENTS[i % 4]                  # the model's generic label varies; the structural rule does not care which
-    agent, deps, clock = make_agent(router_models=[scripted_router({q: R(said, ideas=True, hw=hw)})])
+    agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({q: R(said, ideas=True, hw=hw)})])
     evs = turn(agent, "u_none", q, f"t-disc-{i}")
     rec = last(deps)
     got = {f["field"] for f in rec["facts"] if f["tool"] == "ranked"}
@@ -174,7 +174,7 @@ NON = [   # (question, user, router json, check(rec, evs))
 ]
 non_bad = 0
 for i, (q, user, rj, ok) in enumerate(NON):
-    agent, deps, clock = make_agent(router_models=[scripted_router({q: rj})], repo=FakeRepository())
+    agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({q: rj})], repo=FakeRepository())
     evs = turn(agent, user, q, f"t-non-{i}")
     good = bool(deps.persister.records) and ok(last(deps), evs) if deps.persister.records else (len(cards(evs)) == 1 and cards(evs)[0].data["prompt"] == "Which stock do you mean?")
     if not good:
@@ -184,7 +184,7 @@ check(f"all {len(NON)} non-discovery questions keep their own reading (education
       non_bad == 0 and len(NON) >= 25)
 
 # a router that keeps the discovery flag false: nothing is turned into a ranked list by words
-agent, deps, clock = make_agent(router_models=[scripted_router({"which stock should I buy": R(["decision_question"])})])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({"which stock should I buy": R(["decision_question"])})])
 evs = turn(agent, "u_none", "which stock should I buy", "t-noword")
 check("the decision is the model's flag, not the wording: the same words with the flag false are not a ranked question (ask-once pause)", len(cards(evs)) == 1 and not any(e.event == "token" for e in evs))
 
@@ -198,17 +198,17 @@ check("the router prompt describes them with non-English and indirect examples a
 # ---------------------------------------------------------------------------------------------------------- router down: the buttons card
 print("--- D10: router model down (rate limit): one question with buttons, three answers")
 for kind in (ModelError, RateLimitError):
-    agent, deps, clock = make_agent(router_models=[down_router(kind)])
+    agent, deps, clock = make_agent(stock_writer=True, router_models=[down_router(kind)])
     evs = turn(agent, "u_none", "Give me a stock for a short term trade", f"t-down-{kind.__name__}")
     ch = cards(evs)
     check(f"{kind.__name__}: not the generic 'What would you like to know?' text; one choices card with the three buttons",
           len(ch) == 1 and labels(ch[0]) == ["Top scored stocks", "Check a specific stock", "Review my portfolio"] and "What would you like to know" not in text_of(evs))
-agent, deps, clock = make_agent(router_models=[down_router(RateLimitError)])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[down_router(RateLimitError)])
 evs = turn(agent, "u_many", "Give me a stock for a short term trade", "t-down-a")
 card = cards(evs)[0]
 evs2 = turn(agent, "u_many", None, "t-down-a", resume={"pending_id": card.data["pending_id"], "option_id": "menu_top"})
 check("button 'Top scored stocks' -> the ranked answer (all three periods, no further question)", not cards(evs2) and last(deps)["intents"] == ["ranked_list"] and "cannot pick a single best stock" in text_of(evs2) and evs2[-1].event == "done")
-agent, deps, clock = make_agent(router_models=[down_router(RateLimitError)])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[down_router(RateLimitError)])
 evs = turn(agent, "u_many", "Give me a stock for a short term trade", "t-down-b")
 card = cards(evs)[0]
 evs2 = turn(agent, "u_many", None, "t-down-b", resume={"pending_id": card.data["pending_id"], "option_id": "menu_stock"})
@@ -216,29 +216,29 @@ ask = cards(evs2)
 check("button 'Check a specific stock' -> asks for the stock name once", len(ask) == 1 and ask[0].data["prompt"] == "Which stock do you mean?")
 evs3 = turn(agent, "u_many", None, "t-down-b", resume={"pending_id": ask[0].data["pending_id"], "text": "TCS"})
 check("...and the typed name is answered (an overview of TCS), with no third question", not cards(evs3) and last(deps)["stock_symbols"] == ["TCS"] and evs3[-1].event == "done")
-agent, deps, clock = make_agent(router_models=[down_router(RateLimitError)])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[down_router(RateLimitError)])
 evs = turn(agent, "u_many", "Give me a stock for a short term trade", "t-down-c")
 card = cards(evs)[0]
 evs2 = turn(agent, "u_many", None, "t-down-c", resume={"pending_id": card.data["pending_id"], "option_id": "menu_portfolio"})
 check("button 'Review my portfolio' -> the portfolio review", not cards(evs2) and last(deps)["intents"] == ["portfolio_review"] and evs2[-1].event == "done")
-agent, deps, clock = make_agent(router_models=[down_router(RateLimitError)])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[down_router(RateLimitError)])
 evs = turn(agent, "u_many", "Give me a stock for a short term trade", "t-down-d")
 card = cards(evs)[0]
 evs2 = turn(agent, "u_many", None, "t-down-d", resume={"pending_id": card.data["pending_id"], "text": "Top scored stocks"})
 check("typing a button's label works like tapping it (rule 17)", last(deps)["intents"] == ["ranked_list"] and not cards(evs2))
-agent, deps, clock = make_agent(router_models=[down_router(RateLimitError)])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[down_router(RateLimitError)])
 evs = turn(agent, "u_many", "Give me a stock for a short term trade", "t-down-e")
 card = cards(evs)[0]
 evs2 = turn(agent, "u_many", None, "t-down-e", resume={"pending_id": card.data["pending_id"], "text": "hmm, blah blah wibble"})
 check("ask at most once: an unrelated typed reply (router still down, still not understood) gets the plain text, not the buttons again", not cards(evs2) and "What would you like to know" in text_of(evs2))
-agent, deps, clock = make_agent(router_models=[down_router(RateLimitError)])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[down_router(RateLimitError)])
 evs = turn(agent, "u_many", "Which stock should I buy for the long term", "t-down-f")
 check("model down but the keyword fallback can tell (ranked wording): the ranked answer straight away, Long only, no card",
       not cards(evs) and last(deps)["intents"] == ["ranked_list"] and {f["field"] for f in last(deps)["facts"] if f["tool"] == "ranked"} == {"overall_score_long"})
-agent, deps, clock = make_agent(router_models=[down_router(RateLimitError)])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[down_router(RateLimitError)])
 evs = turn(agent, "u_many", "tell me about tcs", "t-down-g")
 check("model down and a stock named: the overview of TCS, no card", not cards(evs) and last(deps)["stock_symbols"] == ["TCS"])
-agent, deps, clock = make_agent(router_models=[down_router(RateLimitError)])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[down_router(RateLimitError)])
 evs = turn(agent, "u_many", "12345", "t-down-h")
 check("model down, no letters in the message: the plain text (no buttons for a bare number)", not cards(evs) and "What would you like to know" in text_of(evs))
 
@@ -285,7 +285,7 @@ check("no verdict score, no list of bare numbers: with only a price fact the old
 
 print("--- D11: through the graph (writer rate-limited, plain error, forecast question)")
 Q = "What are the chances of reliance going up in next 30 days"
-agent, deps, clock = make_agent(router_models=[scripted_router({Q: R(["decision_question"], ["reliance"], fc=True, hw=["30 days"])})],
+agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({Q: R(["decision_question"], ["reliance"], fc=True, hw=["30 days"])})],
                                 writer_chain=[ScriptedModel("w", lambda r: (_ for _ in ()).throw(RateLimitError("429")))],
                                 simple_chain=[ScriptedModel("w2", lambda r: (_ for _ in ()).throw(RateLimitError("429")))])
 evs = turn(agent, "u_none", Q, "t-fc1")
@@ -293,23 +293,23 @@ txt, rec = text_of(evs), last(deps)
 print("   >>", txt.replace("\n", " / ")[:420])
 check("rate-limited writer on a chance question: only RELIANCE, the safe template, opening with the forecast sentence, then the Medium verdict (30 days = Medium) with its score and band",
       rec["stock_symbols"] == ["RELIANCE"] and rec["safe_template_used"] and txt.startswith(templates.FORECAST_SENTENCE)
-      and "Reliance Industries Limited reads okayish (Amber band) for the Medium period." in txt and "60.2" in txt and "Reliance Industries Limited: mixed" not in txt)
+      and "Reliance Industries Limited: Okayish for the Medium period." in txt and "60.2" in txt and "Reliance Industries Limited: mixed" not in txt)
 check("...and one busy line, no bare dump (first lines are sentences), no banned wording", templates.BUSY_LINE in txt and not find_banned_any_form(txt))
 calls = sum(m.calls for m in deps.models.complex_writer.models) + sum(m.calls for m in deps.models.simple_writer.models)
 check("a rate limit is not retried: one writer call, not two", calls == 1)
-agent, deps, clock = make_agent(router_models=[scripted_router({Q: R(["decision_question"], ["reliance"], fc=True, hw=["30 days"])})],
+agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({Q: R(["decision_question"], ["reliance"], fc=True, hw=["30 days"])})],
                                 writer_chain=[ScriptedModel("w", lambda r: (_ for _ in ()).throw(ModelError("bad output")))],
                                 simple_chain=[ScriptedModel("w2", lambda r: (_ for _ in ()).throw(ModelError("bad output")))])
 txt = text_of(turn(agent, "u_none", Q, "t-fc2"))
 check("a plain writer error (not a rate limit): the same conclusive form but no busy line", txt.startswith(templates.FORECAST_SENTENCE) and templates.BUSY_LINE not in txt)
-agent, deps, clock = make_agent(router_models=[scripted_router({Q: R(["decision_question"], ["reliance"], fc=True, hw=["30 days"])})])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({Q: R(["decision_question"], ["reliance"], fc=True, hw=["30 days"])})])
 txt = text_of(turn(agent, "u_none", Q, "t-fc3"))
 check("writer up: the answer still opens with the fixed forecast sentence (added in code) and the writer was told in a note",
       txt.startswith(templates.FORECAST_SENTENCE) and any("cannot forecast" in n for n in deps.models.complex_writer.models[0].requests[-1].meta["notes"]) and templates.BUSY_LINE not in txt)
-agent, deps, clock = make_agent(router_models=[scripted_router({"how is reliance doing": R(["stock_overview"], ["reliance"])})],
+agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({"how is reliance doing": R(["stock_overview"], ["reliance"])})],
                                 writer_chain=[ScriptedModel("w", lambda r: (_ for _ in ()).throw(RateLimitError("429")))], simple_chain=[ScriptedModel("w2", lambda r: (_ for _ in ()).throw(RateLimitError("429")))])
 txt = text_of(turn(agent, "u_none", "how is reliance doing", "t-fc4"))
-check("an overview with the writer rate-limited starts with the verdict for all three periods, not a bare fact", txt.startswith("Reliance Industries Limited: mixed. Short reads strong (Green band). Medium reads okayish (Amber band). Long reads weak (Red band)."))
+check("an overview with the writer rate-limited starts with the verdict for all three periods, not a bare fact", txt.startswith("Reliance Industries Limited: Strong for Short; Okayish for Medium; Weak for Long."))
 
 # ---------------------------------------------------------------------------------------------------------- D12 resolver
 print("--- D12: the entity scan on a broad corpus of questions that name no stock")
@@ -368,7 +368,7 @@ SQ = "tell me about sharia"
 
 
 def confirm_agent():
-    return make_agent(router_models=[scripted_router({SQ: R(["stock_overview"], ["sharia"]), "what is the price of infosys": R(["price"], ["infosys"]), "yes please": R([]), "TCS": R([], ["TCS"])})], extra_rows=EXTRA)
+    return make_agent(stock_writer=True, router_models=[scripted_router({SQ: R(["stock_overview"], ["sharia"]), "what is the price of infosys": R(["price"], ["infosys"]), "yes please": R([]), "TCS": R([], ["TCS"])})], extra_rows=EXTRA)
 
 
 agent, deps, clock = confirm_agent()
@@ -401,10 +401,10 @@ agent, deps, clock = confirm_agent()
 ch = cards(turn(agent, "u_none", SQ, "t-cf5"))
 evs2 = turn(agent, "u_none", None, "t-cf5", resume={"pending_id": ch[0].data["pending_id"], "text": "what is the price of infosys"})
 check("ignoring the card and asking something else: the card is dropped and the new question is answered (price of INFY)", not cards(evs2) and last(deps)["stock_symbols"] == ["INFY"] and last(deps)["intents"] == ["price"])
-agent, deps, clock = make_agent(router_models=[scripted_router({"price of relaince": R(["price"], ["relaince"])})])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({"price of relaince": R(["price"], ["relaince"])})])
 evs = turn(agent, "u_none", "price of relaince", "t-cf6")
 check("a near-exact typo ('relaince') is answered without any card", not cards(evs) and last(deps)["stock_symbols"] == ["RELIANCE"])
-agent, deps, clock = make_agent(router_models=[scripted_router({"tell me about sharia": R(["stock_overview"], ["sharia"])})], extra_rows=EXTRA)
+agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({"tell me about sharia": R(["stock_overview"], ["sharia"])})], extra_rows=EXTRA)
 evs = turn(agent, "u_none", "tell me about sharia", "t-cf7")
 check("the card is a question: no tools ran and nothing was answered about a guessed stock", len(cards(evs)) == 1 and not any(e.event == "token" for e in evs))
 
@@ -417,7 +417,7 @@ CRIT = [("Give me a Sharia-compliant stock", "sharia compliant"), ("dividend pay
 crit_bad = 0
 for i, (q, attr) in enumerate(CRIT):
     mention = ["sharia"] if i % 3 == 0 else []                  # a model that wrongly lists a criteria word as a name must still not cause a stock
-    agent, deps, clock = make_agent(router_models=[scripted_router({q: R(["decision_question"], mention, ideas=(i % 2 == 0), crit="attribute_filter", crit_text=attr)})], extra_rows=EXTRA)
+    agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({q: R(["decision_question"], mention, ideas=(i % 2 == 0), crit="attribute_filter", crit_text=attr)})], extra_rows=EXTRA)
     evs = turn(agent, "u_none", q, f"t-crit-{i}")
     ch = cards(evs)
     good = (len(ch) == 1 and ch[0].data["prompt"].startswith("Ask AI cannot filter stocks by ") and labels(ch[0]) == ["Top scored stocks", "Check a specific stock"]
@@ -426,17 +426,17 @@ for i, (q, attr) in enumerate(CRIT):
     if not good:
         print("   FAILED:", q, [(e.event, getattr(e, "data", {}).get("prompt")) for e in evs][:3])
 check(f"{len(CRIT)} criteria requests (English and Hinglish, many attributes): one plain sentence plus the two buttons, zero stock mentions, no stock answered", crit_bad == 0 and len(CRIT) >= 15)
-agent, deps, clock = make_agent(router_models=[scripted_router({"Give me a Sharia-compliant stock": R(["decision_question"], crit="attribute_filter", crit_text="sharia compliant")})], extra_rows=EXTRA)
+agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({"Give me a Sharia-compliant stock": R(["decision_question"], crit="attribute_filter", crit_text="sharia compliant")})], extra_rows=EXTRA)
 ch = cards(turn(agent, "u_none", "Give me a Sharia-compliant stock", "t-crit-x"))
 evs2 = turn(agent, "u_none", None, "t-crit-x", resume={"pending_id": ch[0].data["pending_id"], "option_id": "menu_top"})
 check("tapping 'Top scored stocks' after a criteria request gives the ranked answer", last(deps)["intents"] == ["ranked_list"] and not cards(evs2) and last(deps)["stock_symbols"] == [])
-agent, deps, clock = make_agent(router_models=[down_router(RateLimitError)], extra_rows=EXTRA)
+agent, deps, clock = make_agent(stock_writer=True, router_models=[down_router(RateLimitError)], extra_rows=EXTRA)
 ch = cards(turn(agent, "u_none", "Give me a Sharia-compliant stock", "t-crit-y"))
 check("router model down on a criteria request: the buttons card of D10 (no stock guessed)", len(ch) == 1 and labels(ch[0])[0] == "Top scored stocks" and len(ch[0].data["options"]) == 3)
 check("the attribute text is shown only when short and plain: a long or odd one falls back to a generic phrase",
       "that kind of property" in templates.criteria_sentence("x" * 80) and "that kind of property" in templates.criteria_sentence("<b>x</b>") and "sharia compliant" in templates.criteria_sentence("sharia compliant")
       and "that kind of property" in templates.criteria_sentence("a stock to buy"))
-agent, deps, clock = make_agent(router_models=[scripted_router({"tcs dividend paying": R(["stock_overview"], ["tcs"], crit="attribute_filter", crit_text="dividend paying")})])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({"tcs dividend paying": R(["stock_overview"], ["tcs"], crit="attribute_filter", crit_text="dividend paying")})])
 evs = turn(agent, "u_none", "tcs dividend paying", "t-crit-z")
 check("a named company wins over the criteria flag: TCS is answered", last(deps)["stock_symbols"] == ["TCS"] and not cards(evs))
 
@@ -505,15 +505,15 @@ def scenario_twitter():
 calls, codes = twitter_scenario()
 check("a 410 is one network call; the next calls are skipped with no network access (long TTL); every one raises 'twitter_unavailable'", calls == 1 and codes == ["twitter_unavailable"] * 3)
 check("other statuses stay ordinary failures (500 is a labelled http gap, no permanent flag)", (lambda: (setattr(_FakeAsyncClient, "code", 500), twitter_scenario(), setattr(_FakeAsyncClient, "code", 410))[1])()[0] == 3)
-agent, deps, clock = make_agent(twitter=FakeTwitter(fail_code="twitter_unavailable"), writer_chain=[ScriptedModel("w", lambda r: (_ for _ in ()).throw(ModelError("x")))],
+agent, deps, clock = make_agent(stock_writer=True, twitter=FakeTwitter(fail_code="twitter_unavailable"), writer_chain=[ScriptedModel("w", lambda r: (_ for _ in ()).throw(ModelError("x")))],
                                 simple_chain=[ScriptedModel("w2", lambda r: (_ for _ in ()).throw(ModelError("x")))])
 evs = turn(agent, "u_none", "tell me about tcs", "t-tw1")
 rec = last(deps)
 txt = text_of(evs)
 check("the twitter lane unavailable: gap 'unavailable:twitter_unavailable', never a tool_error, never the 'some data could not be read' note",
       any(g["code"] == "unavailable:twitter_unavailable" for g in rec["gaps"]) and not any(g["code"].startswith("tool_error:") for g in rec["gaps"]) and "could not be read" not in txt)
-check("...and the answer says plainly that social-media chatter is not available yet", "Finwerse cannot show social media talk yet." in txt)
-agent, deps, clock = make_agent(twitter=FakeTwitter(fail_code="twitter_http_500"))
+check("...and, as social media was not asked about, the answer does not mention it (owner 2026-12-23: only material limits)", "social media" not in txt.lower())
+agent, deps, clock = make_agent(stock_writer=True, twitter=FakeTwitter(fail_code="twitter_http_500"))
 turn(agent, "u_none", "tell me about tcs", "t-tw2")
 check("an ordinary Twitter failure (HTTP 500) is still a tool_error gap (unchanged)", any(g["code"] == "tool_error:twitter_http_500" for g in last(deps)["gaps"]))
 
@@ -597,13 +597,13 @@ def mutate_graph_source(pairs, scenario, label):
 
 def sc_discovery():
     q = "Give me a stock for a short term trade"
-    agent, deps, clock = make_agent(router_models=[scripted_router({q: R([], ideas=True, hw=["short term"])})])
+    agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({q: R([], ideas=True, hw=["short term"])})])
     evs = turn(agent, "u_none", q, "t-m1")
     return last(deps)["intents"] == ["ranked_list"] and not cards(evs)
 
 
 def sc_menu():
-    agent, deps, clock = make_agent(router_models=[down_router(RateLimitError)])
+    agent, deps, clock = make_agent(stock_writer=True, router_models=[down_router(RateLimitError)])
     evs = turn(agent, "u_none", "Give me a stock for a short term trade", "t-m2")
     return len(cards(evs)) == 1 and "What would you like to know" not in text_of(evs)
 
@@ -613,18 +613,18 @@ def sc_verdict():
 
 
 def sc_forecast_graph():
-    agent, deps, clock = make_agent(router_models=[scripted_router({Q: R(["decision_question"], ["reliance"], fc=True, hw=["30 days"])})])
+    agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({Q: R(["decision_question"], ["reliance"], fc=True, hw=["30 days"])})])
     return text_of(turn(agent, "u_none", Q, "t-m3")).startswith(templates.FORECAST_SENTENCE)
 
 
 def sc_forecast_safe():
-    agent, deps, clock = make_agent(router_models=[scripted_router({Q: R(["decision_question"], ["reliance"], fc=True, hw=["30 days"])})],
+    agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({Q: R(["decision_question"], ["reliance"], fc=True, hw=["30 days"])})],
                                     writer_chain=[ScriptedModel("w", lambda r: (_ for _ in ()).throw(ModelError("x")))], simple_chain=[ScriptedModel("w2", lambda r: (_ for _ in ()).throw(ModelError("x")))])
     return text_of(turn(agent, "u_none", Q, "t-m4")).startswith(templates.FORECAST_SENTENCE)
 
 
 def sc_busy():
-    agent, deps, clock = make_agent(router_models=[scripted_router({"how is reliance doing": R(["stock_overview"], ["reliance"])})],
+    agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({"how is reliance doing": R(["stock_overview"], ["reliance"])})],
                                     writer_chain=[ScriptedModel("w", lambda r: (_ for _ in ()).throw(RateLimitError("429")))], simple_chain=[ScriptedModel("w2", lambda r: (_ for _ in ()).throw(RateLimitError("429")))])
     return templates.BUSY_LINE in text_of(turn(agent, "u_none", "how is reliance doing", "t-m5"))
 
@@ -645,7 +645,7 @@ def sc_confirm():
 
 def sc_criteria():
     q = "Give me a Sharia-compliant stock"
-    agent, deps, clock = make_agent(router_models=[scripted_router({q: R(["decision_question"], crit="attribute_filter", crit_text="sharia compliant")})], extra_rows=EXTRA)
+    agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({q: R(["decision_question"], crit="attribute_filter", crit_text="sharia compliant")})], extra_rows=EXTRA)
     ch = cards(turn(agent, "u_none", q, "t-m7"))
     return len(ch) == 1 and ch[0].data["prompt"].startswith("Ask AI cannot filter stocks by ")
 
@@ -679,20 +679,20 @@ _act_cases = [
     ("model labelled decision_question (unchanged)", "should i hold my stock", R(["decision_question"], my=True), "u_single"),
 ]
 for label, q, rj, user in _act_cases:
-    agent, deps, clock = make_agent(router_models=[scripted_router({q: rj})])
+    agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({q: rj})])
     evs = turn(agent, user, q, f"t-act-{abs(hash(label)) % 10**6}")
     txt = text_of(evs)
     check(f"F5: {label}: the answer opens with the fixed line", txt.startswith(FIXED_LINE) and not find_banned_any_form(txt.replace(FIXED_LINE, "")))
-agent, deps, clock = make_agent(router_models=[scripted_router({Q_MKT: R(["market"])})], writer_chain=[ScriptedModel("w", lambda r: (_ for _ in ()).throw(RateLimitError("429")))])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({Q_MKT: R(["market"])})], writer_chain=[ScriptedModel("w", lambda r: (_ for _ in ()).throw(RateLimitError("429")))])
 check("F5: ... and also when the writer is down (market answer is code-built)", text_of(turn(agent, "u_none", Q_MKT, "t-act-w")).startswith(FIXED_LINE))
-agent, deps, clock = make_agent(router_models=[scripted_router({"how is reliance doing": R(["stock_overview"], ["reliance"])})], writer_chain=[ScriptedModel("w", lambda r: (_ for _ in ()).throw(RateLimitError("429")))],
+agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({"how is reliance doing": R(["stock_overview"], ["reliance"])})], writer_chain=[ScriptedModel("w", lambda r: (_ for _ in ()).throw(RateLimitError("429")))],
                                 simple_chain=[ScriptedModel("w2", lambda r: (_ for _ in ()).throw(RateLimitError("429")))])
-agent, deps, clock = make_agent(router_models=[scripted_router({Q_HOUSE: R([], my=True)})], writer_chain=[ScriptedModel("w", lambda r: "Buy it now. Sell it later. Invest more today.")])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({Q_HOUSE: R([], my=True)})], writer_chain=[ScriptedModel("w", lambda r: "Buy it now. Sell it later. Invest more today.")])
 txt = text_of(turn(agent, "u_single", Q_HOUSE, "t-act-s"))
 check("F5: ... and on the safe template (the writer wrote only banned wording twice): the fixed line opens it, no banned wording", last(deps)["safe_template_used"] and txt.startswith(FIXED_LINE) and not find_banned_any_form(txt.replace(FIXED_LINE, "")))
 check("F5: a plain status question does NOT get the fixed line (also on the safe template)", FIXED_LINE not in text_of(turn(agent, "u_none", "how is reliance doing", "t-act-n1")))
 for q, rj in (("how is the market today", R(["market"])), ("what does hold mean", R(["education"])), ("give me a stock for a short term trade", R(["decision_question"], ideas=True, hw=["short term"]))):
-    agent, deps, clock = make_agent(router_models=[scripted_router({q: rj})])
+    agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({q: rj})])
     check(f"F5: '{q}' (no whether-to-act question, or discovery/education) does not get the fixed line", FIXED_LINE not in text_of(turn(agent, "u_none", q, f"t-act-n-{len(q)}")))
 check("F5: the router prompt and schema carry the new field and stay free of the banned words", "asks_to_act" in prompts.ROUTER_SYSTEM and "asks_to_act" in prompts.ROUTER_SCHEMA["required"] and not find_banned_any_form(prompts.ROUTER_SYSTEM))
 
@@ -714,13 +714,13 @@ check("F6: a short plain word in capitals still counts as a typed ticker ('AMBER
       [m.chosen.symbol for m in _rs6.scan_message("tell me about AMBER")] == ["AMBER"] and not _rs6.scan_message("TELL ME ABOUT AMBER") and resolver_mod.typed_plain_ticker("AMBER") and not resolver_mod.typed_plain_ticker("ECONOMY")
       and not resolver_mod.typed_plain_ticker("amber"))
 _ECON = [("ECONOMY", "ECONOMY LIMITED", "[]", 2), ("ENERGY", "ENERGY DEVELOPMENT COMPANY LIMITED", "[]", 2)]
-agent, deps, clock = make_agent(router_models=[scripted_router({"tell me about the ECONOMY": R(["stock_overview"]), "show me ENERGY news": R(["news"])})], extra_rows=_ECON)
+agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({"tell me about the ECONOMY": R(["stock_overview"]), "show me ENERGY news": R(["news"])})], extra_rows=_ECON)
 evs = turn(agent, "u_none", "tell me about the ECONOMY", "t-f6a")
 _no_stock = lambda deps_, evs_, *names: not any(r["stock_symbols"] for r in deps_.persister.records) and not any(n.lower() in text_of(evs_).lower() for n in names)
 check("F6: with the router model up, an all-capitals plain word that is also a real symbol ('ECONOMY') is not a stock (the stock question is asked instead)", _no_stock(deps, evs, "Economy Limited") and len(cards(evs)) == 1)
 evs = turn(agent, "u_none", "show me ENERGY news", "t-f6b")
 check("F6: ... nor 'ENERGY'", _no_stock(deps, evs, "Energy Development") and len(cards(evs)) == 1)
-agent, deps, clock = make_agent(router_models=[down_router(RateLimitError)], extra_rows=_ECON + [("APEX", "APEX LIMITED", "[]", 2), ("GLOBAL", "GLOBAL LIMITED", "[]", 2)])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[down_router(RateLimitError)], extra_rows=_ECON + [("APEX", "APEX LIMITED", "[]", 2), ("GLOBAL", "GLOBAL LIMITED", "[]", 2)])
 evs = turn(agent, "u_none", "I want to know about the economy", "t-f6c")
 check("F6: router model down: 'I want to know about the economy' resolves no stock (buttons card, no guessed stock)", _no_stock(deps, evs, "Economy Limited") and len(cards(evs)) == 1 and cards(evs)[0].data["kind"] == "menu")
 
@@ -730,7 +730,7 @@ _b, _t = _rs7.resolve_phrase("bond"), _rs7.resolve_phrase("trace")
 check("F7: resolve_phrase('bond') and ('trace') give kind confirm, with the candidate named", _b.kind == "confirm" and _t.kind == "confirm" and _b.chosen and _b.chosen.symbol == "EUROBOND" and _t.chosen and _t.chosen.symbol == "ULTRACEMCO")
 check("F7: exact names and near-exact typos are unaffected (reliance, relaince, zomato, TCS)", [(_rs7.resolve_phrase(p).kind, _rs7.resolve_phrase(p).chosen.symbol) for p in ("reliance", "relaince", "zomato", "TCS")]
       == [("clear", "RELIANCE"), ("clear", "RELIANCE"), ("clear", "ETERNAL"), ("clear", "TCS")])
-agent, deps, clock = make_agent(router_models=[scripted_router({"how is bond doing": R(["stock_overview"], ["bond"])})], extra_rows=[("EUROBOND", "EUROBOND INDUSTRIES LIMITED", "[]", 2)])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({"how is bond doing": R(["stock_overview"], ["bond"])})], extra_rows=[("EUROBOND", "EUROBOND INDUSTRIES LIMITED", "[]", 2)])
 evs = turn(agent, "u_none", "how is bond doing", "t-f7")
 ch = cards(evs)
 check("F7: the router listing 'bond' gives ONE confirm card 'Do you mean Eurobond ...?', no stock answered", len(ch) == 1 and ch[0].data["kind"] == "stock_confirm" and "Eurobond" in ch[0].data["prompt"] and not any(e.event == "token" for e in evs))
@@ -752,7 +752,7 @@ check("F8: router._bool accepts only true or the string 'true' (1, 'yes', 'false
 check("F8: router._clean_intents keeps only the closed set, once each, in order", router_mod._clean_intents(["market", "bogus", "market", 5, None, "price", "DROP TABLE"]) == ["market", "price"]
       and _nr({"intents": ["made_up_intent"]})["intents"] == [])
 check("F8: the criteria_text cap is 80 characters", len(_nr({"criteria_text": "z" * 81})["criteria_text"]) == 80 and len(_nr({"criteria_text": "z" * 5000})["criteria_text"]) == 80)
-agent, deps, clock = make_agent(router_models=[scripted_router({"what do you think about tcs": R(["stock_overview"]), "what do you think about TCS": R(["stock_overview"])})])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[scripted_router({"what do you think about tcs": R(["stock_overview"]), "what do you think about TCS": R(["stock_overview"])})])
 evs = turn(agent, "u_none", "what do you think about tcs", "t-f8a")
 check("F8 (changed 2026-12-21): the model says stock question but names none; the exact lower-case ticker ('tcs') is used", last(deps)["stock_symbols"] == ["TCS"])
 evs = turn(agent, "u_none", "what do you think about TCS", "t-f8b")

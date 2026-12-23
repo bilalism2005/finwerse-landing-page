@@ -114,8 +114,9 @@ def _reads(periods: Sequence[str]) -> str:
 
 
 def verdict_sentence(name: str, cells: Dict[str, Dict[str, Any]], periods: Sequence[str]) -> Optional[str]:
-    """The conclusive first sentence from the score bands of the periods asked about, in words only (no digit). None when no period has a
-    usable score and none is under review."""
+    """The one-line answer (owner 2026-12-23: readable in 3-5 seconds): the band of each period asked about, in words only (no digit).
+    "Belrise: Okayish for all three periods." / "Belrise: Strong for Short; Okayish for Medium and Long." None when no period has a usable
+    score and none is under review."""
     asked = [p for p in PERIODS if p in periods] or list(PERIODS)
     usable = [(p, cells[p]["band"]) for p in asked if p in cells and cells[p].get("score") is not None]
     if not usable:
@@ -128,20 +129,19 @@ def verdict_sentence(name: str, cells: Dict[str, Dict[str, Any]], periods: Seque
             bands.append(b)
     if len(usable) == 1:
         p, b = usable[0]
-        return f"{name} reads {_WORD[b]} ({b} band) for the {PERIOD_NAME[p]} period."
+        return f"{name}: {_WORD[b].capitalize()} for the {PERIOD_NAME[p]} period."
     if len(bands) == 1:
-        b = bands[0]
-        return f"{name}: {'all three periods' if len(usable) == 3 else 'both periods'} read {_WORD[b]} ({b} band)."
-    groups = [f"{_reads([p for p, bb in usable if bb == b])} {_WORD[b]} ({b} band)." for b in bands]      # one short sentence per group
-    return f"{name}: mixed. " + " ".join(groups)
+        return f"{name}: {_WORD[bands[0]].capitalize()} for {'all three periods' if len(usable) == 3 else 'both periods'}."
+    groups = [f"{_WORD[b].capitalize()} for {' and '.join(PERIOD_NAME[p] for p, bb in usable if bb == b)}" for b in bands]
+    return f"{name}: " + "; ".join(groups) + "."
 
 
 def _cells_for(ctx: BlockContext, symbol: str, kind: str = "overall") -> Dict[str, Dict[str, Any]]:
     return {p: B._score_cell(B._score_fact(ctx, kind, p, symbol)) for p in PERIODS}
 
 
-FORECAST_SENTENCE = "Ask AI cannot forecast if a price will go up or down. The scores card shows what happened in similar past cases."
-DECISION_SENTENCE = "Ask AI cannot advise whether to act on a stock."
+FORECAST_SENTENCE = "Ask AI can't forecast prices. The scores card shows what happened in similar past cases."
+DECISION_SENTENCE = "Ask AI can't advise what to do with a stock."
 RANKED_FIRST_SENTENCE = "Ask AI cannot pick a single best stock. These are the highest Finwerse scores for {period}."
 RANKED_NONE = " No stock could be listed right now. None passed the checks for stocks that trade a lot and have a current score."
 _PERIOD_PHRASE = {"short": "the Short holding period", "medium": "the Medium holding period", "long": "the Long holding period"}
@@ -421,7 +421,10 @@ def limits_text(gaps: Sequence[Dict[str, Any]], blocks: Sequence[Dict[str, Any]]
             add(LIMIT_SENTENCES[code])
         elif code.startswith("unavailable:"):
             reason = code.split(":", 1)[1]
-            add(LIMIT_SENTENCES["twitter"] if reason.startswith("twitter") else (unavailable(reason) if only_unavailable else LIMIT_SENTENCES["products"]))
+            # Owner 2026-12-23: only material limits. A product that does not exist yet (social media, chart patterns) is not mentioned
+            # unless the question was about it (only_unavailable: the answer is ABOUT that missing product).
+            if only_unavailable and not reason.startswith("twitter"):
+                add(unavailable(reason))
         elif code.startswith("tool_error:"):
             add(LIMIT_SENTENCES["tool_error"])
         elif code.startswith("under_review"):

@@ -189,6 +189,9 @@ class AgentDeps:
     summarizer: Any = None            # agent.summary.Summarizer: the rolling summary after persist (None = off)
     actions: Any = None               # agent.action_service.ActionService (None = actions off: the old 'not available yet' reply)
     profile_store: Any = None         # writes user_profiles from what the user states in the chat (None = the context store, if it can)
+    # Owner 2026-12-23: stock answers open with one code-built line, no writer model. True puts the writer back for stock answers; only the
+    # writer-safety tests use it (the same writer, verifier and safe-template code also serves compare and portfolio answers).
+    stock_writer: bool = False
 
     def __post_init__(self) -> None:
         self.background: set = set()
@@ -1248,7 +1251,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 missing.append(m)
         return {"workflow": wf, "depth": depth, "blocks": blocks, "block_traces": {b["id"]: built.traces.get(b["id"], []) for b in blocks}, "missing_cards": missing}
 
-    _WRITER_WORKFLOWS = frozenset({"stock_overview", "stock_decision", "my_stock", "compare_stocks", "portfolio_review"})
+    # Owner 2026-12-23: a stock answer opens with ONE code-built line ("Belrise: Okayish for all three periods.") and the blocks carry the
+    # rest, so the writer model only words compare and portfolio answers.
+    _WRITER_WORKFLOWS = frozenset({"compare_stocks", "portfolio_review"}) | (
+        frozenset({"stock_overview", "stock_decision", "my_stock"}) if deps.stock_writer else frozenset())
 
     def _summary_inputs(state: AgentState, resolver: EntityResolver):
         ctx = _block_ctx(state, resolver)
@@ -1349,8 +1355,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         chips = answer_mod.build_chips(wf, ctx, kept, depth, [i for i in state.get("intents", [])], _ranked_periods(state), explain, can_alert=deps.actions is not None)
         as_of = answer_mod.answer_as_of(kept)
         # A decision answer that already opens with "Ask AI cannot advise whether to act on a stock." does not repeat it as the generic line (owner, 2026-12-21).
-        advice = answer_mod.ADVICE_LINE if (answer_mod.WORKFLOWS[wf]["advice"] and not summary.lstrip().startswith(answer_mod.DECISION_SENTENCE)) else ""
-        ans = answer_mod.Answer(summary, advice, kept, answer_mod.meaning_text(items), limits, chips, wf, depth, as_of)
+        # Owner 2026-12-23 (answers readable in 3-5 seconds): no not-advice line on top and no "What this means" section; the
+        # app's footer carries "Data <date> · Not advice", and a whether-to-act question still opens with the can't-advise line.
+        advice = ""
+        ans = answer_mod.Answer(summary, advice, kept, "", limits, chips, wf, depth, as_of)
         return {"answer": {"summary": ans.summary, "advice": ans.advice, "blocks": ans.blocks, "meaning": ans.meaning, "limits": ans.limits, "chips": ans.chips,
                            "workflow": wf, "depth": depth, "data_as_of": ans.data_as_of}, "blocks": kept, "blocks_dropped": dropped}
 

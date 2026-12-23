@@ -115,7 +115,7 @@ print("--- D1: the exact screenshot questions through the graph (the real model 
 MODEL_SAID = {"What's the best stock for 6 months": ["decision_question"], "Which stock should I buy which is best for 6 months": ["decision_question"],
               "Which are the best stocks for 6 months": ["stock_overview"]}
 for q, said in MODEL_SAID.items():
-    agent, deps, clock = make_agent(router_models=[router_json(said, ideas=True)])      # D10: the router model judges that the user wants picks
+    agent, deps, clock = make_agent(stock_writer=True, router_models=[router_json(said, ideas=True)])      # D10: the router model judges that the user wants picks
     evs = turn(agent, "u_none", q, "t-rank")
     rec = last(deps)
     ranked = [f for f in rec["facts"] if f["tool"] == "ranked"]
@@ -125,13 +125,13 @@ for q, said in MODEL_SAID.items():
     check(f"{q!r}: horizon Long, no writer call (a template), the highest scores for the Long period come first",
           rec["horizon"]["buckets"] == ["long"] and not any(m.get("role") == "writer" for m in rec["models"]) and [f["value"] for f in ranked] == sorted([f["value"] for f in ranked], reverse=True))
 
-agent, deps, clock = make_agent(router_models=[router_json(["decision_question"], ideas=True)])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[router_json(["decision_question"], ideas=True)])
 evs = turn(agent, "u_none", "Which stock should I buy", "t-rank2")
 rec = last(deps)
 check("no period stated: the ranked answer shows all three periods", choices_count(evs) == 0 and {f["field"] for f in rec["facts"] if f["tool"] == "ranked"} == {"overall_score_short", "overall_score_medium", "overall_score_long"})
 
 print("--- D1: a retyped question in one thread, and ask-at-most-once")
-agent, deps, clock = make_agent(router_models=[router_json(["decision_question"])])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[router_json(["decision_question"])])
 evs1 = turn(agent, "u_none", "should I buy now?", "t-ask")
 ch = [e for e in evs1 if e.event == "choices"]
 check("a decision question with no stock and no ranking words pauses once: 'Which stock do you mean?'", len(ch) == 1 and ch[0].data["prompt"] == "Which stock do you mean?")
@@ -142,30 +142,30 @@ check("the reply repeats the question: not asked again (one pause in total), the
 evs3 = turn(agent, "u_none", "should I buy now?", "t-ask")
 check("a new question in the same thread starts afresh: asked once again (the 'asked' flag does not leak into the next question)", choices_count(evs3) == 1)
 
-agent, deps, clock = make_agent(router_models=[router_json(["decision_question"])])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[router_json(["decision_question"])])
 evs1 = turn(agent, "u_none", "is it a good time?", "t-ask2")
 ch = [e for e in evs1 if e.event == "choices"][0]
 evs2 = turn(agent, "u_none", None, "t-ask2", resume={"pending_id": ch.data["pending_id"], "text": "hmm not sure"})
 check("a reply with no resolvable stock: not asked again, the decision question gets the ranked answer", choices_count(evs2) == 0 and last(deps)["intents"] == ["ranked_list"] and "cannot pick a single best stock" in text_of(evs2))
 
-agent, deps, clock = make_agent(router_models=[router_json(["stock_overview"], my=False, that=True)])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[router_json(["stock_overview"], my=False, that=True)])
 evs1 = turn(agent, "u_none", "how is it doing", "t-ask3")
 ch = [e for e in evs1 if e.event == "choices"][0]
 evs2 = turn(agent, "u_none", None, "t-ask3", resume={"pending_id": ch.data["pending_id"], "text": "no idea"})
 check("an overview question with no stock and a reply with no stock: not asked again; the plain 'tell me a stock' text (outcome asked)",
       choices_count(evs2) == 0 and "What would you like to know?" in text_of(evs2) and last(deps)["outcome"] == "asked" and evs2[-1].event == "done")
-agent, deps, clock = make_agent(router_models=[router_json(["stock_overview"], that=True)])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[router_json(["stock_overview"], that=True)])
 evs1 = turn(agent, "u_none", "how is it doing", "t-ask4")
 ch = [e for e in evs1 if e.event == "choices"][0]
 evs2 = turn(agent, "u_none", None, "t-ask4", resume={"pending_id": ch.data["pending_id"], "text": "tell me about how it is doing today please"})
 check("a long retyped overview with no stock is not asked again either", choices_count(evs2) == 0 and evs2[-1].event == "done")
-agent, deps, clock = make_agent(router_models=[router_json(["stock_overview"], that=True)])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[router_json(["stock_overview"], that=True)])
 evs1 = turn(agent, "u_none", "how is it doing", "t-ask5")
 ch = [e for e in evs1 if e.event == "choices"][0]
 evs2 = turn(agent, "u_none", None, "t-ask5", resume={"pending_id": ch.data["pending_id"], "text": "TCS"})
 check("a reply that names a stock is still answered normally (the pause worked)", choices_count(evs2) == 0 and last(deps)["stock_symbols"] == ["TCS"] and last(deps)["intents"] == ["stock_overview"])
 
-agent, deps, clock = make_agent(router_models=[router_json(["decision_question"], mentions=["tata motors"])])
+agent, deps, clock = make_agent(stock_writer=True, router_models=[router_json(["decision_question"], mentions=["tata motors"])])
 evs = turn(agent, "u_none", "should I buy tata motors", "t-ask6")
 check("a choice list for an ambiguous name is still shown (a stock WAS named): D1 changes only the no-stock case", choices_count(evs) == 1)
 
@@ -214,7 +214,7 @@ def expected_range(symbol, start, end, groups=()):
 
 
 print("--- D2: one closed trade is given in full (a profit, then a loss with the Impulse Analyzer's result as an extra fact)")
-agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES))
+agent, deps, clock = make_agent(stock_writer=True, repo=FakeRepository(holdings=TRADES))
 evs = turn(agent, "u_mix", "was my trade in zomato good?", "t-tr1")
 rec = last(deps)
 tf = facts_of(rec)
@@ -245,7 +245,7 @@ check("... the REST Impulse Analyzer behaviour is untouched: routers/analyzer.py
       "profit_not_analyzed" in open(os.path.join(HERE, "agent", "repo.py"), encoding="utf-8").read() and "Only analyze losing trades" in open(os.path.join(HERE, "routers", "analyzer.py"), encoding="utf-8").read())
 
 print("--- D2: several closed trades, none named: the 5 most recent, compact; a named stock narrows")
-agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES))
+agent, deps, clock = make_agent(stock_writer=True, repo=FakeRepository(holdings=TRADES))
 evs = turn(agent, "u_many", "Analyze my past trades", "t-tr3")
 rec = last(deps)
 sale_ids = [f["id"] for f in rec["facts"] if f["tool"] == "trade_facts" and f["field"] == "sale_date"]
@@ -270,14 +270,14 @@ check("plan: one trade_facts step per trade (compact and tagged when several); a
           {"tool": "impulse", "symbol": "SBIN", "trade_id": "l1", "compact": True, "tag": "B", "extra_only": True}] and is_loss(TRADES["u_mix"][1]) and not is_loss(TRADES["u_mix"][0]))
 
 print("--- D2: under review, short trades, split adjustment, other users")
-agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES))
+agent, deps, clock = make_agent(stock_writer=True, repo=FakeRepository(holdings=TRADES))
 evs = turn(agent, "u_rev", "review my trades", "t-tr6")
 rec = last(deps)
 tf = facts_of(rec)
 check("a stock under review: price-history facts (scores on the dates, the range) are withheld, one under_review fact says so; dates, quantity and the gain from the user's own prices still show",
       "technical_score_on_purchase" not in tf and "sale_capture_pct" not in tf and tf["price_history"]["status"] == "under_review" and tf["gain_loss_pct"]["value"] == 8.33 and tf["gain_loss_rs"]["value"] == 1200.0
       and tf["purchase_date"]["value"] == "2026-05-01" and tf["days_held"]["value"] == 123 and any(g["code"] == "trade_history_under_review" for g in rec["gaps"]))
-agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES))
+agent, deps, clock = make_agent(stock_writer=True, repo=FakeRepository(holdings=TRADES))
 evs = turn(agent, "u_short", "review my trades", "t-tr7")
 tf = facts_of(last(deps))
 check("a trade held under 7 days: no product bucket (said plainly), the Short score is read, no invented bucket",
@@ -290,7 +290,7 @@ class SplitRepo(FakeRepository):
         return [pa.AppliedGroup(date(2026, 10, 1), 0.5)] if symbol == "ETERNAL" else []
 
 
-agent, deps, clock = make_agent(repo=SplitRepo(holdings=TRADES))
+agent, deps, clock = make_agent(stock_writer=True, repo=SplitRepo(holdings=TRADES))
 turn(agent, "u_mix", "was my trade in zomato good?", "t-tr8")
 tf = facts_of(last(deps))
 groups = [pa.AppliedGroup(date(2026, 10, 1), 0.5)]
@@ -305,7 +305,7 @@ class SplitAfterRepo(FakeRepository):
         return [pa.AppliedGroup(date(2026, 12, 20), 0.1)] if symbol == "ETERNAL" else []
 
 
-agent, deps, clock = make_agent(repo=SplitAfterRepo(holdings=TRADES))
+agent, deps, clock = make_agent(stock_writer=True, repo=SplitAfterRepo(holdings=TRADES))
 turn(agent, "u_mix", "was my trade in zomato good?", "t-tr9")
 check("a split AFTER the sale leaves the percents unchanged (every close and both prices rescale together)", facts_of(last(deps))["sale_capture_pct"]["value"] == cap)
 env = ToolEnv(FakeRepository(holdings=TRADES), FakeClock())
@@ -316,39 +316,39 @@ check("another user's trade id and a still-held holding find nothing; the tool r
       res_other.reason == "trade_not_found" and res_held.reason == "trade_not_found" and res_mine.status == "fresh" and set(res_mine.to_dict()) >= {"data", "status", "as_of", "source", "cost"})
 repo_nohist = FakeRepository(holdings=TRADES)
 repo_nohist.history_start = date(2026, 12, 31)
-agent, deps, clock = make_agent(repo=repo_nohist)
+agent, deps, clock = make_agent(stock_writer=True, repo=repo_nohist)
 turn(agent, "u_mix", "was my trade in zomato good?", "t-tr10")
 rec = last(deps)
 check("no stored score history: the score facts are missing (labelled), a gap says so, the rest of the review stands",
       facts_of(rec)["technical_score_on_sale"]["status"] == "missing" and any(g["code"] == "trade_scores_not_stored" for g in rec["gaps"]) and facts_of(rec)["gain_loss_pct"]["value"] == 3.57)
-agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES, fail={"candle_range": "boom"}))
+agent, deps, clock = make_agent(stock_writer=True, repo=FakeRepository(holdings=TRADES, fail={"candle_range": "boom"}))
 evs = turn(agent, "u_mix", "was my trade in zomato good?", "t-tr11")
 check("a failing candle read is a labelled gap, not an exception; the answer is still given", any(g["code"] == "trade_price_range_unreadable" for g in last(deps)["gaps"]) and evs[-1].event == "done" and "sale_capture_pct" in facts_of(last(deps)))
 
 # ======================================================================================== D3: resolution note, typo routing
 print("--- D3: 'my <stock> trace / trade', the resolution note")
 for q in ("analyze my zomato trace", "Analyze my zomato trade", "how was my zomato trades", "review my Zomato trace please"):
-    agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["zomato"])])
+    agent, deps, clock = make_agent(stock_writer=True, repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["zomato"])])
     evs = turn(agent, "u_mix", q, "t-d3")
     rec = last(deps)
     check(f"model said stock_overview for {q!r}: corrected to trade_review, the ETERNAL trade is reviewed, the code-built answer names Eternal Limited (v3: no writer, so no resolution note to pass)",
           rec["intents"] == ["trade_review"] and rec["stock_symbols"] == ["ETERNAL"] and "trade_facts" in {t["tool"] for t in rec["tools_used"]}
           and "Eternal Limited" in text_of(evs))
-agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES))
+agent, deps, clock = make_agent(stock_writer=True, repo=FakeRepository(holdings=TRADES))
 evs = turn(agent, "u_mix", "analyze my zomato trace", "t-d3b")
 check("the keyword router alone routes 'my zomato trace' to trade_review", last(deps)["intents"] == ["trade_review"] and last(deps)["stock_symbols"] == ["ETERNAL"])
-agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["zomato"])])
+agent, deps, clock = make_agent(stock_writer=True, repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["zomato"])])
 evs = turn(agent, "u_none", "analyze my zomato trace", "t-d3c")
 check("a stock the user neither holds nor has sold is NOT turned into a trade review (it stays a normal overview, with the note)", last(deps)["intents"] == ["stock_overview"]
       and 'The user wrote "zomato"' in " ".join(deps.models.complex_writer.models[0].requests[-1].meta["notes"]))
-agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["eternal"])])
+agent, deps, clock = make_agent(stock_writer=True, repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["eternal"])])
 evs = turn(agent, "u_mix", "tell me about eternal", "t-d3d")
 check("no resolution note when the user wrote the company's own name (not an alias)", not any("The user wrote" in n for n in deps.models.complex_writer.models[0].requests[-1].meta["notes"]))
-agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["zomato"])])
+agent, deps, clock = make_agent(stock_writer=True, repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["zomato"])])
 evs = turn(agent, "u_held_only", "analyze my zomato trace", "t-d3e")
 _ch = next((e for e in evs if e.event == "choices"), None)     # D9: a held stock with no sale recorded is offered "Record the sale", never analysed
 check("the stock is held but no trade of it is closed: no review of an open holding; says it is held and offers 'Record the sale' / 'Never mind' (D9)", _ch is not None and "still hold Eternal" in _ch.data["prompt"] and [o["label"] for o in _ch.data["options"]] == ["Record the sale", "Never mind"] and not text_of(evs))
-agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["zomato"])])
+agent, deps, clock = make_agent(stock_writer=True, repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["zomato"])])
 evs = turn(agent, "u_none", "tell me about zomato", "t-d3f")
 check("an alias in an ordinary overview also gets the note", 'The user wrote "zomato"; this is ETERNAL (Eternal Limited). All facts below are about it.' in deps.models.complex_writer.models[0].requests[-1].meta["notes"])
 
@@ -540,7 +540,7 @@ class FakeActions:
 
 fa = FakeActions()
 repo = FakeRepository(holdings={"u_sale": HELD})
-agent, deps, clock = make_agent(repo=repo, actions=fa)
+agent, deps, clock = make_agent(stock_writer=True, repo=repo, actions=fa)
 evs = turn(agent, "u_sale", "Sell my zomato trades at day close of 18 dec 2026", "t-sale")
 ch = [e for e in evs if e.event == "choices"]
 check("the sale draft asks only for the quantity first (kind option, free text allowed)", len(ch) == 1 and "How many shares" in ch[0].data["prompt"] and not fa.proposals)
@@ -594,7 +594,7 @@ safe_off = templates_mod.safe_template(trade_scores := [{"id": "scores.TCS.overa
 safe_real = templates_mod.safe_template(trade_scores, {"TCS": "TCS"}, g_real[:1])
 check("F1: the safe template shows the plain 'not available yet' line for twitter, and the generic note only for a real failure",
       "Some data could not be read just now" not in safe_off and "Finwerse cannot show social media talk yet." in safe_off and "Some data could not be read just now" in safe_real)
-agent, deps, clock = make_agent(writer_chain=[ScriptedModel("w-fail", lambda req: (_ for _ in ()).throw(__import__("agent.llm", fromlist=["ModelError"]).ModelError("scripted")))])
+agent, deps, clock = make_agent(stock_writer=True, writer_chain=[ScriptedModel("w-fail", lambda req: (_ for _ in ()).throw(__import__("agent.llm", fromlist=["ModelError"]).ModelError("scripted")))])
 evs = turn(agent, "u_none", "tell me about reliance", "t-f1")
 rec = last(deps)
 check("F1: a live turn (the default Twitter client is not configured) carries no tool_error gap and the answer has no could-not-be-read note",
@@ -657,13 +657,13 @@ print("--- mutation checks: disable one key line, the matching scenario must the
 
 
 def scenario_ranked():
-    agent, deps, clock = make_agent(router_models=[router_json(["decision_question"], ideas=True)])
+    agent, deps, clock = make_agent(stock_writer=True, router_models=[router_json(["decision_question"], ideas=True)])
     evs = turn(agent, "u_none", "What's the best stock for 6 months", "t-mut1")
     return choices_count(evs) == 0 and last(deps)["intents"] == ["ranked_list"]
 
 
 def scenario_ask_once():
-    agent, deps, clock = make_agent(router_models=[router_json(["decision_question"])])
+    agent, deps, clock = make_agent(stock_writer=True, router_models=[router_json(["decision_question"])])
     evs1 = turn(agent, "u_none", "should I buy now?", "t-mut2")
     ch = [e for e in evs1 if e.event == "choices"][0]
     evs2 = turn(agent, "u_none", None, "t-mut2", resume={"pending_id": ch.data["pending_id"], "text": "should I buy now? tell me which one is best"})
@@ -680,19 +680,19 @@ def scenario_review():
 
 
 def scenario_trade_route():
-    agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["zomato"])])
+    agent, deps, clock = make_agent(stock_writer=True, repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["zomato"])])
     turn(agent, "u_mix", "analyze my zomato trace", "t-mut3")
     return last(deps)["intents"] == ["trade_review"]
 
 
 def scenario_note():
-    agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["zomato"])])
+    agent, deps, clock = make_agent(stock_writer=True, repo=FakeRepository(holdings=TRADES), router_models=[router_json(["stock_overview"], mentions=["zomato"])])
     turn(agent, "u_none", "tell me about zomato", "t-mut4")
     return any("The user wrote" in n for n in deps.models.complex_writer.models[0].requests[-1].meta["notes"])
 
 
 def scenario_losers_only():
-    agent, deps, clock = make_agent(repo=FakeRepository(holdings=TRADES))
+    agent, deps, clock = make_agent(stock_writer=True, repo=FakeRepository(holdings=TRADES))
     turn(agent, "u_mix", "was my trade in zomato good?", "t-mut5")
     return any(f["tool"] == "trade_facts" for f in last(deps)["facts"])
 
@@ -720,7 +720,7 @@ src_graph = open(os.path.join(HERE, "agent", "graph.py"), encoding="utf-8").read
 
 
 def scenario_gave_up():
-    agent, deps, clock = make_agent(router_models=[router_json(["stock_overview"], mentions=["tata motors"])])
+    agent, deps, clock = make_agent(stock_writer=True, router_models=[router_json(["stock_overview"], mentions=["tata motors"])])
     evs1 = turn(agent, "u_none", "tell me about tata motors", "t-mut6")
     ch = [e for e in evs1 if e.event == "choices"][0]
     evs2 = turn(agent, "u_none", None, "t-mut6", resume={"pending_id": ch.data["pending_id"], "text": "zzzz"})

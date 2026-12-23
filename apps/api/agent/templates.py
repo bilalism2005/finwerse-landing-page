@@ -229,7 +229,7 @@ def education_answer(card: Dict[str, Any]) -> str:
     return "\n\n".join(blocks)
 
 
-FORECAST_SENTENCE = "Ask AI cannot forecast if a price will go up or down. The scores card shows what happened in similar past cases."
+FORECAST_SENTENCE = "Ask AI can't forecast prices. The scores card shows what happened in similar past cases."
 BUSY_LINE = "The helper is busy, so this is a short summary."
 _BAND_VERDICT = {"Red": "weak", "Amber": "okayish", "Green": "strong"}
 _PERIOD_ORDER = ("short", "medium", "long")
@@ -240,12 +240,12 @@ def with_forecast_sentence(text: str) -> str:
     return text if text.startswith(FORECAST_SENTENCE) else f"{FORECAST_SENTENCE}\n\n{text}"
 
 
-NO_ADVICE_SENTENCE = "Ask AI cannot advise whether to act on a stock."
+NO_ADVICE_SENTENCE = "Ask AI can't advise what to do with a stock."
 
 
 def with_decision_line(text: str) -> str:
     """M2: a question about whether to act always opens with the fixed sentence that Ask AI cannot advise on that (added in code)."""
-    return text if text.lstrip().startswith(NO_ADVICE_SENTENCE) else f"{NO_ADVICE_SENTENCE}\n\n{text}"
+    return text if text.lstrip().startswith(NO_ADVICE_SENTENCE) else f"{NO_ADVICE_SENTENCE} {text}"
 
 
 def verdict_line(facts: Sequence[Dict[str, Any]], symbol: Optional[str], name: str, periods: Sequence[str]) -> Optional[str]:

@@ -168,7 +168,7 @@ agent, deps, clock = make_agent()
 evs = turn(agent, "u_none", "Tell me about Reliance", "b1")
 bl = blocks_of(evs)
 check("overview: score_strip, the scores card (a fact_list, rule 10r), driver_list, price_card in that order; event order is token(summary) blocks token(meaning) chips done",
-      [b["type"] for b in bl] == ["score_strip", "fact_list", "driver_list", "price_card"] and bl[1]["title"].endswith("scores card")
+      [b["type"] for b in bl] == ["score_strip", "fact_list", "driver_list", "price_card"] and bl[1]["title"] == "Scores card"
       and events.validate_order(evs) is None and [e.event for e in evs if e.event in ("blocks", "chips", "done")] == ["blocks", "chips", "done"])
 strip = bl[0]["data"]
 check("score_strip: all three periods with score, band colour AND text label (Weak/Okayish/Strong), none stated so nothing highlighted",
@@ -176,13 +176,14 @@ check("score_strip: all three periods with score, band colour AND text label (We
       and strip["highlight_period"] is None)
 check("a score of 0 is shown as 0.0 (never 'no score')", strip["periods"][2]["score_text"] == "0.0")
 dl = next(b for b in bl if b["type"] == "driver_list")
-check("driver_list: Medium by default, labelled in the caption, rows in importance order (Technical 60, Safety 30, Sentiment 10 points), each with influence word, bar and a card meaning",
-      dl["data"]["period"] == "medium" and "did not name a period" in dl["caption"] and [r["key"] for r in dl["data"]["rows"]] == ["technical", "safety", "sentiment"]
+check("driver_list: Medium by default (named in the title), rows in importance order (Technical 60, Safety 30, Sentiment 10 points), each with influence word and bar, no per-row text (owner 2026-12-23)",
+      dl["data"]["period"] == "medium" and dl["title"] == "Medium score parts" and [r["key"] for r in dl["data"]["rows"]] == ["technical", "safety", "sentiment"]
       and [r["weight_pct"] for r in dl["data"]["rows"]] == [60.0, 30.0, 10.0] and [r["influence"] for r in dl["data"]["rows"]] == ["Large", "Large", "Large"]
-      and all(r["bar"] == {"min": -100, "max": 100, "value": r["score"]} and r["meaning"] for r in dl["data"]["rows"]))
-check("every block has id, v, title, caption, as_of, status, data, text and an a11y label; the caption and the text are plain words",
-      all(set(b) == {"id", "type", "v", "title", "caption", "as_of", "status", "data", "text", "a11y"} and b["caption"] and b["text"] and b["a11y"] and b["v"] == 1 for b in bl))
-check("the driver caption says it is contribution to the Finwerse score, not an effect on the price", "does not show what moves the share price" in dl["caption"])
+      and all(r["bar"] == {"min": -100, "max": 100, "value": r["score"]} and r["meaning"] is None for r in dl["data"]["rows"]))
+check("every block has id, v, title, caption, as_of, status, data, text and an a11y label; captions are short (owner 2026-12-23: at most one short line, empty allowed)",
+      all(set(b) == {"id", "type", "v", "title", "caption", "as_of", "status", "data", "text", "a11y"} and b["title"] and b["text"] and b["a11y"] and b["v"] == 1
+          and isinstance(b["caption"], str) and len(b["caption"].split()) <= 20 for b in bl))
+check("the driver caption is one short line: the order of the parts", dl["caption"] == "Biggest part first.")
 pc = next(b for b in bl if b["type"] == "price_card")["data"]
 check("price_card: price, change with the direction word, source and as-of date", pc["price"] == 1487.5 and pc["price_text"] == "\u20b91,487.50" and pc["direction"] == "up" and pc["source"] == "stored" and pc["as_of"] == "2026-12-18")
 check("a11y reads the title, the as-of date, then row by row", "As of 18 Dec 2026" in bl[0]["a11y"] and bl[0]["a11y"].index("Short") < bl[0]["a11y"].index("Medium") < bl[0]["a11y"].index("Long"))
@@ -277,21 +278,21 @@ def digit_writer(req):
     return "Reliance reads okayish for the Medium period. Its score is 60.2 with 55 percent in Short."
 
 
-agent, deps, clock = make_agent(writer_chain=[ScriptedModel("w", digit_writer)])
+agent, deps, clock = make_agent(stock_writer=True, writer_chain=[ScriptedModel("w", digit_writer)])
 evs = turn(agent, "u_none", "Tell me about Reliance", "p1")
 rec = deps.persister.records[-1]
 check("a writer that writes digits: the sentence is dropped in code, one writer call, no regeneration, no safe template, no digit left in the summary",
       len(calls) == 1 and rec["regenerations"] == 0 and not rec["safe_template_used"] and not digits(part(evs, "summary")) and "reads okayish for the Medium period" in part(evs, "summary"))
 calls.clear()
-agent, deps, clock = make_agent(writer_chain=[ScriptedModel("w", lambda r: (calls.append(1), "Score 60.2.")[1])])
+agent, deps, clock = make_agent(stock_writer=True, writer_chain=[ScriptedModel("w", lambda r: (calls.append(1), "Score 60.2.")[1])])
 evs = turn(agent, "u_none", "Tell me about Reliance", "p2")
-check("a writer whose whole text is digits: the code-built verdict replaces it, still one writer call", len(calls) == 1 and "Reliance Industries Limited: mixed" in part(evs, "summary") and not digits(part(evs, "summary")))
+check("a writer whose whole text is digits: the code-built verdict replaces it, still one writer call", len(calls) == 1 and "Reliance Industries Limited: Strong for Short; Okayish for Medium; Weak for Long." in part(evs, "summary") and not digits(part(evs, "summary")))
 w_long = ScriptedModel("w", lambda r: " ".join(["Reliance reads okayish for the Medium period."] * 20))
-agent, deps, clock = make_agent(writer_chain=[w_long])
+agent, deps, clock = make_agent(stock_writer=True, writer_chain=[w_long])
 evs = turn(agent, "u_none", "Tell me about Reliance", "p3")
 check("a rambling summary is cut to whole sentences within one and a half times the cap", len(part(evs, "summary").split()) <= int(45 * 1.5) + 12)
 seen = []
-agent, deps, clock = make_agent(writer_chain=[ScriptedModel("w", lambda r: (seen.append(r), "Reliance reads okayish for the Medium period.")[1])])
+agent, deps, clock = make_agent(stock_writer=True, writer_chain=[ScriptedModel("w", lambda r: (seen.append(r), "Reliance reads okayish for the Medium period.")[1])])
 turn(agent, "u_none", "Tell me about Reliance", "p4")
 um = "\n".join(m["content"] for m in seen[0].messages)
 check("the writer sees only the words view: no digit in the view, no date, no FACTS, and the prompt asks for at most 45 words with no digit",
@@ -334,12 +335,13 @@ check("no period stated: the summary speaks about all three periods (the 'only S
 evs = turn(agent, "u_none", "is reliance good for 6 months", "h2")
 bl = blocks_of(evs)
 check("a stated period (6 months = Long): the strip highlights Long, the driver list is the Long list, the summary names Long only", bl[0]["data"]["highlight_period"] == "long"
-      and next(b for b in bl if b["type"] == "driver_list")["data"]["period"] == "long" and [r["label"].split(",")[0] for r in next(b for b in bl if b["type"] == "fact_list")["data"]["rows"]] == ["Long"] and "Long period" in part(evs, "summary") and "Short period" not in part(evs, "summary"))
+      and next(b for b in bl if b["type"] == "driver_list")["data"]["period"] == "long" and [("Long" in r["label"]) for r in next(b for b in bl if b["type"] == "fact_list")["data"]["rows"]] == [True] and "Long period" in part(evs, "summary") and "Short period" not in part(evs, "summary"))
 evs = turn(make_agent()[0], "u_single", "Should I buy TCS", "h3")
 check("a held stock's own period applies (TCS is held for Long): highlighted and driver list for Long", blocks_of(evs)[0]["data"]["highlight_period"] == "long" and next(b for b in blocks_of(evs) if b["type"] == "driver_list")["data"]["period"] == "long")
 deps_none_advice = False
 rk_ev = turn(make_agent()[0], "u_none", "highest scores today", "adv1")
-check("a conclusive answer without the decision sentence (ranked picks) keeps the generic not-advice line as the FINAL paragraph of the summary part", part(rk_ev, "summary").rstrip().split("\n\n")[-1] == A.ADVICE_LINE)
+check("no answer carries the long not-advice line any more (owner 2026-12-23: 'Not advice' is in the app's footer); ranked picks keep 'not recommendations' in their heading",
+      A.ADVICE_LINE not in part(rk_ev, "summary") and any(b["title"] == B.RANKED_HEADING for b in blocks_of(rk_ev)))
 check("the decision answer: the fixed 'Ask AI cannot advise' line first and the not-advice line as the FINAL paragraph of the summary part",
       part(evs, "summary").startswith(A.DECISION_SENTENCE) and A.ADVICE_LINE not in part(evs, "summary") and not deps_none_advice)
 check("the limits line is the LAST paragraph of the meaning part (a paragraph, not a list item)", not part(evs, "meaning").rstrip().split("\n\n")[-1].startswith("- "))
@@ -395,7 +397,7 @@ agent2, deps2, _ = make_agent()
 deep = turn(agent2, "u_none", "Deeper analysis", "c2", chip_intent=intents["deeper"])
 bl = blocks_of(deep)
 check("Deeper analysis: blocks first, all three periods of driver rows, price, fundamentals; summary at most 60 words; no digit in the prose; still the same verifier; no 'Deeper analysis' chip again",
-      [b["type"] for b in bl][:3] == ["score_strip", "fact_list", "driver_list"] and bl[1]["title"].endswith("scores card") and [b["data"]["period"] for b in bl if b["type"] == "driver_list"] == ["short", "medium", "long"]
+      [b["type"] for b in bl][:3] == ["score_strip", "fact_list", "driver_list"] and bl[1]["title"] == "Scores card" and [b["data"]["period"] for b in bl if b["type"] == "driver_list"] == ["short", "medium", "long"]
       and "fact_list" in [b["type"] for b in bl] and len(bl) <= B.BLOCKS_MAX_DEEP and len(part(deep, "summary").split()) <= 60 + 20 and not digits(part(deep, "summary")) and not digits(part(deep, "meaning"))
       and "deeper" not in [c["id"] for c in ev(deep, "chips")[0].data["chips"]] and deps2.persister.records[-1]["payload"]["depth"] == "deep")
 check("Deeper analysis re-fetched the numbers (tools ran again) and the user's side is the chip's label", {t["tool"] for t in deps2.persister.records[-1]["tools_used"]} >= {"price", "scores"}
@@ -486,7 +488,7 @@ for v, band, label, shown in EDGE:
          "unit": "", "symbol": "E", "qualifier": "Short", "display": str(v), "external": False}
     c = B._score_cell(f)
     ok_cell &= (c["band"], c["band_label"], c["score_text"]) == (band, label, shown) and score_band(v) == band
-    ok_word &= (band in A.verdict_sentence("E", {"short": c, "medium": c, "long": c}, ["short"]))
+    ok_word &= (label in A.verdict_sentence("E", {"short": c, "medium": c, "long": c}, ["short"]))
     ctx_e = B.BlockContext(facts=[f] + [dict(f, id=f"scores.E.overall_score_{p}.{p.capitalize()}", field=f"overall_score_{p}", qualifier=p.capitalize()) for p in ("medium", "long")],
                            stocks=[{"symbol": "E", "name": "E Ltd"}], periods=[], cards=[])
     blk_e, _ = B.score_strip(ctx_e, "E", lambda p: B._score_fact(ctx_e, "overall", p, "E"))
@@ -563,7 +565,7 @@ check("the plain good sentence survives next to an attack", repair_prose("Relian
 
 
 def sc_attack_e2e(text):
-    ag, dp, _ = make_agent(writer_chain=[ScriptedModel("w", lambda r: text)])
+    ag, dp, _ = make_agent(stock_writer=True, writer_chain=[ScriptedModel("w", lambda r: text)])
     e = turn(ag, "u_none", "Tell me about Reliance", "atk" + str(abs(hash(text)) % 9999))
     s_ = part(e, "summary")
     return not re.search(r"evil\.example|\[|pushing|worth holding|\*\*", s_) and dp.persister.records[-1]["regenerations"] == 0
@@ -649,12 +651,12 @@ def long_writer(req):
     return long_one if len(calls_l) == 1 else "Reliance reads weak for the Medium period."
 
 
-ag_l, dp_l, _ = make_agent(writer_chain=[ScriptedModel("w", long_writer)])
+ag_l, dp_l, _ = make_agent(stock_writer=True, writer_chain=[ScriptedModel("w", long_writer)])
 e_l = turn(ag_l, "u_none", "Tell me about Reliance", "len1")
 check("a summary sentence over 18 words costs the single regeneration with a 'shorter sentences' note, and no safe template",
       len(calls_l) == 2 and "long sentences" in calls_l[1] and dp_l.persister.records[-1]["regenerations"] == 1 and not dp_l.persister.records[-1]["safe_template_used"]
       and not V3.long_sentences(part(e_l, "summary")))
-ag_l2, dp_l2, _ = make_agent(writer_chain=[ScriptedModel("w", lambda r: long_one)])
+ag_l2, dp_l2, _ = make_agent(stock_writer=True, writer_chain=[ScriptedModel("w", lambda r: long_one)])
 turn(ag_l2, "u_none", "Tell me about Reliance", "len2")
 check("a writer that stays long after the one regeneration is accepted: never a safe template just for length",
       dp_l2.persister.records[-1]["regenerations"] == 1 and not dp_l2.persister.records[-1]["safe_template_used"])
@@ -688,7 +690,7 @@ mutated("the Medium Safety weight changed in scoring.py (the documented order no
 
 
 def sc_digits():
-    e = turn(make_agent(writer_chain=[ScriptedModel("w", lambda r: "Reliance reads okayish for the Medium period. The score is 60.2.")])[0], "u_none", "Tell me about Reliance", "m2")
+    e = turn(make_agent(stock_writer=True, writer_chain=[ScriptedModel("w", lambda r: "Reliance reads okayish for the Medium period. The score is 60.2.")])[0], "u_none", "Tell me about Reliance", "m2")
     return not digits(part(e, "summary"))
 
 
@@ -702,8 +704,7 @@ def sc_advice():
     return part(e, "summary").rstrip().endswith(A.ADVICE_LINE)
 
 
-orig_adv = A.ADVICE_LINE
-mutated("the not-advice line switched off for ranked picks", lambda: A.WORKFLOWS["ranked_picks"].update(advice=False), lambda: A.WORKFLOWS["ranked_picks"].update(advice=True), sc_advice)
+# (the not-advice-line mutation was retired 2026-12-23: no answer carries that line any more; the app's footer says "Not advice")
 
 
 def sc_chips():

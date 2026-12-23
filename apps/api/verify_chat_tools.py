@@ -850,7 +850,7 @@ simple_writer = ScriptedModel("fake-simple", lambda req: grounded_draft(req.meta
 clock = FakeClock()
 store = InMemoryContextStore(clock)
 summarizer = Summarizer(ModelChain([summ_model]), store)
-agent, deps, _ = make_agent(writer_chain=[simple_writer], clock=clock, store=store, summarizer=summarizer)
+agent, deps, _ = make_agent(stock_writer=True, writer_chain=[simple_writer], clock=clock, store=store, summarizer=summarizer)
 
 
 def turn(i):
@@ -880,14 +880,14 @@ check("6 messages since the last summary: the summary is updated (second call) a
 check("after the update the summary still has no digit", not re.search(r"\d", th.summary))
 fail_model = ScriptedModel("fake-summary", lambda req: (_ for _ in ()).throw(ModelError("down")))
 store2 = InMemoryContextStore(clock)
-agent2, deps2, _ = make_agent(simple_chain=[ScriptedModel("fake-simple", lambda req: grounded_draft(req.meta))], clock=clock, store=store2, summarizer=Summarizer(ModelChain([fail_model]), store2))
+agent2, deps2, _ = make_agent(stock_writer=True, simple_chain=[ScriptedModel("fake-simple", lambda req: grounded_draft(req.meta))], clock=clock, store=store2, summarizer=Summarizer(ModelChain([fail_model]), store2))
 last = None
 for i in range(1, 14):
     last = run(collect(agent2, user_id="u_f", message="news on RELIANCE", thread_id="thr-fail", client_message_id=f"cf-{i}"))
 check("a failing summary model: the turns keep working without a summary (done on every turn, summary empty)", last[-1].event == "done" and store2._threads["u_f:thr-fail"].summary == "" and fail_model.calls >= 1)
 empty_model = ScriptedModel("fake-summary", lambda req: "On 12 Dec 2026 it was 74.6.")
 store3 = InMemoryContextStore(clock)
-agent3, _, _ = make_agent(simple_chain=[ScriptedModel("fake-simple", lambda req: grounded_draft(req.meta))], clock=clock, store=store3, summarizer=Summarizer(ModelChain([empty_model]), store3))
+agent3, _, _ = make_agent(stock_writer=True, simple_chain=[ScriptedModel("fake-simple", lambda req: grounded_draft(req.meta))], clock=clock, store=store3, summarizer=Summarizer(ModelChain([empty_model]), store3))
 for i in range(1, 14):
     run(collect(agent3, user_id="u_e", message="news on RELIANCE", thread_id="thr-empty", client_message_id=f"ce-{i}"))
 check("a summary that is nothing but figures is empty after stripping and is NOT stored", store3._threads["u_e:thr-empty"].summary == "")
@@ -1217,20 +1217,30 @@ check("... no stored rows -> missing (a labelled gap), and a stock under review 
 evs, agent, deps = agent_run("u_none", "Tell me about Reliance")
 txt = text_of(evs)
 rec = last_rec(deps)
-check("an overview reads the scores card and shows it: rise row, its past accuracy, rank and the beat counts",
+check("an overview reads the scores card and shows it compactly: ▲ rise row, its past accuracy and rank (beat counts only in the deeper answer)",
       "probability" in {t["tool"] for t in rec["tools_used"]} and "Scores card for Reliance Industries Limited" in txt
-      and "rose at some point +4.7%" in txt and "came true 58 times in 100" in txt and "Ranked 120 of 2,000" in txt)
+      and "\u25b2 Short \u00b7 two weeks: +4.7%" in txt and "Came true 58 in 100" in txt and "Rank 120 of 2,000" in txt
+      and "Better than most stocks" not in txt and "single years" not in txt)
 check("... and never says probability scores are not ready (the old 'not ready yet' line is gone)",
       "probability scores" not in txt.lower() and "not ready" not in txt.split("Chart patterns")[0].lower())
 evs, agent, deps = agent_run("u_none", "Tell me about Infosys")
-check("... a bottom-half stock shows the fall row and the did-worse side", "fell at some point -4.4%" in text_of(evs) and "Did worse than most stocks 56 times in 100" in text_of(evs))
+check("... a bottom-half stock shows the ▼ fall row", "\u25bc Short \u00b7 two weeks: -4.4%" in text_of(evs) and "Came true 55 in 100" in text_of(evs))
+_deep = run(collect(make_agent()[0], user_id="u_none", message="Tell me about Infosys", client_message_id="dp", chip_intent=None))
+_intents = last_rec(deps)["payload"]["chip_intents"] if last_rec(deps).get("payload") else {}
+if "deeper" in _intents:
+    _a2, _d2, _ = make_agent()
+    _dt = text_of(run(collect(_a2, user_id="u_none", message="Deeper analysis", client_message_id="dp2", chip_intent=_intents["deeper"])))
+    check("... the deeper answer adds the single-year range and the did-worse side",
+          "single years 35 to 72" in _dt and "Worse than most stocks 56 in 100 (average stock 50)" in _dt)
+else:
+    check("... the deeper answer adds the single-year range and the did-worse side (a Deeper analysis chip exists)", False)
 evs, agent, deps = agent_run("u_none", "Tell me about New Co")
 check("... a stock with no scores card rows answers without the card and without a 'not ready' claim",
       "scores card" not in text_of(evs) and "probability scores" not in text_of(evs).lower())
 from agent import answer as _answer_mod, templates as _templates_mod  # noqa: E402
 check("the fixed no-forecast sentence (said first in code for a chance question) points to the scores card, the same in both places",
       _answer_mod.FORECAST_SENTENCE == _templates_mod.FORECAST_SENTENCE
-      == "Ask AI cannot forecast if a price will go up or down. The scores card shows what happened in similar past cases."
+      == "Ask AI can't forecast prices. The scores card shows what happened in similar past cases."
       and not find_banned_wording(_templates_mod.FORECAST_SENTENCE, [], ""))
 check("... and no fixed chat sentence still claims probability scores do not exist",
       not any("no probability scores" in v or "probability scores are not" in v.lower()
@@ -1266,7 +1276,7 @@ _evs = run(collect(_agent, user_id="u_none", message="Tell me about the fall sco
 _txt = text_of(_evs)
 check("'Tell me about the fall scores of this stock' after Reliance: the scores card with the FALL row for each period, not 'past-results not available'",
       "Past-results data is not available" not in _txt and "Scores card for Reliance Industries Limited" in _txt
-      and "fell at some point -5.2%" in _txt and "fell at some point -8.8%" in _txt and "rose at some point" not in _txt)
+      and "\u25bc Short \u00b7 two weeks: -5.2%" in _txt and "\u25bc Medium \u00b7 six weeks: -8.8%" in _txt and "\u25b2" not in _txt)
 
 print()
 if failures:

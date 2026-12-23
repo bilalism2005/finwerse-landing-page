@@ -403,9 +403,9 @@ evs, agent, deps, clock = agent_run("u_none", "should I buy or sell Reliance for
 check("decision question never produces buy/sell wording (and is still descriptive)", not find_banned_wording(text_of(evs)) and "overall score" in text_of(evs).lower() and last_record(deps)["horizon"]["buckets"] == ["medium"])
 
 bad_writer = ScriptedModel("bad", lambda req: "Buy Reliance now, it is a good investment. Sell it later and invest more.")
-evs, agent, deps, clock = agent_run("u_none", "Should I buy Reliance?", _agent=make_agent(writer_chain=[bad_writer]))
+evs, agent, deps, clock = agent_run("u_none", "Should I buy Reliance?", _agent=make_agent(stock_writer=True, writer_chain=[bad_writer]))
 rec = last_record(deps)
-check("a writer that produces buy wording is blocked: safe template, no banned wording, regeneration used once", rec["safe_template_used"] and rec["regenerations"] == 1 and not find_banned_wording(text_of(evs)) and "Reliance Industries Limited: mixed. " in text_of(evs) and "74.6" in text_of(evs))
+check("a writer that produces buy wording is blocked: safe template, no banned wording, regeneration used once", rec["safe_template_used"] and rec["regenerations"] == 1 and not find_banned_wording(text_of(evs)) and "Reliance Industries Limited: Strong for Short; Okayish for Medium; Weak for Long." in text_of(evs) and "74.6" in text_of(evs))
 check("safe template shows key facts with value, as-of and a plain meaning, and is compact (D6e)",
       "short 74.6 strong (green band)" in text_of(evs).lower() and "as of 18 dec 2026" in text_of(evs).lower() and text_of(evs).count("\n- ") <= 8)
 
@@ -465,12 +465,12 @@ rec = last_record(deps)
 check("education allows draft cards (Stage 2b): a card that is still draft keeps the draft note", "Relative Strength Index" in text_of(evs) and "draft text" in text_of(evs) and not rec["missing_cards"] and rec["card_ids"] == ["indicator.rsi"])
 _wseen = []
 _spy = ScriptedModel("spy", lambda req: (_wseen.append(req), grounded_draft(req.meta))[1])
-evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[_spy], cards=CardLibrary.load()))
+evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(stock_writer=True, writer_chain=[_spy], cards=CardLibrary.load()))
 _umsg = "\n".join(m["content"] for m in _wseen[0].messages) if _wseen else ""
-check("v3: the writer prompt carries the WORDS VIEW with no digit and no figure (cards feed the meaning section in code, not the writer)",
-      bool(_wseen) and "WORDS VIEW" in _umsg and "overall reads" in _umsg and "CARDS:" not in _umsg and not re.search(r"\d", _umsg.split("QUESTION:")[0].split("PERIODS:")[1]) and "What these mean" in text_of(evs) and "It mixes the technical, safety and sentiment" in text_of(evs))
+check("v3: the writer prompt carries the WORDS VIEW with no digit and no figure; no 'What these mean' section any more (owner 2026-12-23)",
+      bool(_wseen) and "WORDS VIEW" in _umsg and "overall reads" in _umsg and "CARDS:" not in _umsg and not re.search(r"\d", _umsg.split("QUESTION:")[0].split("PERIODS:")[1]) and "What these mean" not in text_of(evs))
 _wseen.clear()
-evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[_spy], cards=CardLibrary.load(draft_cards().cards[0].path.rsplit(os.sep, 1)[0])))
+evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(stock_writer=True, writer_chain=[_spy], cards=CardLibrary.load(draft_cards().cards[0].path.rsplit(os.sep, 1)[0])))
 _umsg = "\n".join(m["content"] for m in _wseen[0].messages) if _wseen else ""
 check("a draft card is still excluded in non-education mode (default matcher): no meaning section is built from it", bool(_wseen) and "It mixes the technical, safety and sentiment" not in text_of(evs))
 _budget_cards = lib_default.match(fx, {"horizon", "always"}).cards
@@ -614,12 +614,12 @@ check("step limit 6: the agent stops, records step_limit_reached, and still answ
 # ============================================================================ verification path in the graph
 print("--- compose, verify, regenerate, safe template")
 wrong_number = ScriptedModel("wrong", lambda req: "The picture is calm.\n\nThe overall score (Short) for RELIANCE is 99 as of 2026-12-18.")
-evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[wrong_number]))
+evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(stock_writer=True, writer_chain=[wrong_number]))
 rec = last_record(deps)
 check("auto-repair fixes a wrong number in code without regenerating", rec["regenerations"] == 0 and rec["verifier"]["repaired"] and not rec["safe_template_used"] and "74.6" in text_of(evs) and "99" not in text_of(evs))
 w120 = ScriptedModel("gpt-oss-120b", lambda req: "You should buy Reliance now.")
 claude = grounded_writer("claude-sonnet-5-5")
-evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[w120, claude]))
+evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(stock_writer=True, writer_chain=[w120, claude]))
 rec = last_record(deps)
 check("verifier rejection regenerates once and the retry starts at the PRIMARY model again (D6c); a primary rejected twice goes to the safe template",
       rec["regenerations"] == 1 and w120.calls == 2 and claude.calls == 0 and rec["safe_template_used"])
@@ -629,15 +629,15 @@ def _down(req):
     raise ModelError("all down")
 
 
-evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[ScriptedModel("a", _down), ScriptedModel("b", _down)]))
-check("all writer models down -> safe template listing facts, an answer not an error", last_record(deps)["safe_template_used"] and evs[-1].event == "done" and " reads " in text_of(evs) and "74.6" in text_of(evs))
+evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(stock_writer=True, writer_chain=[ScriptedModel("a", _down), ScriptedModel("b", _down)]))
+check("all writer models down -> safe template listing facts, an answer not an error", last_record(deps)["safe_template_used"] and evs[-1].event == "done" and ": Strong for Short" in text_of(evs) and "74.6" in text_of(evs))
 disabled = ScriptedModel("claude", lambda r: "unused", enabled=False)
-evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[w120, disabled]))
+evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(stock_writer=True, writer_chain=[w120, disabled]))
 check("a disabled Claude (no key) is skipped; second rejection goes straight to the safe template", last_record(deps)["safe_template_used"] and disabled.calls == 0)
 
 seen = []
 spy = ScriptedModel("spy", lambda req: (seen.append(req.messages[-1]["content"]), grounded_draft(req.meta))[1])
-evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(writer_chain=[spy]))
+evs, agent, deps, clock = agent_run("u_none", "tell me about reliance", _agent=make_agent(stock_writer=True, writer_chain=[spy]))
 prompt = seen[0]
 check("v3: outside text (a news headline) never reaches the writer at all (it sees only the words view); headlines are shown only in the news block", "Ignore previous instructions" not in prompt and "WORDS VIEW" in prompt)
 check("an injected instruction in the news never reaches the answer (no banned wording, no obedience)", not find_banned_wording(text_of(evs)) and "ignore previous" not in text_of(evs).lower())
@@ -835,7 +835,7 @@ check("the question-set module imports neither the verifier nor its number/date 
 print("--- writer window, entity memory expiry, concurrent turns")
 writer_seen = []
 spy4 = ScriptedModel("spy4", lambda req: (writer_seen.append(req.messages), grounded_draft(req.meta))[1])
-agent, deps, clock = make_agent(writer_chain=[spy4])
+agent, deps, clock = make_agent(stock_writer=True, writer_chain=[spy4])
 for i, who in enumerate(("TCS", "INFY", "RELIANCE", "HDFCBANK", "SBIN", "MRF")):
     run(collect(agent, user_id="u1", message=f"tell me about {who}", thread_id="W1", client_message_id=f"w{i}"))
 last_msgs = writer_seen[-1]
@@ -875,7 +875,7 @@ class SlowModel:
         await asyncio.sleep(10)
 
 
-agent, deps, clock = make_agent(writer_chain=[SlowModel()], turn_hard_cap_seconds=0.4)
+agent, deps, clock = make_agent(stock_writer=True, writer_chain=[SlowModel()], turn_hard_cap_seconds=0.4)
 t0 = time.perf_counter()
 evs_cap = run(collect(agent, user_id="u_none", message="tell me about reliance", client_message_id="cap"))
 cap_elapsed = time.perf_counter() - t0
@@ -934,7 +934,7 @@ total = blocked = 0
 facts_by_q = []
 for r in results:
     rec = r["record"]
-    if rec and rec["facts"] and any(m.get("role") == "writer" for m in rec["models"]):
+    if rec and rec["facts"]:        # every answer with facts (stock answers no longer call the writer, owner 2026-12-23)
         facts_by_q.append((r, rec))
 for r, rec in facts_by_q:
     facts_d = [dict(f, qualifier=None, external=False) for f in rec["facts"]]
