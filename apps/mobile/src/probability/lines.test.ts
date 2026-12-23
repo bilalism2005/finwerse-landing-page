@@ -108,7 +108,7 @@ test('visual card: Long has one stat and the Nifty place as a chip; no advice wo
 test('rule 69: the direct model\'s more probable direction is shown with its past accuracy, for every timeframe', () => {
   const up = visualFor({ ...grouped, dir_shown: 'up', dir_n: 72, up_model: 72, down_model: 30, dir_came_true: 67, dir_cases: 30000, dir_lowest_year: 33, dir_highest_year: 89 });
   assert.deepEqual([up.stats[0].label, up.stats[0].value, up.stats[0].accuracy?.cameTrue], ['Went up', 72, 67]);
-  assert.match(up.stats[0].a11y, /came true 67 times in 100\. In single years it was 33 to 89\./);
+  assert.match(up.stats[0].a11y, /came true 67 times in 100\.$/);
   const dn = visualFor({ ...grouped, timeframe: 'long', went_up: null, dir_shown: 'down', dir_n: 58, up_model: 44, down_model: 58, dir_came_true: 52 });
   assert.deepEqual([dn.stats[0].label, dn.stats[0].value, dn.stats[0].higherIsBetter], ['Went down', 58, false]);
   const all = [up, dn].flatMap((v) => v.stats.map((s) => s.a11y)).join(' ');
@@ -121,7 +121,7 @@ test('rule 70: rose / fell X% at some point replace the went up / went down row,
   assert.deepEqual(v.stats.slice(0, 2).map((s) => [s.label, s.value, s.accuracy?.cameTrue]), [['Rose 5%+ at some point', 68, 71], ['Fell 5%+ at some point', 25, 27]]);
   assert.ok(!v.stats.some((s) => s.key === 'updown'));
   assert.ok(!v.chips.some((c) => c.key === 'big'));
-  assert.match(v.stats[1].a11y, /fell 5% or more at some point in the next 2 weeks, 25 times in 100\. When the model said this before, it came true 27 times in 100\. In single years it was 18 to 39\./);
+  assert.match(v.stats[1].a11y, /fell 5% or more at some point in the next 2 weeks, 25 times in 100\. When the model said this before, it came true 27 times in 100\.$/);
   const all = v.stats.map((s) => s.label + ' ' + s.a11y).join(' ');
   assert.ok(!BANNED.test(all), all);
 });
@@ -133,7 +133,7 @@ test('rule 71: the biggest rise / fall reached in 60 of 100 cases replaces the t
   assert.ok(!v.stats.some((s) => s.key === 'move_dn'));
   assert.ok(!v.stats.some((s) => s.key === 'touch_up' || s.key === 'updown'));
   assert.equal(v.stats[0].barPct, 39.5);
-  assert.match(v.stats[0].a11y, /In 60 of 100 similar past cases the price rose at least 7\.9% at some point in the next 1\.5 months\. When the model said this before, it came true 58 times in 100\. In single years it was 38 to 72\./);
+  assert.match(v.stats[0].a11y, /In 60 of 100 similar past cases the price rose at least 7\.9% at some point in the next 1\.5 months\. When the model said this before, it came true 58 times in 100\.$/);
   const all = v.stats.map((s) => [s.label, s.caption ?? '', s.a11y].join(' ')).join(' ');
   assert.ok(!BANNED.test(all), all);
 });
@@ -160,4 +160,19 @@ test('owner 2026-12-23: beat-most and beat-Nifty show the more telling side agai
   assert.match(row(low, 'nifty').a11y, /Did worse than the Nifty 50 64 times in 100 similar past cases; average stock 55\./);
   const mid = visualFor({ ...grouped, beat_nifty: 45, beat_nifty_avg: 45 });
   assert.equal(row(mid, 'nifty').label, 'Beat Nifty 50');            // exactly average shows the better side
+});
+
+test('owner 2026-12-24: no "at least this much in 60 of 100 cases" line and no single-year range anywhere', () => {
+  const rows: Partial<ProbabilityRow>[] = [
+    { timeframe: 'medium', mv_conf: 60, mv_up_pct: 4.8, mv_up_came_true: 64, mv_up_lowest_year: 45, mv_up_highest_year: 81, mv_dn_pct: 6, mv_dn_came_true: 55, mv_dn_lowest_year: 30, mv_dn_highest_year: 70 },
+    { touch_pct: 0.05, tup_n: 68, tup_came_true: 71, tup_lowest_year: 55, tup_highest_year: 80, tdn_n: 25, tdn_came_true: 27, tdn_lowest_year: 18, tdn_highest_year: 39 },
+    { dir_shown: 'up', dir_n: 72, dir_came_true: 67, dir_lowest_year: 33, dir_highest_year: 89 },
+  ];
+  for (const r of rows) {
+    const v = visualFor({ ...grouped, ...r });
+    for (const st of v.stats) {
+      assert.equal(st.caption, undefined);
+      assert.ok(!/single years|years:|at least this much/.test(st.a11y + st.label), st.a11y);
+    }
+  }
 });

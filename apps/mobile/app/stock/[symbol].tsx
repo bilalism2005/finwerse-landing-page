@@ -116,13 +116,18 @@ export default function StockDetailScreen() {
         <Text style={styles.descriptor}>{companyName ? `${symbol?.toUpperCase()} \u00b7 NSE` : 'NSE'}</Text>
       </View>
 
-      {/* Timeframe control — restyled to Home's segmented-control token, same 3-way selector */}
+      {/* Owner 2026-12-24: the probability scores card comes first, with its own Short / Medium / Long tabs */}
+      {upper ? <ProbabilityCard symbol={upper} initialTimeframe={selectedTimeframe || 'short'} tokens={tokens} /> : null}
+
+      {/* The overall score and its parts, wrapped in one card that carries its own timeframe tabs */}
+      <View style={styles.scoresCard}>
+      <Text style={styles.cardTitle} accessibilityRole="header">Finwerse score</Text>
       <SegmentedControl
         options={(Object.keys(HORIZON_LABELS) as Timeframe[]).map((v) => ({ value: v, label: HORIZON_LABELS[v] }))}
         value={timeframe}
         onChange={setTimeframe}
         tokens={tokens}
-        style={{ marginBottom: 24 }}
+        style={{ marginBottom: 20, backgroundColor: tokens.secondarySurface }}
       />
 
       {/* Score hero + "Why this score?" — loading skeleton / error / populated */}
@@ -217,9 +222,7 @@ export default function StockDetailScreen() {
           </View>
         </Animated.View>
       )}
-
-      {/* The new probability scores (rule 62): an extra card during the live trial; every current score stays */}
-      {upper ? <ProbabilityCard symbol={upper} timeframe={timeframe} tokens={tokens} /> : null}
+      </View>
     </ScrollView>
     </SafeAreaView>
   );
@@ -300,50 +303,50 @@ function createStyles(tokens: ThemeTokens) {
       width: 120,
       height: 50,
       borderRadius: 8,
-      backgroundColor: tokens.elevatedSurface,
+      backgroundColor: tokens.secondarySurface,
     },
     skeletonStatusPill: {
       width: 130,
       height: 28,
       borderRadius: 999,
-      backgroundColor: tokens.elevatedSurface,
+      backgroundColor: tokens.secondarySurface,
       marginTop: 12,
     },
     skeletonSectionTitle: {
       width: 140,
       height: 19,
       borderRadius: 4,
-      backgroundColor: tokens.elevatedSurface,
+      backgroundColor: tokens.secondarySurface,
       marginBottom: 12,
     },
     skeletonPillarLabel: {
       width: 80,
       height: 15,
       borderRadius: 4,
-      backgroundColor: tokens.elevatedSurface,
+      backgroundColor: tokens.secondarySurface,
     },
     skeletonPillarValue: {
       width: 32,
       height: 17,
       borderRadius: 4,
-      backgroundColor: tokens.elevatedSurface,
+      backgroundColor: tokens.secondarySurface,
     },
     skeletonPillarNote: {
       width: '65%',
       height: 12.5,
       borderRadius: 4,
-      backgroundColor: tokens.elevatedSurface,
+      backgroundColor: tokens.secondarySurface,
       marginTop: 8,
     },
     skeletonPillarBarFill: {
       width: '100%',
       height: '100%',
       borderRadius: 2,
-      backgroundColor: tokens.elevatedSurface,
+      backgroundColor: tokens.secondarySurface,
     },
     errorBox: {
       padding: 20,
-      backgroundColor: tokens.elevatedSurface,
+      backgroundColor: tokens.secondarySurface,
       borderRadius: 14,
       alignItems: 'center',
       marginBottom: 24,
@@ -358,6 +361,18 @@ function createStyles(tokens: ThemeTokens) {
       color: tokens.accent,
       fontSize: 15,
       fontWeight: '600',
+    },
+    scoresCard: {
+      padding: 16,
+      paddingBottom: 4,
+      borderRadius: 20,
+      backgroundColor: tokens.elevatedSurface,
+    },
+    cardTitle: {
+      fontSize: 17,
+      fontWeight: '700',
+      color: tokens.textPrimary,
+      marginBottom: 14,
     },
     heroSection: {
       alignItems: 'center',
@@ -402,7 +417,7 @@ function createStyles(tokens: ThemeTokens) {
       marginBottom: 12,
     },
     pillarSection: {
-      marginBottom: 24,
+      marginBottom: 8,
     },
     pillarRow: {
       paddingVertical: 16,

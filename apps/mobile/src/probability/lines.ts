@@ -180,18 +180,17 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
     const scale = { short: 10, medium: 20, long: 40 }[row.timeframe];        // bar full at this move size (%)
     const acc = (c: number | null | undefined, lo: number | null | undefined, hi: number | null | undefined) =>
       c != null ? { cameTrue: c, lowestYear: lo ?? null, highestYear: hi ?? null } : null;
-    const yrs = (lo: number | null | undefined, hi: number | null | undefined) => (lo != null && hi != null ? ` In single years it was ${lo} to ${hi}.` : '');
-    const sentence = (dir: 'rose' | 'fell', x: number, c: number | null | undefined, lo: number | null | undefined, hi: number | null | undefined) =>
+    const sentence = (dir: 'rose' | 'fell', x: number, c: number | null | undefined) =>
       `In ${conf} of 100 similar past cases the price ${dir} at least ${pct(x)} at some point in ${period}.`
-      + (c != null ? ` When the model said this before, it came true ${c} times in 100.${yrs(lo, hi)}` : '');
+      + (c != null ? ` When the model said this before, it came true ${c} times in 100.` : '');   // no single-year range (owner 2026-12-24)
     stats.push({ key: 'move_up', label: 'Rose at some point', value: conf, valueText: `+${pct(row.mv_up_pct)}`, barPct: (100 * row.mv_up_pct) / scale,
-      caption: `at least this much in ${conf} of 100 cases`, avg: null, higherIsBetter: true,
+      avg: null, higherIsBetter: true,
       accuracy: acc(row.mv_up_came_true, row.mv_up_lowest_year, row.mv_up_highest_year),
-      a11y: sentence('rose', row.mv_up_pct, row.mv_up_came_true, row.mv_up_lowest_year, row.mv_up_highest_year) });
+      a11y: sentence('rose', row.mv_up_pct, row.mv_up_came_true) });
     stats.push({ key: 'move_dn', label: 'Fell at some point', value: conf, valueText: `−${pct(row.mv_dn_pct)}`, barPct: (100 * row.mv_dn_pct) / scale,
-      caption: `at least this much in ${conf} of 100 cases`, avg: null, higherIsBetter: false,
+      avg: null, higherIsBetter: false,
       accuracy: acc(row.mv_dn_came_true, row.mv_dn_lowest_year, row.mv_dn_highest_year),
-      a11y: sentence('fell', row.mv_dn_pct, row.mv_dn_came_true, row.mv_dn_lowest_year, row.mv_dn_highest_year) });
+      a11y: sentence('fell', row.mv_dn_pct, row.mv_dn_came_true) });
     // Owner 2026-12-23: show only ONE of the two rows. The rank decides (top half of the day's stocks: rise; bottom half:
     // fall), with ONE override, chosen from every stock-day 2016-2026: a bottom-half stock whose rise chance (past
     // accuracy) is at least PROFIT_OVERRIDE_PTS above its fall chance shows the rise (right 54-58 in 100). The reverse
@@ -205,24 +204,22 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
     const x = `${Math.round(row.touch_pct * 100)}%`;
     const acc = (c: number | null | undefined, lo: number | null | undefined, hi: number | null | undefined) =>
       c != null ? { cameTrue: c, lowestYear: lo ?? null, highestYear: hi ?? null } : null;
-    const yrs = (lo: number | null | undefined, hi: number | null | undefined) => (lo != null && hi != null ? ` In single years it was ${lo} to ${hi}.` : '');
     stats.push({ key: 'touch_up', label: `Rose ${x}+ at some point`, value: row.tup_n, avg: null, higherIsBetter: true,
       accuracy: acc(row.tup_came_true, row.tup_lowest_year, row.tup_highest_year),
       a11y: `In similar past situations the price rose ${x} or more at some point in ${period}, ${row.tup_n} times in 100.`
-        + (row.tup_came_true != null ? ` When the model said this before, it came true ${row.tup_came_true} times in 100.${yrs(row.tup_lowest_year, row.tup_highest_year)}` : '') });
+        + (row.tup_came_true != null ? ` When the model said this before, it came true ${row.tup_came_true} times in 100.` : '') });
     stats.push({ key: 'touch_dn', label: `Fell ${x}+ at some point`, value: row.tdn_n, avg: null, higherIsBetter: false,
       accuracy: acc(row.tdn_came_true, row.tdn_lowest_year, row.tdn_highest_year),
       a11y: `In similar past situations the price fell ${x} or more at some point in ${period}, ${row.tdn_n} times in 100.`
-        + (row.tdn_came_true != null ? ` When the model said this before, it came true ${row.tdn_came_true} times in 100.${yrs(row.tdn_lowest_year, row.tdn_highest_year)}` : '') });
+        + (row.tdn_came_true != null ? ` When the model said this before, it came true ${row.tdn_came_true} times in 100.` : '') });
   } else if (row.dir_n != null && row.dir_shown) {
     const up = row.dir_shown === 'up';
     const label = up ? 'Went up' : 'Went down';
     const acc = row.dir_came_true != null
       ? { cameTrue: row.dir_came_true, lowestYear: row.dir_lowest_year ?? null, highestYear: row.dir_highest_year ?? null } : null;
-    const yrs = acc && acc.lowestYear != null && acc.highestYear != null ? ` In single years it was ${acc.lowestYear} to ${acc.highestYear}.` : '';
     stats.push({ key: 'updown', label, value: row.dir_n, avg: null, higherIsBetter: up, accuracy: acc,
       a11y: `In similar past situations it ${up ? 'went up' : 'went down'} ${row.dir_n} times in 100 over ${period}.`
-        + (acc ? ` When the model said this before, it came true ${acc.cameTrue} times in 100.${yrs}` : '') });
+        + (acc ? ` When the model said this before, it came true ${acc.cameTrue} times in 100.` : '') });
   } else if (row.went_up != null) {
     const up = row.went_up >= 50;
     const value = up ? row.went_up : 100 - row.went_up;
