@@ -59,7 +59,10 @@ const EVIDENCE_ROWS: { key: 'technical_score' | 'safety_score' | 'sentiment_scor
 
 // Categorical sector-identity palette — exempt from the single-accent-color/theme-role
 // system (spec/ui.md), used only to distinguish diversification-bar segments from each other.
-const SECTOR_COLORS = ['#7c6af7', '#b8f567', '#f7a26a', '#4facfe', '#00f2fe', '#f093fb', '#f5576c', '#5ee7df'];
+// Colour system 2026-12-24: the dataviz skill's validated categorical order (blue, orange, aqua, yellow, magenta,
+// green, violet, red), stepped per theme, replacing the old neon gradient hues. Fixed order, never re-coloured by rank.
+const SECTOR_COLORS_DARK = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+const SECTOR_COLORS_LIGHT = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
 
 // The gauge's coloured arc draws itself in on first load and glides to the new value on a timeframe change
 // (UI pass 2026-12-22): the full track path with a dash offset, animated on the UI thread; 600 ms ease-out the first
@@ -120,7 +123,7 @@ export default function HealthScreen() {
       {sectors.map((sec, i) => (
         <View
           key={`${sec.sector}-${i}`}
-          style={[styles.barSegment, { flex: sec.weight, backgroundColor: SECTOR_COLORS[i % SECTOR_COLORS.length] }]}
+          style={[styles.barSegment, { flex: sec.weight, backgroundColor: (mode === 'dark' ? SECTOR_COLORS_DARK : SECTOR_COLORS_LIGHT)[i % SECTOR_COLORS_DARK.length] }]}
         />
       ))}
     </View>

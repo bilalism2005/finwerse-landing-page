@@ -1,13 +1,10 @@
 // Shared theme token definitions for apps/mobile.
-// Source of truth: spec/ui.md → "Theming — Light Mode" (light) and
-// "Design System — Mobile Redesign" (dark). Pure data, no React.
-//
-// Contrast values: spec/ui.md -> "Contrast audit 2026-11-28" (supersedes the
-// earlier 2026-08-27 audit claim). Every text token must reach 4.5:1 on canvas,
-// elevatedSurface and secondarySurface in both themes, except dark `negative`
-// on secondarySurface (3.72:1, waived: large/non-text only -- small dark-theme
-// negative text must sit on canvas or elevatedSurface). Before changing any hex,
-// recompute all three surfaces in both themes (re-runnable script: spec/ui.md).
+// Source of truth: spec/ui.md -> "Colour system 2026-12-24" (owner: "colours aren't good; look professional").
+// Deep slate surfaces, one calm blue accent, and band colours chosen to stay apart for colour-blind readers
+// (teal-green / gold / coral in dark, deep teal / dark gold / maroon in light; dataviz validator: worst
+// colour-blind gap 12.5 dark, 10.1 light, normal-vision gap >= 15). Every text token reaches 4.5:1 on canvas,
+// elevatedSurface and secondarySurface in both themes (lowest: light warning 4.72). Before changing any hex,
+// recompute all three surfaces in both themes and re-run the validator (research/colour-system-2026-12-24.md).
 
 export interface ThemeTokens {
   canvas: string;
@@ -26,33 +23,34 @@ export interface ThemeTokens {
 }
 
 export const darkTheme: ThemeTokens = {
-  canvas: '#222831',
-  elevatedSurface: '#393E46',
-  secondarySurface: '#474B53',
-  dividerSubtle: '#3E434B',
-  dividerStrong: '#4D5258',
-  textPrimary: '#EEEEEE',
-  textSecondary: '#C9CDD3',
-  textTertiary: '#B8BCC2',
-  accent: '#00CED7',
-  onAccent: '#222831',
-  positive: '#B8F35A',
-  negative: '#FF8582',
-  warning: '#FFB84D',
+  canvas: '#0E1116',
+  elevatedSurface: '#171C23',
+  secondarySurface: '#202731',
+  dividerSubtle: '#262E39',
+  dividerStrong: '#323C49',
+  textPrimary: '#E8ECF1',
+  textSecondary: '#A9B2BE',
+  textTertiary: '#939DAA',
+  accent: '#6EA8FF',
+  onAccent: '#0B1220',
+  positive: '#22C3B0',
+  negative: '#F26D4F',
+  warning: '#F2C230',
 };
 
 export const lightTheme: ThemeTokens = {
-  canvas: '#D8C9A7',
-  elevatedSurface: '#EEEEEE',
-  secondarySurface: '#F7F4EC',
-  dividerSubtle: '#E2D9C2',
-  dividerStrong: '#C7B891',
-  textPrimary: '#211F17',
-  textSecondary: '#524C39',
-  textTertiary: '#5A533E',
-  accent: '#4B5824',
-  onAccent: '#EEEEEE',
-  positive: '#305F39',
-  negative: '#953630',
-  warning: '#7B4A1B',
+  canvas: '#F3F5F8',
+  elevatedSurface: '#FFFFFF',
+  secondarySurface: '#EDF0F4',
+  dividerSubtle: '#E2E6EC',
+  dividerStrong: '#C9D0DA',
+  textPrimary: '#0F141A',
+  textSecondary: '#475262',
+  textTertiary: '#566173',
+  accent: '#1F5FD1',
+  onAccent: '#FFFFFF',
+  positive: '#08736A',
+  negative: '#8F1D1D',
+  warning: '#876500',
 };
+

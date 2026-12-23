@@ -15,6 +15,24 @@ Two clients, both built to consume the same `apps/api` REST surface via `package
 
 `apps/mobile` is adopting a full visual redesign, screen by screen, from an approved Claude Design prototype ("Finwerse Interactive Prototype," governing doc `00_MASTER_DESIGN_PROMPT.md`). This section is the **authoritative token reference** for that redesign — every screen spec touched by this initiative points back here instead of restating values. Screens not yet reached by the redesign keep their existing implementation and are **not** expected to match these tokens yet (see per-screen status in "Views / Screens (mobile)" below).
 
+### Colour system 2026-12-24 (owner: "colours aren't good; look professional") — supersedes every palette value below
+
+Authoritative values: `apps/mobile/src/theme/tokens.ts`. The 13-role structure is unchanged; only values move. Deep slate surfaces, one calm blue accent, and band colours picked to stay apart for colour-blind readers (the old lime / cyan / coral read as neon, and lime against coral was hard to tell apart for red-green colour blindness).
+
+| Role | Dark | Light |
+|---|---|---|
+| Canvas | `#0E1116` | `#F3F5F8` |
+| Elevated surface (cards) | `#171C23` | `#FFFFFF` |
+| Secondary surface (tiles, tab track) | `#202731` | `#EDF0F4` |
+| Divider subtle / strong | `#262E39` / `#323C49` | `#E2E6EC` / `#C9D0DA` |
+| Text primary / secondary / tertiary | `#E8ECF1` / `#A9B2BE` / `#939DAA` | `#0F141A` / `#475262` / `#566173` |
+| Accent / on-accent | `#6EA8FF` / `#0B1220` | `#1F5FD1` / `#FFFFFF` |
+| Positive (Green band) | `#22C3B0` | `#08736A` |
+| Warning (Amber band) | `#F2C230` | `#876500` |
+| Negative (Red band) | `#F26D4F` | `#8F1D1D` |
+
+Checks (2026-12-24): every text role is at least 4.5:1 on canvas, elevated and secondary in both themes (lowest: light warning 4.72, dark tertiary 5.48, dark negative 5.07); on-accent 7.76 dark / 5.81 light. Band trio through the dataviz validator (`--pairs all`): worst colour-blind gap 12.5 dark / 10.1 light (target 8), normal-vision gap 20.9 / 15.2 (floor 15); the only flag is the categorical lightness band, which does not apply to status colours. A 15% tint of any band colour over the dark card keeps that colour's text readable (coral 4.7:1), so the old solid dark-red badge literal is retired. The band colours always come with a word (Weak / Okayish / Strong) or an arrow, never colour alone. Health's sector bar uses the dataviz skill's validated categorical order (blue, orange, aqua, yellow, magenta, green, violet, red), stepped per theme. The app icon / splash background (`app.json`) moves to `#0E1116` and needs a new store build to show; everything else ships as an app update. Full numbers: `research/colour-system-2026-12-24.md`.
+
 ### Palette source — replaced 2026-08-25 (Color Hunt `222831-393e46-00adb5-eeeeee`)
 
 **Superseded:** the dark theme originally shipped with an internally-designed near-black/lime palette (`#090B0A` canvas, `#C7FF3D` lime accent, etc. — see git history for the exact prior values). That palette is now **replaced in full** by a 4-color Color Hunt source palette the user supplied: [colorhunt.co/palette/222831393e4600adb5eeeeee](https://colorhunt.co/palette/222831393e4600adb5eeeeee) — `#222831` (rich navy-black, darkest, dominant), `#393E46` (deep charcoal), `#00ADB5` (vibrant teal), `#EEEEEE` (soft light gray). This is a values-only replacement — the 12-role structure, the token mechanism (`ThemeTokens` interface, `darkTheme`/`lightTheme` objects — see "Theme mechanism" below), and every screen's presentation logic are unchanged; only the dark theme's own color values move. `apps/mobile/src/theme/tokens.ts`'s `darkTheme` object is the code file this maps onto (not touched by this spec pass — a follow-up implementation edit, per the same "spec first, code second" split every other capability in this repo follows).

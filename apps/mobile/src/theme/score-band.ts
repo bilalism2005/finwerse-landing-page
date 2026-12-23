@@ -17,24 +17,12 @@ export function getBandColor(tokens: ThemeTokens, band: Band): string {
   return { green: tokens.positive, amber: tokens.warning, red: tokens.negative }[band];
 }
 
-// Design audit (2026-08-27, contrast values revised 2026-11-28): Health's holding
-// badges and Stock Detail's momentum pill put full-opacity band-color text on a
-// light alpha-tint of that same color. That works for green/amber in both themes,
-// but dark theme's red/negative text (coral, #FF8582) doesn't have enough contrast
-// against ANY achievable tint of itself, so dark theme's red badge/pill background
-// uses a solid, darker-red literal instead (negative text on it: 5.33:1, spec/ui.md
-// "Contrast audit 2026-11-28"); every other band/theme combination keeps the standard tint.
-const DARK_RED_BADGE_BG = '#6E0300';
-
-// Light theme (2026-11-28 follow-up): band-coloured text on its own alpha tint over the tan canvas
-// is 3.7-3.85:1, so light badges/boxes use a solid elevatedSurface (#EEEEEE: negative 6.35,
-// positive 6.41, warning 6.38) and carry the semantic cue as a 1px border at alpha 0x4D instead.
+// Colour system 2026-12-24: every band colour now reads on a 15% tint of itself over the dark surfaces (lowest: coral
+// 4.7:1), so the old solid dark-red badge is gone. Light badges stay solid elevatedSurface (white) with a tinted 1px
+// border; band text on white: teal 5.4, gold 5.25, maroon 8.6.
 export function getBadgeBackground(tokens: ThemeTokens, band: Band, mode: 'dark' | 'light'): string {
   if (mode === 'light') {
     return tokens.elevatedSurface;
-  }
-  if (band === 'red') {
-    return DARK_RED_BADGE_BG;
   }
   return withAlphaHex(getBandColor(tokens, band), '26');
 }

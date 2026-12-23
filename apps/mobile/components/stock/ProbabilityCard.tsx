@@ -47,12 +47,13 @@ export function ProbabilityCard({ symbol, initialTimeframe, tokens }: { symbol: 
   const move = v?.stats.find((st) => st.key !== 'most' && st.key !== 'nifty');
   const pair = v?.stats.filter((st) => st.key === 'most' || st.key === 'nifty') ?? [];
 
+  // Alignment pass (owner 2026-12-24): one left edge for everything in the card (no ▲/▼ glyph indenting a line, no
+  // centred tiles), equal padding (14) in every tile, the ring tiles' labels given two lines each so their numbers line
+  // up, and the NEW pill above the title so the title has the full width.
   return (
     <View style={s.card}>
-      <View style={s.headRow}>
-        <Text style={s.title} accessibilityRole="header" maxFontSizeMultiplier={1.6}>{CARD_TITLE}</Text>
-        <View style={s.badge}><Text style={s.badgeText}>NEW</Text></View>
-      </View>
+      <View style={s.badge}><Text style={s.badgeText}>NEW</Text></View>
+      <Text style={s.title} accessibilityRole="header" maxFontSizeMultiplier={1.6}>{CARD_TITLE}</Text>
       <SegmentedControl options={TABS} value={timeframe} onChange={setTimeframe} tokens={tokens} style={{ backgroundColor: tokens.secondarySurface }} />
       {v ? <Text style={s.period}>{v.period}</Text> : null}
 
@@ -68,9 +69,10 @@ export function ProbabilityCard({ symbol, initialTimeframe, tokens }: { symbol: 
 
           {v.chips.map((c) => (
             <View key={c.key} style={s.chip} accessible accessibilityLabel={c.a11y}>
-              <Text style={s.chipHead}>
-                {c.dir === 'up' ? '▲ ' : c.dir === 'down' ? '▼ ' : ''}{c.head ?? c.label} <Text style={s.chipBig}>{c.big ?? c.value}</Text>
-              </Text>
+              <View style={{ flexShrink: 1 }}>
+                <Text style={s.chipHead}>{c.head ?? c.label}</Text>
+                <Text style={s.chipBig}>{c.big ?? c.value}</Text>
+              </View>
               {c.tail ? <Text style={s.chipTail}>{c.tail}</Text> : null}
             </View>
           ))}
@@ -88,13 +90,13 @@ export function ProbabilityCard({ symbol, initialTimeframe, tokens }: { symbol: 
 function MoveTile({ st, s, t }: { st: VisualStat; s: ReturnType<typeof styles>; t: ThemeTokens }) {
   const color = toneOf(st, t);
   return (
-    <View style={[s.moveTile, { backgroundColor: tint(color, '1F'), borderColor: tint(color, '40') }]} accessible accessibilityLabel={st.a11y}>
-      <Text style={s.moveHead}>{st.higherIsBetter ? '▲' : '▼'}  {st.head ?? st.label}</Text>
+    <View style={[s.tile, { backgroundColor: tint(color, '1F'), borderColor: tint(color, '40'), borderWidth: 1 }]} accessible accessibilityLabel={st.a11y}>
+      <Text style={s.moveHead}>{st.head ?? st.label}</Text>
       <Text style={[s.moveBig, { color }]}>{st.big ?? st.valueText ?? `${st.value} of 100`}</Text>
       {st.tail ? <Text style={s.moveTail}>{st.tail}</Text> : null}
       {st.accuracy ? (
         <View style={[s.rightRow, { borderTopColor: tint(color, '40') }]}>
-          <Ring value={st.accuracy.cameTrue} size={44} stroke={5} color={color} track={t.secondarySurface} textColor={t.textPrimary} />
+          <Ring value={st.accuracy.cameTrue} size={40} stroke={5} color={color} track={t.secondarySurface} textColor={t.textPrimary} />
           <Text style={s.rightText}>{accuracyLine(st.accuracy.cameTrue)}</Text>
         </View>
       ) : null}
@@ -105,40 +107,40 @@ function MoveTile({ st, s, t }: { st: VisualStat; s: ReturnType<typeof styles>; 
 function RingTile({ st, s, t }: { st: VisualStat; s: ReturnType<typeof styles>; t: ThemeTokens }) {
   const color = toneOf(st, t);
   return (
-    <View style={s.ringTile} accessible accessibilityLabel={st.a11y}>
-      <Ring value={st.value} size={60} stroke={6} color={color} track={t.canvas} textColor={t.textPrimary}
+    <View style={[s.tile, s.ringTile]} accessible accessibilityLabel={st.a11y}>
+      <Ring value={st.value} size={52} stroke={6} color={color} track={t.canvas} textColor={t.textPrimary}
         tick={st.avg} tickColor={t.textSecondary} />
       <Text style={s.ringHead}>{st.head ?? st.label}</Text>
-      <Text style={s.ringTail}>{st.big ?? `${st.value} of 100`} {st.tail ?? ''}</Text>
+      <Text style={s.ringTail}>{st.big ?? `${st.value} of 100`}</Text>
+      {st.tail ? <Text style={s.ringTail}>{st.tail}</Text> : null}
     </View>
   );
 }
 
 function styles(t: ThemeTokens) {
   return StyleSheet.create({
-    card: { padding: 16, borderRadius: 20, backgroundColor: t.elevatedSurface, gap: 14, marginBottom: 16 },
-    headRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-    title: { fontSize: 17, fontWeight: '700', color: t.textPrimary, flexShrink: 1 },
-    badge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: t.secondarySurface },
+    card: { padding: 16, borderRadius: 20, backgroundColor: t.elevatedSurface, gap: 12, marginBottom: 16 },
+    badge: { alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: t.secondarySurface, marginBottom: -4 },
     badgeText: { fontSize: 10, fontWeight: '700', letterSpacing: 0.6, color: t.accent },
+    title: { fontSize: 17, lineHeight: 22, fontWeight: '700', color: t.textPrimary },
     empty: { fontSize: 13, color: t.textSecondary },
     placeholder: { height: 420, opacity: 0.6 },
-    period: { fontSize: 13, fontWeight: '600', color: t.textSecondary, marginTop: -6 },
-    body: { gap: 12 },
-    moveTile: { padding: 14, borderRadius: 16, borderWidth: 1, gap: 2 },
-    moveHead: { fontSize: 15, fontWeight: '600', color: t.textPrimary },
-    moveBig: { fontSize: 38, fontWeight: '800', fontVariant: ['tabular-nums'], letterSpacing: -0.5 },
+    period: { fontSize: 13, fontWeight: '600', color: t.textSecondary, marginTop: -4 },
+    body: { gap: 10 },
+    tile: { padding: 14, borderRadius: 16 },
+    moveHead: { fontSize: 15, lineHeight: 20, fontWeight: '600', color: t.textPrimary },
+    moveBig: { fontSize: 36, lineHeight: 42, fontWeight: '800', fontVariant: ['tabular-nums'], letterSpacing: -0.5 },
     moveTail: { fontSize: 15, color: t.textPrimary },
-    rightRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10, paddingTop: 10, borderTopWidth: 1 },
+    rightRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10, paddingTop: 10, borderTopWidth: 1 },
     rightText: { flex: 1, fontSize: 16, fontWeight: '700', color: t.textPrimary },
     pairRow: { flexDirection: 'row', gap: 10 },
-    ringTile: { flex: 1, alignItems: 'center', gap: 6, paddingVertical: 14, paddingHorizontal: 10, borderRadius: 16, backgroundColor: t.secondarySurface },
-    ringHead: { fontSize: 14, fontWeight: '600', color: t.textPrimary, textAlign: 'center' },
-    ringTail: { fontSize: 12, color: t.textSecondary, textAlign: 'center', fontVariant: ['tabular-nums'] },
-    chip: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: 8, rowGap: 2, padding: 12, borderRadius: 14, backgroundColor: t.secondarySurface },
-    chipHead: { fontSize: 14, color: t.textPrimary },
-    chipBig: { fontSize: 17, fontWeight: '700', color: t.textPrimary, fontVariant: ['tabular-nums'] },
-    chipTail: { fontSize: 12, color: t.textSecondary },
+    ringTile: { flex: 1, gap: 4, backgroundColor: t.secondarySurface },
+    ringHead: { fontSize: 14, lineHeight: 19, minHeight: 38, fontWeight: '600', color: t.textPrimary, marginTop: 6 },
+    ringTail: { fontSize: 13, lineHeight: 18, color: t.textSecondary, fontVariant: ['tabular-nums'] },
+    chip: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12, padding: 14, borderRadius: 16, backgroundColor: t.secondarySurface },
+    chipHead: { fontSize: 14, lineHeight: 19, color: t.textPrimary },
+    chipBig: { fontSize: 20, lineHeight: 26, fontWeight: '700', color: t.textPrimary, fontVariant: ['tabular-nums'] },
+    chipTail: { fontSize: 13, lineHeight: 18, color: t.textSecondary, marginBottom: 3 },
     bottom: { gap: 4, marginTop: 2 },
     rankLine: { fontSize: 12, color: t.textSecondary },
     foot: { fontSize: 11, color: t.textTertiary },

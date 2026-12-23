@@ -125,7 +125,7 @@ export default function StockDetailScreen() {
       {/* Score hero + "Why this score?" — loading skeleton / error / populated */}
       {loading ? (
         <>
-          {/* Score hero skeleton — matches heroSection's centered score + status pill shape */}
+          {/* Score hero skeleton — matches heroSection's left score + right status pill shape */}
           <View style={styles.heroSection}>
             <View style={styles.skeletonHeroScore} />
             <View style={styles.skeletonStatusPill} />
@@ -159,13 +159,13 @@ export default function StockDetailScreen() {
         <Animated.View key={timeframe} entering={fade}>
           {/* Score hero: fades to the new timeframe's numbers (150 ms, opacity only) */}
           <View style={styles.heroSection}>
-            <View style={styles.heroScoreRow}>
+            {/* Alignment pass 2026-12-24: the score sits on the card's left edge like every other line; the band pill on the right */}
+            <View>
               <Text style={[styles.heroScore, { color: getBandColor(tokens, getBand(Number(data!.overall))) }]}>
                 {Math.round(Number(data!.overall))}
               </Text>
-              {/* Design review 2026-12-23 (C2): the score runs from -100 to 100, so no "/ 100" */}
+              <Text style={styles.heroScale}>scale −100 to 100</Text>
             </View>
-            <Text style={styles.heroScale}>scale −100 to 100</Text>
             {(() => {
               const band = getBand(Number(data!.overall));
               const color = getBandColor(tokens, band);
@@ -300,7 +300,6 @@ function createStyles(tokens: ThemeTokens) {
       height: 28,
       borderRadius: 999,
       backgroundColor: tokens.secondarySurface,
-      marginTop: 12,
     },
     skeletonSectionTitle: {
       width: 140,
@@ -358,16 +357,19 @@ function createStyles(tokens: ThemeTokens) {
       marginBottom: 14,
     },
     heroSection: {
+      flexDirection: 'row',
       alignItems: 'center',
-      marginBottom: 24,
+      justifyContent: 'space-between',
+      marginBottom: 12,
     },
     heroScoreRow: {
       flexDirection: 'row',
       alignItems: 'flex-end',
     },
     heroScore: {
-      fontSize: 50,
-      fontWeight: '600',
+      fontSize: 48,
+      lineHeight: 54,
+      fontWeight: '700',
       fontVariant: ['tabular-nums'],
     },
     periodLine: {
@@ -393,7 +395,6 @@ function createStyles(tokens: ThemeTokens) {
       paddingHorizontal: 12,
       paddingVertical: 8,
       borderRadius: 999,
-      marginTop: 12,
     },
     statusDot: {
       width: 6,
