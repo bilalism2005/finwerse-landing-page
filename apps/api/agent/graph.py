@@ -1373,6 +1373,9 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             gaps.append(gap("price_live_failed", "price"))             # the last stored price is shown: say so (the answer still carries its date)
         if wf == "market_view" and not any(g["code"] == "nifty_history_not_stored" for g in gaps):
             gaps.append(gap("nifty_history_not_stored", "market"))
+        if wf != "stock_news" and not any(b["type"] == "news_list" for b in kept):
+            # design review 2026-12-23 (H3): the news note only when the answer is about news or shows news
+            gaps = [g for g in gaps if g["code"] != "news_not_refreshed"]
         limits = answer_mod.limits_text(gaps, kept, dropped, busy, templates.unavailable_sentence, templates.GAP_SENTENCES)
         explain = None
         for b in kept:

@@ -1362,6 +1362,11 @@ _pv = _plain({"a": _np.float64(1.5), "b": [_np.int64(2), (_np.float64(3.0),)], "
 check("numpy numbers become plain Python numbers (float64 is a float subclass, so exact types are checked)",
       type(_pv["a"]) is float and type(_pv["b"][0]) is int and type(_pv["b"][1][0]) is float and _pv["c"] == "x" and _pv["d"] is None and _pv["e"] is True)
 
+print("--- design review 2026-12-23 (H3): the news note only when the answer is about news or shows news")
+_ag9, _dp9, _ = make_agent(live_news=FakeLiveNews(fail_code="indianapi_http_429"))
+_ov = text_of(run(collect(_ag9, user_id="u_none", message="Tell me about Reliance", client_message_id="h3a")))
+check("an overview with no news card does not carry the 'news could not be refreshed' note", "could not be refreshed" not in _ov)
+
 print()
 if failures:
     print(f"{len(failures)} FAILED:")
