@@ -18,7 +18,8 @@ import { SegmentedControl } from '../ui/SegmentedControl';
 import { CARD, CARD_GAP, TILE } from '../../src/theme/layout';
 
 const TABS: { value: Timeframe; label: string }[] = [
-  { value: 'short', label: 'Short' }, { value: 'medium', label: 'Medium' }, { value: 'long', label: 'Long' },
+  // Owner 2026-12-24: the tabs say how long, not Short / Medium / Long (same three buckets, platform rule 3)
+  { value: 'short', label: '2 weeks' }, { value: 'medium', label: '1.5 months' }, { value: 'long', label: '6 months' },
 ];
 
 /** Good / bad / neutral colour of a stat, against the average stock (or, for a move row, by its direction). */
@@ -56,7 +57,6 @@ export function ProbabilityCard({ symbol, initialTimeframe, tokens }: { symbol: 
       <View style={s.badge}><Text style={s.badgeText}>NEW</Text></View>
       <Text style={s.title} accessibilityRole="header" maxFontSizeMultiplier={1.6}>{CARD_TITLE}</Text>
       <SegmentedControl options={TABS} value={timeframe} onChange={setTimeframe} tokens={tokens} style={{ backgroundColor: tokens.secondarySurface }} />
-      {v ? <Text style={s.period}>{v.period}</Text> : null}
 
       {!v ? <Text style={s.empty}>No numbers for this period yet.</Text> : (
         <Animated.View key={timeframe} entering={FadeIn.duration(150).reduceMotion(ReduceMotion.System)} style={s.body}>
@@ -102,7 +102,8 @@ function MoveTile({ st, s, t }: { st: VisualStat; s: ReturnType<typeof styles>; 
       {st.accuracy ? (
         <View style={s.moveRight}>
           {/* owner 2026-12-24: the number once, in the ring ("58%"); the word under it */}
-          <Ring value={st.accuracy.cameTrue} size={64} stroke={7} color={color} track={t.secondarySurface} textColor={t.textPrimary} suffix="%" />
+          {/* owner 2026-12-24: the move is the main number, accuracy second (smaller ring, quieter label) */}
+          <Ring value={st.accuracy.cameTrue} size={48} stroke={5} color={color} track={t.secondarySurface} textColor={t.textSecondary} suffix="%" />
           <Text style={s.moveRightLabel}>Accuracy</Text>
         </View>
       ) : null}
@@ -115,10 +116,10 @@ function RingTile({ st, s, t }: { st: VisualStat; s: ReturnType<typeof styles>; 
   const color = toneOf(st, t);
   return (
     <View style={[s.tile, s.ringTile]} accessible accessibilityLabel={st.a11y}>
-      <Ring value={st.value} size={56} stroke={6} color={color} track={t.canvas} textColor={t.textPrimary}
-        tick={st.avg} tickColor={t.textSecondary} />
+      {/* owner 2026-12-24: the number once (in the ring), no "others" line and no average tick */}
+      <Ring value={st.value} size={56} stroke={6} color={color} track={t.canvas} textColor={t.textPrimary} />
       <View style={s.ringHeadBox}><Text style={s.ringHead}>{st.head ?? st.label}</Text></View>
-      <Text style={s.ringTail}>{st.big ?? `${st.value} of 100`}</Text>
+      <Text style={s.ringTail}>{st.big ?? 'times out of 100'}</Text>
       {st.tail ? <Text style={s.ringTail}>{st.tail}</Text> : null}
     </View>
   );
@@ -132,15 +133,14 @@ function styles(t: ThemeTokens) {
     title: { fontSize: 17, lineHeight: 22, fontWeight: '700', color: t.textPrimary },
     empty: { fontSize: 13, color: t.textSecondary },
     placeholder: { height: 420, opacity: 0.6 },
-    period: { fontSize: 13, fontWeight: '600', color: t.textSecondary, marginTop: -4 },
     body: { gap: 10 },
     tile: { padding: TILE.padding, borderRadius: TILE.radius },
     moveTile: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, padding: 16 },
     moveLeft: { flex: 1, gap: 2 },
-    moveRight: { alignItems: 'center', gap: 4, minWidth: 96 },
-    moveRightLabel: { fontSize: 13, fontWeight: '700', color: t.textPrimary },
+    moveRight: { alignItems: 'center', gap: 4, minWidth: 72 },
+    moveRightLabel: { fontSize: 12, fontWeight: '500', color: t.textSecondary },
     moveHead: { fontSize: 15, lineHeight: 20, fontWeight: '600', color: t.textPrimary },
-    moveBig: { fontSize: 36, lineHeight: 42, fontWeight: '800', fontVariant: ['tabular-nums'], letterSpacing: -0.5 },
+    moveBig: { fontSize: 40, lineHeight: 46, fontWeight: '800', fontVariant: ['tabular-nums'], letterSpacing: -0.5 },
     moveTail: { fontSize: 14, color: t.textSecondary },
     pairRow: { flexDirection: 'row', gap: 10 },
     ringTile: { flex: 1, alignItems: 'center', gap: 4, paddingVertical: 16, backgroundColor: t.secondarySurface },

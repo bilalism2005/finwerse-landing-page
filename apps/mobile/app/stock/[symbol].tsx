@@ -17,12 +17,6 @@ import { getBand, getBandColor, getBadgeBackground, getBadgeBorder, badgeInset, 
 
 type PillarKey = 'technical' | 'safety' | 'sentiment';
 
-const HORIZON_LABELS: Record<Timeframe, string> = {
-  short: 'Short',
-  medium: 'Medium',
-  long: 'Long',
-};
-
 // spec/ui.md Score hero: 3-way status pill mapping
 // Owner 2026-12-24: the app-wide band words (Weak / Okayish / Strong), no "momentum".
 const BAND_STATUS_WORD: Record<Band, string> = {
@@ -31,7 +25,7 @@ const BAND_STATUS_WORD: Record<Band, string> = {
   red: 'Weak',
 };
 
-// Owner 2026-12-24: say how long each period is, once, under the tabs (platform rule 3 buckets).
+// Owner 2026-12-24: the tabs say how long each period is instead of Short / Medium / Long (platform rule 3 buckets).
 const HORIZON_SPAN: Record<Timeframe, string> = {
   short: '7–30 days',
   medium: '1–4 months',
@@ -98,13 +92,12 @@ export default function StockDetailScreen() {
           <IconSymbol name="chevron.left" size={20} color={tokens.textPrimary} />
         </Pressable>
 
+        {/* Owner 2026-12-24: the name sits in the top row, beside the back button; the ticker under it */}
+        <View style={styles.headerTitleBlock}>
+          <Text style={styles.ticker} numberOfLines={2} accessibilityRole="header">{companyName ?? symbol?.toUpperCase()}</Text>
+          <Text style={styles.descriptor}>{companyName ? `${symbol?.toUpperCase()} \u00b7 NSE` : 'NSE'}</Text>
+        </View>
         {/* Watchlist star hidden until it is saved somewhere (UI audit 2026-12-22 #1): a control that forgets is worse than none. */}
-      </View>
-
-      <View style={styles.headerTitleBlock}>
-        {/* Design review 2026-12-23 (H2): the company name first, the ticker under it (name from the saved search list) */}
-        <Text style={styles.ticker} numberOfLines={2}>{companyName ?? symbol?.toUpperCase()}</Text>
-        <Text style={styles.descriptor}>{companyName ? `${symbol?.toUpperCase()} \u00b7 NSE` : 'NSE'}</Text>
       </View>
 
       {/* Owner 2026-12-24: the probability scores card comes first, with its own Short / Medium / Long tabs */}
@@ -114,13 +107,12 @@ export default function StockDetailScreen() {
       <View style={styles.scoresCard}>
       <Text style={styles.cardTitle} accessibilityRole="header">Finwerse score</Text>
       <SegmentedControl
-        options={(Object.keys(HORIZON_LABELS) as Timeframe[]).map((v) => ({ value: v, label: HORIZON_LABELS[v] }))}
+        options={(Object.keys(HORIZON_SPAN) as Timeframe[]).map((v) => ({ value: v, label: HORIZON_SPAN[v] }))}
         value={timeframe}
         onChange={setTimeframe}
         tokens={tokens}
         style={{ marginBottom: 6, backgroundColor: tokens.secondarySurface }}
       />
-      <Text style={styles.periodLine}>{HORIZON_SPAN[timeframe]}</Text>
 
       {/* Score hero + "Why this score?" — loading skeleton / error / populated */}
       {loading ? (
@@ -235,8 +227,8 @@ function createStyles(tokens: ThemeTokens) {
     headerTopRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: 16,
+      gap: 12,
+      marginBottom: 20,
     },
     headerIconButton: {
       width: 38,
@@ -250,17 +242,18 @@ function createStyles(tokens: ThemeTokens) {
       opacity: 0.7,
     },
     headerTitleBlock: {
-      marginBottom: 20,
+      flex: 1,
     },
     ticker: {
-      fontSize: 28,
+      fontSize: 20,
+      lineHeight: 25,
       fontWeight: '700',
       color: tokens.textPrimary,
     },
     descriptor: {
       fontSize: 13,
       color: tokens.textSecondary,
-      marginTop: 4,
+      marginTop: 2,
     },
     segmentedControl: {
       flexDirection: 'row',

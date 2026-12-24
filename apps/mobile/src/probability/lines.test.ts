@@ -184,9 +184,9 @@ test('owner 2026-12-24: short plain words; accuracy as a percent; "others" for t
   assert.deepEqual([mv.head, mv.big], ['Went up 3.1% or more', '+3.1%']);
   assert.equal(accuracyLine(mv.accuracy!.cameTrue), 'Accuracy 58%');
   const most = v.stats.find((s) => s.key === 'most')!;
-  assert.deepEqual([most.head, most.big, most.tail], ['Beat most stocks', '58 of 100 times', 'others 50']);
+  assert.deepEqual([most.head, most.big, most.tail], ['Beat most stocks', 'times out of 100', '']);
   const nifty = v.stats.find((s) => s.key === 'nifty')!;
-  assert.deepEqual([nifty.head, nifty.tail], ['Beat the market (Nifty 50)', 'others 43']);
+  assert.deepEqual([nifty.head, nifty.tail], ['Beat the market (Nifty 50)', '']);
   const loss = v.chips.find((c) => c.key === 'loss')!;
   assert.deepEqual([loss.head, loss.big, loss.tail], ['If it fell: usually', '\u22123.2%', 'others \u22124.3%']);
   assert.equal(rankLine(15, 2054), '#15 of 2,054 stocks today');

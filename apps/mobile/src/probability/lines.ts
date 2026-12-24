@@ -284,7 +284,6 @@ export const accuracyLine = (cameTrue: number) => `Accuracy ${cameTrue}%`;
 export const rankLine = (rank: number, total: number) => `#${formatCount(rank)} of ${formatCount(total)} stocks today`;
 
 function plainWords(row: ProbabilityRow, stats: VisualStat[], chips: VisualChip[]): void {
-  const others = (n: number | null | undefined, unit = '') => (n != null ? `others ${n}${unit}` : '');
   for (const st of stats) {
     const up = st.higherIsBetter;
     if (st.key === 'move_up' || st.key === 'move_dn') {
@@ -296,9 +295,9 @@ function plainWords(row: ProbabilityRow, stats: VisualStat[], chips: VisualChip[
     } else if (st.key === 'updown') {
       Object.assign(st, { head: `Ended ${up ? 'higher' : 'lower'}`, big: `${st.value} of 100 times`, tail: '' });
     } else if (st.key === 'most') {
-      Object.assign(st, { head: up ? 'Beat most stocks' : 'Did worse than most stocks', big: `${st.value} of 100 times`, tail: others(st.avg) });
+      Object.assign(st, { head: up ? 'Beat most stocks' : 'Did worse than most stocks', big: 'times out of 100', tail: '' });
     } else if (st.key === 'nifty') {
-      Object.assign(st, { head: up ? 'Beat the market (Nifty 50)' : 'Did worse than the market (Nifty 50)', big: `${st.value} of 100 times`, tail: others(st.avg) });
+      Object.assign(st, { head: up ? 'Beat the market (Nifty 50)' : 'Did worse than the market (Nifty 50)', big: 'times out of 100', tail: '' });
     }
   }
   for (const c of chips) {
