@@ -34,7 +34,7 @@ export function createChatStyles(t: ThemeTokens) {
     userRow: { alignItems: 'flex-end' },
     userBubble: {
       maxWidth: '82%', backgroundColor: t.elevatedSurface, borderRadius: 16, borderBottomRightRadius: 4,
-      paddingHorizontal: 15, paddingVertical: 11,
+      paddingHorizontal: 16, paddingVertical: 12,
     },
     userText: { color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: '600' },
     botText: { color: t.textPrimary, fontSize: 16, lineHeight: 23 },
@@ -50,7 +50,7 @@ export function createChatStyles(t: ThemeTokens) {
     dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: t.textSecondary },
     // cards
     card: {
-      backgroundColor: t.secondarySurface, borderRadius: 14, borderWidth: 1, borderColor: t.dividerStrong,
+      backgroundColor: t.secondarySurface, borderRadius: 16, borderWidth: 1, borderColor: t.dividerStrong,
       padding: 14, marginBottom: 16,
     },
     cardTitle: { color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: '600', marginBottom: 8 },
@@ -91,7 +91,7 @@ export function createChatStyles(t: ThemeTokens) {
     emptyHelp: { fontSize: 15, color: t.textSecondary, textAlign: 'center', marginTop: 8, marginBottom: 24 },
     chipWrap: { gap: 10 },
     chip: {
-      minHeight: MIN_TARGET, borderRadius: 14, borderWidth: 1, borderColor: t.dividerStrong,
+      minHeight: MIN_TARGET, borderRadius: 12, borderWidth: 1, borderColor: t.dividerStrong,
       backgroundColor: t.secondarySurface, paddingHorizontal: 16, paddingVertical: 10, justifyContent: 'center',
     },
     chipText: { color: t.textPrimary, fontSize: 16 },

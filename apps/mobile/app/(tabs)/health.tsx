@@ -410,7 +410,7 @@ function createStyles(tokens: ThemeTokens) {
     errorBox: {
       padding: 20,
       backgroundColor: tokens.elevatedSurface,
-      borderRadius: 14,
+      borderRadius: 16,
       alignItems: 'center',
       marginBottom: 24,
     },
@@ -579,7 +579,7 @@ function createStyles(tokens: ThemeTokens) {
     chartBox: {
       padding: 16,
       backgroundColor: tokens.elevatedSurface,
-      borderRadius: 14,
+      borderRadius: 16,
       marginBottom: 12,
     },
     chartLabel: {
@@ -610,7 +610,7 @@ function createStyles(tokens: ThemeTokens) {
       gap: 8,
       backgroundColor: tokens.accent,
       paddingVertical: 16,
-      borderRadius: 14,
+      borderRadius: 12,
     },
     bottleneckBtnPressed: {
       opacity: 0.85,
@@ -623,7 +623,7 @@ function createStyles(tokens: ThemeTokens) {
 
     holdingsCard: {
       backgroundColor: tokens.elevatedSurface,
-      borderRadius: 14,
+      borderRadius: 16,
       paddingHorizontal: 16,
     },
     holdingRow: {

@@ -37,7 +37,7 @@ function createStyles(tokens: ThemeTokens) {
     },
     link: {
       marginTop: 15,
-      paddingVertical: 15,
+      paddingVertical: 16,
     },
     linkText: {
       fontSize: 15,

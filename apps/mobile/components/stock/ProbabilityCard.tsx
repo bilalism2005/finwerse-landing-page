@@ -15,6 +15,7 @@ import type { ThemeTokens } from '../../src/theme/tokens';
 import type { Timeframe } from '../../src/store';
 import { Ring } from '../ui/Ring';
 import { SegmentedControl } from '../ui/SegmentedControl';
+import { CARD, CARD_GAP, TILE } from '../../src/theme/layout';
 
 const TABS: { value: Timeframe; label: string }[] = [
   { value: 'short', label: 'Short' }, { value: 'medium', label: 'Medium' }, { value: 'long', label: 'Long' },
@@ -88,16 +89,20 @@ export function ProbabilityCard({ symbol, initialTimeframe, tokens }: { symbol: 
 }
 
 function MoveTile({ st, s, t }: { st: VisualStat; s: ReturnType<typeof styles>; t: ThemeTokens }) {
+  // Balanced (layout-review 3): the move on the left, its accuracy ring on the right, both centred on one row.
   const color = toneOf(st, t);
+  const up = st.higherIsBetter;
   return (
-    <View style={[s.tile, { backgroundColor: tint(color, '1F'), borderColor: tint(color, '40'), borderWidth: 1 }]} accessible accessibilityLabel={st.a11y}>
-      <Text style={s.moveHead}>{st.head ?? st.label}</Text>
-      <Text style={[s.moveBig, { color }]}>{st.big ?? st.valueText ?? `${st.value} of 100`}</Text>
-      {st.tail ? <Text style={s.moveTail}>{st.tail}</Text> : null}
+    <View style={[s.tile, s.moveTile, { backgroundColor: tint(color, '1F'), borderColor: tint(color, '40') }]} accessible accessibilityLabel={st.a11y}>
+      <View style={s.moveLeft}>
+        <Text style={s.moveHead}>{st.valueText ? (up ? 'Went up' : 'Went down') : (st.head ?? st.label)}</Text>
+        <Text style={[s.moveBig, { color }]}>{st.big ?? st.valueText ?? `${st.value} of 100`}</Text>
+        {st.valueText ? <Text style={s.moveTail}>or more</Text> : null}
+      </View>
       {st.accuracy ? (
-        <View style={[s.rightRow, { borderTopColor: tint(color, '40') }]}>
-          <Ring value={st.accuracy.cameTrue} size={40} stroke={5} color={color} track={t.secondarySurface} textColor={t.textPrimary} />
-          <Text style={s.rightText}>{accuracyLine(st.accuracy.cameTrue)}</Text>
+        <View style={s.moveRight}>
+          <Ring value={st.accuracy.cameTrue} size={64} stroke={7} color={color} track={t.secondarySurface} textColor={t.textPrimary} />
+          <Text style={s.moveRightLabel}>{accuracyLine(st.accuracy.cameTrue)}</Text>
         </View>
       ) : null}
     </View>
@@ -105,12 +110,13 @@ function MoveTile({ st, s, t }: { st: VisualStat; s: ReturnType<typeof styles>; 
 }
 
 function RingTile({ st, s, t }: { st: VisualStat; s: ReturnType<typeof styles>; t: ThemeTokens }) {
+  // Twin tiles (layout-review 3): all centred, the label given two lines in both tiles so the numbers line up.
   const color = toneOf(st, t);
   return (
     <View style={[s.tile, s.ringTile]} accessible accessibilityLabel={st.a11y}>
-      <Ring value={st.value} size={52} stroke={6} color={color} track={t.canvas} textColor={t.textPrimary}
+      <Ring value={st.value} size={56} stroke={6} color={color} track={t.canvas} textColor={t.textPrimary}
         tick={st.avg} tickColor={t.textSecondary} />
-      <Text style={s.ringHead}>{st.head ?? st.label}</Text>
+      <View style={s.ringHeadBox}><Text style={s.ringHead}>{st.head ?? st.label}</Text></View>
       <Text style={s.ringTail}>{st.big ?? `${st.value} of 100`}</Text>
       {st.tail ? <Text style={s.ringTail}>{st.tail}</Text> : null}
     </View>
@@ -119,7 +125,7 @@ function RingTile({ st, s, t }: { st: VisualStat; s: ReturnType<typeof styles>; 
 
 function styles(t: ThemeTokens) {
   return StyleSheet.create({
-    card: { padding: 16, borderRadius: 20, backgroundColor: t.elevatedSurface, gap: 12, marginBottom: 16 },
+    card: { padding: CARD.padding, borderRadius: CARD.radius, backgroundColor: t.elevatedSurface, gap: CARD.gap, marginBottom: CARD_GAP },
     badge: { alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: t.secondarySurface, marginBottom: -4 },
     badgeText: { fontSize: 10, fontWeight: '700', letterSpacing: 0.6, color: t.accent },
     title: { fontSize: 17, lineHeight: 22, fontWeight: '700', color: t.textPrimary },
@@ -127,20 +133,23 @@ function styles(t: ThemeTokens) {
     placeholder: { height: 420, opacity: 0.6 },
     period: { fontSize: 13, fontWeight: '600', color: t.textSecondary, marginTop: -4 },
     body: { gap: 10 },
-    tile: { padding: 14, borderRadius: 16 },
+    tile: { padding: TILE.padding, borderRadius: TILE.radius },
+    moveTile: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, padding: 16 },
+    moveLeft: { flex: 1, gap: 2 },
+    moveRight: { alignItems: 'center', gap: 4, minWidth: 96 },
+    moveRightLabel: { fontSize: 13, fontWeight: '700', color: t.textPrimary },
     moveHead: { fontSize: 15, lineHeight: 20, fontWeight: '600', color: t.textPrimary },
     moveBig: { fontSize: 36, lineHeight: 42, fontWeight: '800', fontVariant: ['tabular-nums'], letterSpacing: -0.5 },
-    moveTail: { fontSize: 15, color: t.textPrimary },
-    rightRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10, paddingTop: 10, borderTopWidth: 1 },
-    rightText: { flex: 1, fontSize: 16, fontWeight: '700', color: t.textPrimary },
+    moveTail: { fontSize: 14, color: t.textSecondary },
     pairRow: { flexDirection: 'row', gap: 10 },
-    ringTile: { flex: 1, gap: 4, backgroundColor: t.secondarySurface },
-    ringHead: { fontSize: 14, lineHeight: 19, minHeight: 38, fontWeight: '600', color: t.textPrimary, marginTop: 6 },
-    ringTail: { fontSize: 13, lineHeight: 18, color: t.textSecondary, fontVariant: ['tabular-nums'] },
-    chip: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12, padding: 14, borderRadius: 16, backgroundColor: t.secondarySurface },
+    ringTile: { flex: 1, alignItems: 'center', gap: 4, paddingVertical: 16, backgroundColor: t.secondarySurface },
+    ringHeadBox: { minHeight: 38, justifyContent: 'center', marginTop: 8 },
+    ringHead: { fontSize: 14, lineHeight: 19, fontWeight: '600', color: t.textPrimary, textAlign: 'center' },
+    ringTail: { fontSize: 13, lineHeight: 18, color: t.textSecondary, fontVariant: ['tabular-nums'], textAlign: 'center' },
+    chip: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12, padding: TILE.padding + 4, borderRadius: TILE.radius, backgroundColor: t.secondarySurface },
     chipHead: { fontSize: 14, lineHeight: 19, color: t.textPrimary },
     chipBig: { fontSize: 20, lineHeight: 26, fontWeight: '700', color: t.textPrimary, fontVariant: ['tabular-nums'] },
-    chipTail: { fontSize: 13, lineHeight: 18, color: t.textSecondary, marginBottom: 3 },
+    chipTail: { fontSize: 13, lineHeight: 18, color: t.textSecondary, marginBottom: 4 },
     bottom: { gap: 4, marginTop: 2 },
     rankLine: { fontSize: 12, color: t.textSecondary },
     foot: { fontSize: 11, color: t.textTertiary },

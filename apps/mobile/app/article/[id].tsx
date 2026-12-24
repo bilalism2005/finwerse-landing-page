@@ -249,7 +249,7 @@ function createStyles(tokens: ThemeTokens) {
     errorBox: {
       padding: 20,
       backgroundColor: tokens.elevatedSurface,
-      borderRadius: 14,
+      borderRadius: 16,
       alignItems: 'center',
       marginBottom: 24,
     },

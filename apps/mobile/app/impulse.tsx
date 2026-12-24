@@ -478,7 +478,7 @@ function createStyles(tokens: ThemeTokens, mode: 'dark' | 'light') {
     addBtnText: { color: tokens.accent, fontSize: 13, fontWeight: '600' },
     tradeInputCard: {
       backgroundColor: tokens.elevatedSurface,
-      borderRadius: 14,
+      borderRadius: 16,
       padding: 16,
       marginBottom: 12,
       borderWidth: 1,
@@ -549,7 +549,7 @@ function createStyles(tokens: ThemeTokens, mode: 'dark' | 'light') {
     listTitle: { fontSize: 18, fontWeight: '700', marginBottom: 12, color: tokens.textPrimary },
     tradeCard: {
       backgroundColor: tokens.elevatedSurface,
-      borderRadius: 14,
+      borderRadius: 16,
       padding: 16,
       marginBottom: 12,
       borderWidth: 1,
@@ -602,7 +602,7 @@ function createStyles(tokens: ThemeTokens, mode: 'dark' | 'light') {
     errorBox: {
       padding: 20,
       backgroundColor: tokens.elevatedSurface,
-      borderRadius: 14,
+      borderRadius: 16,
       alignItems: 'center',
       marginVertical: 12,
     },

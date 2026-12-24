@@ -6,7 +6,7 @@ import { MIN_TARGET } from '../chatStyles';
 // large font scales wrap instead of clipping; every tappable control is at least 44 pt.
 export function createBlockStyles(t: ThemeTokens) {
   return StyleSheet.create({
-    card: { backgroundColor: t.elevatedSurface, borderRadius: 14, padding: 14, marginTop: 12 },
+    card: { backgroundColor: t.elevatedSurface, borderRadius: 16, padding: 14, marginTop: 12 },
     titleRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8, rowGap: 2 },
     title: { color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: '700', flexShrink: 1 },
     statusWord: { color: t.warning, fontSize: 13, fontWeight: '700' },
@@ -64,7 +64,7 @@ export function createBlockStyles(t: ThemeTokens) {
     // trade
     tlRow: { flexDirection: 'row', columnGap: 10 },
     tlRail: { width: 14, alignItems: 'center' },
-    tlDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: t.accent, marginTop: 5 },
+    tlDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: t.accent, marginTop: 4 },
     tlLine: { flex: 1, width: 2, backgroundColor: t.dividerStrong, marginVertical: 2 },
     tlText: { flex: 1, paddingBottom: 10 },
     tradeHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', columnGap: 8, minHeight: MIN_TARGET },
@@ -76,9 +76,9 @@ export function createBlockStyles(t: ThemeTokens) {
     // answer layout
     summary: { marginBottom: 2 },
     advice: { color: t.textSecondary, fontSize: 13, lineHeight: 18, marginTop: 4 },
-    meaningHead: { color: t.textPrimary, fontSize: 13, fontWeight: '700', marginTop: 14, marginBottom: 4 },
+    meaningHead: { color: t.textPrimary, fontSize: 13, fontWeight: '700', marginTop: 16, marginBottom: 4 },
     limits: { color: t.textSecondary, fontSize: 13, lineHeight: 18, marginTop: 4 },
-    chipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
+    chipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 16 },
     chip: {
       minHeight: MIN_TARGET, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 8, justifyContent: 'center',
       backgroundColor: t.secondarySurface, borderWidth: 1, borderColor: t.dividerStrong, maxWidth: '100%',

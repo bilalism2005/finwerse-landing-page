@@ -329,7 +329,7 @@ function createStyles(tokens: ThemeTokens) {
     errorBox: {
       padding: 20,
       backgroundColor: tokens.secondarySurface,
-      borderRadius: 14,
+      borderRadius: 16,
       alignItems: 'center',
       marginBottom: 24,
     },
@@ -347,14 +347,14 @@ function createStyles(tokens: ThemeTokens) {
     scoresCard: {
       padding: 16,
       paddingBottom: 4,
-      borderRadius: 20,
+      borderRadius: 16,
       backgroundColor: tokens.elevatedSurface,
     },
     cardTitle: {
       fontSize: 17,
       fontWeight: '700',
       color: tokens.textPrimary,
-      marginBottom: 14,
+      marginBottom: 16,
     },
     heroSection: {
       flexDirection: 'row',

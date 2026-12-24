@@ -401,7 +401,7 @@ function createStyles(tokens: ThemeTokens) {
     // Loading state — skeleton cards matching the alert-card shape
     skeletonCard: {
       backgroundColor: tokens.elevatedSurface,
-      borderRadius: 14,
+      borderRadius: 16,
       padding: 16,
       marginBottom: 12,
       gap: 8,
@@ -422,7 +422,7 @@ function createStyles(tokens: ThemeTokens) {
     errorBox: {
       padding: 20,
       backgroundColor: tokens.elevatedSurface,
-      borderRadius: 14,
+      borderRadius: 16,
       alignItems: 'center',
       marginBottom: 24,
     },
@@ -497,7 +497,7 @@ function createStyles(tokens: ThemeTokens) {
       alignItems: 'center',
     },
     chip: {
-      paddingVertical: 9,
+      paddingVertical: 8,
       paddingHorizontal: 16,
       borderRadius: 10,
       backgroundColor: tokens.secondarySurface,
@@ -567,7 +567,7 @@ function createStyles(tokens: ThemeTokens) {
     // Triggered alerts
     triggeredCard: {
       backgroundColor: tokens.elevatedSurface,
-      borderRadius: 14,
+      borderRadius: 16,
       padding: 16,
       marginBottom: 12,
       borderLeftWidth: 3,
@@ -612,7 +612,7 @@ function createStyles(tokens: ThemeTokens) {
     },
     groupCard: {
       backgroundColor: tokens.elevatedSurface,
-      borderRadius: 14,
+      borderRadius: 16,
       overflow: 'hidden',
     },
     alertRow: {
