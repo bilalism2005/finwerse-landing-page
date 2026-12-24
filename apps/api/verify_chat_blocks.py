@@ -298,7 +298,7 @@ turn(agent, "u_none", "Tell me about Reliance", "p4")
 um = "\n".join(m["content"] for m in seen[0].messages)
 check("the writer sees only the words view: no digit in the view, no date, no FACTS, and the prompt asks for at most 45 words with no digit",
       "WORDS VIEW" in um and not digits(um.split("QUESTION:")[0].split("WORDS VIEW:")[1]) and "FACTS" not in um and "at most 45 words" in seen[0].system and not find_banned_any_form(seen[0].system))
-check("the prompt version was bumped and the summary token cap is small", config.PROMPT_VERSION.endswith("v3") and config.WRITER_MAX_TOKENS_SUMMARY <= 600)
+check("the prompt version was bumped and the summary token cap is small", config.PROMPT_VERSION >= "2026-12-20.5-v3" and config.WRITER_MAX_TOKENS_SUMMARY <= 600)
 
 # ============================================================================ 6. fixed texts are clean
 print("--- every fixed text, caption, label and chip is digit-free (prose) and free of the banned wording")

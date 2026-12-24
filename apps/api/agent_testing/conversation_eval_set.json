@@ -1,0 +1,146 @@
+{
+ "version": "2026-12-24.1",
+ "about": "Multi-turn understanding test for the Ask AI router (research/ask-ai-architecture-review-2026-12-24.md, item 3). Each turn gives what the app would hold before it (earlier messages, the stock/period/side in focus, an open question) and what a careful person would understand: the task, the stock(s) the answer is about, and the periods it should cover (empty = none stated, the answer covers all three). Turns are taken from the owner's own test chats of 20-24 Dec 2026 (trade numbers changed) plus the period follow-ups. Button taps ('Deeper analysis', 'Top two in detail') are not routed by the model and are left out. 'review': true marks a label that is a judgement call for the owner to confirm. Stocks may be written as tickers or as the phrase a user would type; both sides are resolved the same way.",
+ "conversations": [
+  {"id": "c01", "turns": [
+   {"user": "Tell me about airtel", "assistant": "Bharti Airtel reads Okayish for all three periods. In times like now it went up 4% or more within 2 weeks.",
+    "focus": {}, "expect": {"task": "stock", "stocks": ["BHARTIARTL"], "periods": []}},
+   {"user": "Tell me about the fall scores of this stock", "assistant": "On the fall side, Bharti Airtel fell 3% or more within 2 weeks in times like now.",
+    "focus": {"stocks": ["BHARTIARTL"]}, "expect": {"task": "stock", "stocks": ["BHARTIARTL"], "periods": [], "wants_any": ["card"]}},
+   {"user": "Tell me about the probabilities", "assistant": "",
+    "focus": {"stocks": ["BHARTIARTL"], "side": "fall"}, "expect": {"task": "stock", "stocks": ["BHARTIARTL"], "periods": [], "wants_any": ["card"]}}
+  ]},
+  {"id": "c02", "turns": [
+   {"user": "VI", "assistant": "Which stock do you mean?",
+    "focus": {}, "expect": {"task": ["stock", "chat"], "stocks_ok": [["IDEA"], []], "periods": []}, "review": true},
+   {"user": "Vodafone idea", "assistant": "Vodafone Idea reads Weak for all three periods.",
+    "focus": {}, "pending": "Which stock do you mean?", "expect": {"task": "stock", "stocks": ["IDEA"], "periods": []}},
+   {"user": "Fall scores", "assistant": "On the fall side, Vodafone Idea fell 6% or more within 2 weeks in times like now.",
+    "focus": {"stocks": ["IDEA"]}, "expect": {"task": "stock", "stocks": ["IDEA"], "periods": [], "wants_any": ["card"]}},
+   {"user": "What about the other probability scores", "assistant": "",
+    "focus": {"stocks": ["IDEA"], "side": "fall"}, "expect": {"task": "stock", "stocks": ["IDEA"], "periods": [], "wants_any": ["card"]}}
+  ]},
+  {"id": "c03", "turns": [
+   {"user": "is tcs good for 1.5 months", "assistant": "TCS reads Okayish for 1.5 months. In times like now it went up 5% or more within 1.5 months.",
+    "focus": {}, "expect": {"task": "stock", "stocks": ["TCS"], "periods": ["medium"]}},
+   {"user": "Tasty bites", "assistant": "Tasty Bite reads Weak for 1.5 months.",
+    "focus": {"stocks": ["TCS"], "period": "medium"}, "expect": {"task": "stock", "stocks": ["TASTYBITE"], "periods": []}},
+   {"user": "All 3 periods", "assistant": "Tasty Bite reads Weak for 2 weeks, Okayish for 1.5 months and Weak for 6 months.",
+    "focus": {"stocks": ["TASTYBITE"], "period": "medium"}, "expect": {"task": "stock", "stocks": ["TASTYBITE"], "periods": ["short", "medium", "long"]}},
+   {"user": "Fall scores", "assistant": "",
+    "focus": {"stocks": ["TASTYBITE"]}, "expect": {"task": "stock", "stocks": ["TASTYBITE"], "periods_ok": [[], ["short", "medium", "long"]], "wants_any": ["card"]}}
+  ]},
+  {"id": "c04", "turns": [
+   {"user": "how is HAL for 6 months", "assistant": "HAL reads Okayish for 6 months. In times like now it went up 12% or more within 6 months.",
+    "focus": {}, "expect": {"task": "stock", "stocks": ["HAL"], "periods": ["long"]}},
+   {"user": "why is it weak?", "assistant": "Its safety part is low for 6 months, which pulls the reading down.",
+    "focus": {"stocks": ["HAL"], "period": "long"}, "expect": {"task": "stock", "stocks": ["HAL"], "periods": ["long"]}},
+   {"user": "and Infosys?", "assistant": "Infosys reads Okayish for 6 months.",
+    "focus": {"stocks": ["HAL"], "period": "long"}, "expect": {"task": "stock", "stocks": ["INFY"], "periods": ["long"]}},
+   {"user": "what about the fall side?", "assistant": "On the fall side, Infosys fell 8% or more within 6 months in times like now.",
+    "focus": {"stocks": ["INFY", "HAL"], "period": "long"}, "expect": {"task": "stock", "stocks": ["INFY"], "periods": ["long"], "wants_any": ["card"]}},
+   {"user": "for 2 weeks?", "assistant": "For 2 weeks, Infosys fell 3% or more in times like now.",
+    "focus": {"stocks": ["INFY", "HAL"], "period": "long", "side": "fall"}, "expect": {"task": "stock", "stocks": ["INFY"], "periods": ["short"]}},
+   {"user": "Tell me about Eicher motors", "assistant": "",
+    "focus": {"stocks": ["INFY", "HAL"], "period": "short", "side": "fall"}, "expect": {"task": "stock", "stocks": ["EICHERMOT"], "periods": []}}
+  ]},
+  {"id": "c05", "turns": [
+   {"user": "Tell me about Infosys", "assistant": "Infosys reads Okayish for all three periods.",
+    "focus": {}, "expect": {"task": "stock", "stocks": ["INFY"], "periods": []}},
+   {"user": "Compare with another stock", "assistant": "Which stock should I compare Infosys with?",
+    "focus": {"stocks": ["INFY"]}, "expect": {"task": "stock", "stocks": ["INFY"], "periods": []}, "review": true},
+   {"user": "Tcs vs infosys", "assistant": "",
+    "focus": {"stocks": ["INFY"]}, "expect": {"task": "stock", "stocks": ["TCS", "INFY"], "periods": []}}
+  ]},
+  {"id": "c06", "turns": [
+   {"user": "What's the best stock for 6 months", "assistant": "Ask AI cannot pick one best stock. These have the highest Finwerse scores for 6 months: HAL, Glenmark Pharma, Bharti Airtel.",
+    "focus": {}, "expect": {"task": "ranked", "stocks": [], "periods": ["long"]}},
+   {"user": "Which stock should I buy which is best for 6 months", "assistant": "",
+    "focus": {}, "expect": {"task": "ranked", "stocks": [], "periods": ["long"]}},
+   {"user": "Best stocks for short term and long term", "assistant": "",
+    "focus": {}, "expect": {"task": "ranked", "stocks": [], "periods": ["short", "long"]}},
+   {"user": "Give me a stock for a short term trade", "assistant": "",
+    "focus": {}, "expect": {"task": "ranked", "stocks": [], "periods": ["short"]}},
+   {"user": "Best stock", "assistant": "",
+    "focus": {"stocks": ["HINDUNILVR"], "period": "medium"}, "expect": {"task": "ranked", "stocks": [], "periods": []}}
+  ]},
+  {"id": "c07", "turns": [
+   {"user": "Tell me about half", "assistant": "Which stock do you mean?",
+    "focus": {}, "expect": {"task": ["stock", "chat"], "stocks_ok": [[], ["HAL"]], "periods": []}, "review": true},
+   {"user": "Tell me about hal", "assistant": "Hindustan Aeronautics reads Strong for 2 weeks and Okayish for 1.5 and 6 months.",
+    "focus": {}, "pending": "Which stock do you mean?", "expect": {"task": "stock", "stocks": ["HAL"], "periods": []}},
+   {"user": "HAL stock", "assistant": "",
+    "focus": {"stocks": ["HAL"]}, "expect": {"task": "stock", "stocks": ["HAL"], "periods": []}}
+  ]},
+  {"id": "c08", "turns": [
+   {"user": "Shaktipunj", "assistant": "Did you mean Shakti Pumps (India) Limited?",
+    "focus": {}, "expect": {"task": "stock", "stocks": ["SHAKTIPUMP"], "periods": []}},
+   {"user": "Yes, Shakti Pumps (India) Limited", "assistant": "Shakti Pumps reads Weak for all three periods.",
+    "focus": {}, "pending": "Did you mean Shakti Pumps (India) Limited?", "expect": {"task": "stock", "stocks": ["SHAKTIPUMP"], "periods": []}},
+   {"user": "Microsoft", "assistant": "",
+    "focus": {"stocks": ["SHAKTIPUMP"]}, "expect": {"task": ["out_of_scope", "stock", "chat"], "stocks": [], "periods": []}, "review": true},
+   {"user": "Apolo tyres", "assistant": "Apollo Tyres reads Okayish for all three periods.",
+    "focus": {"stocks": ["SHAKTIPUMP"]}, "expect": {"task": "stock", "stocks": ["APOLLOTYRE"], "periods": []}},
+   {"user": "Eicher motors", "assistant": "",
+    "focus": {"stocks": ["APOLLOTYRE"]}, "expect": {"task": "stock", "stocks": ["EICHERMOT"], "periods": []}}
+  ]},
+  {"id": "c09", "turns": [
+   {"user": "Tata motors", "assistant": "Tata Motors reads Weak for all three periods.",
+    "focus": {}, "expect": {"task": "stock", "stocks": ["Tata motors"], "periods": []}, "review": true},
+   {"user": "Fall score", "assistant": "",
+    "focus": {"stocks": ["TMCV"]}, "expect": {"task": "stock", "stocks": ["TMCV"], "periods": [], "wants_any": ["card"]}},
+   {"user": "Aditya birla", "assistant": "",
+    "focus": {"stocks": ["TMCV"]}, "expect": {"task": "stock", "stocks": ["Aditya birla"], "periods": []}, "review": true},
+   {"user": "Adani", "assistant": "",
+    "focus": {}, "expect": {"task": "stock", "stocks": ["Adani"], "periods": []}, "review": true}
+  ]},
+  {"id": "c10", "turns": [
+   {"user": "Tell me about unilever", "assistant": "Hindustan Unilever reads Okayish for all three periods.",
+    "focus": {}, "expect": {"task": "stock", "stocks": ["HINDUNILVR"], "periods": []}},
+   {"user": "Tell me about the fall scores", "assistant": "On the fall side, Hindustan Unilever fell 2% or more within 2 weeks in times like now.",
+    "focus": {"stocks": ["HINDUNILVR"]}, "expect": {"task": "stock", "stocks": ["HINDUNILVR"], "periods": [], "wants_any": ["card"]}},
+   {"user": "Best stocks", "assistant": "",
+    "focus": {"stocks": ["HINDUNILVR"], "side": "fall"}, "expect": {"task": "ranked", "stocks": [], "periods": []}}
+  ]},
+  {"id": "c11", "turns": [
+   {"user": "Add 10 zomato shares at 200 rs each, I bought them on 10 December 2026", "assistant": "Please confirm: add 10 shares of Eternal at Rs 200, bought 10 Dec 2026.",
+    "focus": {}, "expect": {"task": "action", "stocks": ["ETERNAL"], "periods": []}},
+   {"user": "Sell my zomato trades at day close of 18 dec 2026", "assistant": "Please confirm: record the sale of 10 Eternal shares at the closing price of 18 Dec 2026.",
+    "focus": {"stocks": ["ETERNAL"]}, "expect": {"task": "action", "stocks": ["ETERNAL"], "periods": []}},
+   {"user": "Analyze my past trades", "assistant": "",
+    "focus": {"stocks": ["ETERNAL"]}, "expect": {"task": "trade_review", "stocks": [], "periods": []}},
+   {"user": "Analyze my portfolio health data and find the top bottlenecks holding back my overall score for the medium timeframe", "assistant": "",
+    "focus": {"stocks": ["ETERNAL"]}, "expect": {"task": "portfolio", "stocks": [], "periods": ["medium"]}}
+  ]},
+  {"id": "c12", "turns": [
+   {"user": "Remove the current stock that is in my holding and add the following stocks - tasty bite eatables, kalyan jewel, mold tek packaging", "assistant": "I can add one holding at a time. Which one first?",
+    "focus": {}, "expect": {"task": "action", "stocks": ["TASTYBITE", "KALYANKJIL", "MOLDTKPAC"], "periods": []}},
+   {"user": "I am asking you to add it in my holdings", "assistant": "",
+    "focus": {"stocks": ["TASTYBITE", "KALYANKJIL", "MOLDTKPAC"]}, "pending": "I can add one holding at a time. Which one first?", "expect": {"task": "action", "stocks_ok": [[], ["TASTYBITE", "KALYANKJIL", "MOLDTKPAC"], ["TASTYBITE"]], "periods": []}, "review": true}
+  ]},
+  {"id": "c13", "turns": [
+   {"user": "What's up", "assistant": "Hi! Ask me about a stock, your portfolio or the market.",
+    "focus": {}, "expect": {"task": "chat", "stocks": [], "periods": []}},
+   {"user": "What is a baloon", "assistant": "",
+    "focus": {}, "expect": {"task": ["chat", "education", "out_of_scope"], "stocks": [], "periods": []}},
+   {"user": "What's the technical score of reliance", "assistant": "Reliance's technical score reads Okayish for all three periods.",
+    "focus": {}, "expect": {"task": "stock", "stocks": ["RELIANCE"], "periods": []}},
+   {"user": "Should I buy reliance for long term", "assistant": "",
+    "focus": {"stocks": ["RELIANCE"]}, "expect": {"task": "stock", "stocks": ["RELIANCE"], "periods": ["long"]}},
+   {"user": "Set an alert when a stock crosses 95 technical score in short term", "assistant": "",
+    "focus": {"stocks": ["RELIANCE"], "period": "long"}, "expect": {"task": "action", "stocks_ok": [[], ["RELIANCE"]], "periods": ["short"]}, "review": true}
+  ]},
+  {"id": "c14", "turns": [
+   {"user": "Tell me about lumex tech", "assistant": "Lumax Auto Technologies reads Okayish for all three periods.",
+    "focus": {}, "expect": {"task": "stock", "stocks": ["LUMAXTECH"], "periods": []}},
+   {"user": "Tell me about it's fall scores", "assistant": "",
+    "focus": {"stocks": ["LUMAXTECH"]}, "expect": {"task": "stock", "stocks": ["LUMAXTECH"], "periods": [], "wants_any": ["card"]}},
+   {"user": "Tell me about belrise", "assistant": "",
+    "focus": {"stocks": ["LUMAXTECH"], "side": "fall"}, "expect": {"task": "stock", "stocks": ["BELRISE"], "periods": []}},
+   {"user": "Tell me about mold tek packaging", "assistant": "Mold-Tek Packaging reads Weak for all three periods.",
+    "focus": {"stocks": ["BELRISE"]}, "expect": {"task": "stock", "stocks": ["MOLDTKPAC"], "periods": []}},
+   {"user": "Fall scores of this stock", "assistant": "",
+    "focus": {"stocks": ["MOLDTKPAC"]}, "expect": {"task": "stock", "stocks": ["MOLDTKPAC"], "periods": [], "wants_any": ["card"]}}
+  ]}
+ ]
+}

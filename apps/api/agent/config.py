@@ -72,13 +72,13 @@ LIQUIDITY_FLOOR_RS = _env_float("ASK_AI_LIQUIDITY_FLOOR_RS", 5_000_000.0)   # pr
 
 # --- model roles (spec/agent.md section 8). Verified 2026-12-19 against console.groq.com
 # structured-outputs docs: openai/gpt-oss-20b and -120b support strict json_schema.
-ROUTER_MODEL = _env("ASK_AI_ROUTER_MODEL", "openai/gpt-oss-20b")
+ROUTER_MODEL = _env("ASK_AI_ROUTER_MODEL", "openai/gpt-oss-120b")   # owner 2026-12-24: 120b, steadier on follow-ups
 SIMPLE_WRITER_MODEL = _env("ASK_AI_SIMPLE_WRITER_MODEL", "openai/gpt-oss-20b")
 COMPLEX_WRITER_MODEL = _env("ASK_AI_COMPLEX_WRITER_MODEL", "openai/gpt-oss-120b")
 RETRY_WRITER_MODEL = _env("ASK_AI_RETRY_WRITER_MODEL", "claude-sonnet-5-5")
 SUMMARY_MODEL = _env("ASK_AI_SUMMARY_MODEL", "openai/gpt-oss-20b")
 # Router chain (rule 10i): the router model, then a second Groq model, then a small Claude model when ANTHROPIC_API_KEY is set (C11).
-ROUTER_FALLBACK_MODEL = _env("ASK_AI_ROUTER_FALLBACK_MODEL", "openai/gpt-oss-120b")
+ROUTER_FALLBACK_MODEL = _env("ASK_AI_ROUTER_FALLBACK_MODEL", "openai/gpt-oss-20b")
 ROUTER_OUTAGE_MODEL = _env("ASK_AI_ROUTER_OUTAGE_MODEL", "claude-haiku-4-5")
 # Router calls use json_object mode and the code validates the fields (B1, 2026-12-20): the strict json_schema mode returned HTTP 400
 # json_validate_failed on gpt-oss-20b for many ordinary questions, deterministically for the same message. Reasoning tokens count
@@ -87,7 +87,7 @@ ROUTER_MAX_TOKENS = 900
 ROUTER_REASONING_EFFORT = _env("ASK_AI_ROUTER_REASONING_EFFORT", "low")
 ROUTER_RETRIES = 1                       # one more try of the whole chain on a 400 / parse failure (never on a rate limit)
 
-PROMPT_VERSION = "2026-12-20.5-v3"
+PROMPT_VERSION = "2026-12-24.1"
 # Writer calls (D6b, D6c, D7): low reasoning effort and a token cap sized for the 60-120 word answer shape. On
 # gpt-oss the reasoning tokens count against max_tokens, so the cap leaves room for a short reasoning pass.
 WRITER_REASONING_EFFORT = _env("ASK_AI_WRITER_REASONING_EFFORT", "low")

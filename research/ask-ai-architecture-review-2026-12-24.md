@@ -135,3 +135,18 @@ This review covers how a turn flows today, why these faults keep coming back, wh
    - Split `agent/graph.py` into the router step, the answer step and the memory step.
 
 Items 1 to 3 belong together and are about 3 to 4 days of work. Items 4 to 7 can follow one at a time.
+
+## 6. Progress (24 Dec, after the owner said yes to items 2 and 3)
+
+- **Item 2 done:** the router is `gpt-oss-120b`; `gpt-oss-20b` is its back-up.
+- **Item 3 started:** `apps/api/agent_testing/conversation_eval_set.json` (14 conversations, 56 turns, from the owner's own test chats) and `run_conversation_eval.py` (runs each turn through the real router as the app does).
+- **What it found on its first run:** the router prompt never asked for `wants`, so "show only what is needed" always ran on word rules. Fixed.
+- **Results (2 runs per turn):**
+
+  | Router | Turns fully right | Same answer every run | Periods right |
+  |---|---|---|---|
+  | gpt-oss-20b (before the fix) | 88 / 112 | 55 / 56 | 109 / 112 |
+  | gpt-oss-120b (after the fix) | 108 / 112 | 56 / 56 | 112 / 112 |
+
+- **Still wrong:** "Microsoft" is looked up as Kernex Microsystems (a name-lookup bug in code).
+- **Next:** the owner confirms the turns marked `review`; then item 1 (the model-owned turn plan), with word rules removed one at a time while this test holds.

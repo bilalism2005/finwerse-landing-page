@@ -117,10 +117,10 @@ rr = run(router_mod.route(ModelChain([always]), "hello", []))
 check("every attempt failing: keyword router, two tries, the keyword source counter goes up", rr.source == "keyword" and always.calls == 1 + config.ROUTER_RETRIES
       and router_mod.SOURCE_COUNTS.get("keyword", 0) == before + 1)
 dm = llm.default_models().router
-check("the default router chain is the router model, then gpt-oss-120b, then the small Claude model (disabled without a key)",
-      [m.name for m in dm.models] == [config.ROUTER_MODEL, "openai/gpt-oss-120b", config.ROUTER_OUTAGE_MODEL] and [type(m).__name__ for m in dm.models] == ["GroqModel", "GroqModel", "AnthropicModel"])
+check("the default router chain is the router model, then gpt-oss-20b (owner 2026-12-24), then the small Claude model (disabled without a key)",
+      [m.name for m in dm.models] == [config.ROUTER_MODEL, "openai/gpt-oss-20b", config.ROUTER_OUTAGE_MODEL] and [type(m).__name__ for m in dm.models] == ["GroqModel", "GroqModel", "AnthropicModel"])
 check("the router prompt and the schema carry the new fields and keep to the wording rule",
-      "refers_to_own_trade" in prompts.ROUTER_SCHEMA["required"] and not find_banned_any_form(prompts.ROUTER_SYSTEM) and "refers_to_own_trade" in prompts.ROUTER_SYSTEM)
+      "wants (array of strings)" in prompts.ROUTER_SYSTEM.split("\n")[0] + prompts.ROUTER_SYSTEM and "refers_to_own_trade" in prompts.ROUTER_SCHEMA["required"] and not find_banned_any_form(prompts.ROUTER_SYSTEM) and "refers_to_own_trade" in prompts.ROUTER_SYSTEM)
 
 # ------------------------------------------------------------------------------------------------------------------ B2 scan-only hits
 print("--- B2: while the router model is up, no scan-only hit unless typed as a ticker or named by the model")

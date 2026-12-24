@@ -245,7 +245,7 @@ check("WRITER_SYSTEM asks for one direct line, at most 3 short points, one limit
 check("WRITER_SYSTEM keeps the safety rules (facts only, describe never advise, three periods, data markers)",
       "Use only the FACTS" in prompts.WRITER_SYSTEM and "never advise" in prompts.WRITER_SYSTEM and "Short (7 to 30 days)" in prompts.WRITER_SYSTEM and "<data>" in prompts.WRITER_SYSTEM)
 check("the old five-part shape and the conclusive summary line are gone", "conclusive summary" not in prompts.WRITER_SYSTEM and "under 300 words" not in prompts.WRITER_SYSTEM)
-check("PROMPT_VERSION was bumped", config.PROMPT_VERSION == "2026-12-20.5-v3")
+check("PROMPT_VERSION was bumped", config.PROMPT_VERSION == "2026-12-24.1")
 
 # ============================================================================ D6e safe template
 print("--- safe template: compact (D6e)")

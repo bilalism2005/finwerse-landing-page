@@ -305,7 +305,7 @@ with env_keys(GROQ_API_KEY="x-presence", ANTHROPIC_API_KEY="x-presence"):
     with_keys = (GroqModel("m").enabled, AnthropicModel(config.RETRY_WRITER_MODEL).enabled)
 check("Groq and Claude are disabled with no key and enabled with one (presence only, never the value)", no_keys == (False, False) and with_keys == (True, True))
 check("the probe leaves the process environment as it found it (a real GROQ_API_KEY is not lost)", os.environ.get("GROQ_API_KEY") == real_groq_key)
-check("model roles per spec: router/simple 20b, complex 120b then claude-sonnet-5-5", (config.ROUTER_MODEL, config.SIMPLE_WRITER_MODEL, config.COMPLEX_WRITER_MODEL, config.RETRY_WRITER_MODEL) == ("openai/gpt-oss-20b", "openai/gpt-oss-20b", "openai/gpt-oss-120b", "claude-sonnet-5-5"))
+check("model roles per spec: router 120b (owner 2026-12-24), simple 20b, complex 120b then claude-sonnet-5-5", (config.ROUTER_MODEL, config.SIMPLE_WRITER_MODEL, config.COMPLEX_WRITER_MODEL, config.RETRY_WRITER_MODEL) == ("openai/gpt-oss-120b", "openai/gpt-oss-20b", "openai/gpt-oss-120b", "claude-sonnet-5-5"))
 good_router = ModelChain([ScriptedModel("r", lambda req: json.dumps({"intents": ["price"], "stock_mentions": ["tcs"], "uses_my_stock": False, "uses_that_stock": False, "horizon_words": [], "topic": "", "answers_pending": False}))])
 rr = run(route(good_router, "price of tcs", []))
 check("router uses the model's JSON when valid", rr.source == "model" and rr.intents == ["price"] and rr.stock_mentions == ["tcs"])
