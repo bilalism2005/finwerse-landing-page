@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { cachedCompanyName } from '../../src/search/searchIndexService';
+import { cachedCompanyName, peekCompanyName } from '../../src/search/searchIndexService';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppStore, Timeframe } from '../../src/store';
 import { getStockDetailAll } from '../../src/api/stockService';
-import { useCached, MINUTE } from '../../src/cache/cache';
+import { useCached } from '../../src/cache/cache';
+import { stockKey, STOCK_MAX_AGE } from '../../src/stock/warm';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { AnimatedBar } from '../../components/ui/AnimatedBar';
 import { ProbabilityCard } from '../../components/stock/ProbabilityCard';
@@ -60,9 +61,11 @@ export default function StockDetailScreen() {
   // One cached request holds all three timeframes (UI pass 2026-12-22): the saved copy shows at once, a fresh one
   // loads quietly behind it, and switching Short / Medium / Long never re-downloads or blanks the screen.
   const upper = symbol ? String(symbol).toUpperCase() : null;
-  const [companyName, setCompanyName] = useState<string | null>(null);
-  useEffect(() => { let alive = true; void cachedCompanyName(String(symbol ?? '')).then((n) => { if (alive) setCompanyName(n); }); return () => { alive = false; }; }, [symbol]);
-  const scores = useCached(upper ? `stock:${upper}` : null, () => getStockDetailAll(upper as string), 10 * MINUTE);
+  // The name on the first frame when it is already in memory (Home loads it when a finger touches the stock), so the
+  // header does not change size after the screen opens (owner 2026-12-24).
+  const [companyName, setCompanyName] = useState<string | null>(() => peekCompanyName(String(symbol ?? '')));
+  useEffect(() => { let alive = true; void cachedCompanyName(String(symbol ?? '')).then((n) => { if (alive && n) setCompanyName(n); }); return () => { alive = false; }; }, [symbol]);
+  const scores = useCached(upper ? stockKey(upper) : null, () => getStockDetailAll(upper as string), STOCK_MAX_AGE);
   const data = scores.data?.[timeframe] ?? null;
   const loading = scores.loading;
   const error = !scores.data && scores.error

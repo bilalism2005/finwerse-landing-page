@@ -58,6 +58,12 @@ export async function cachedCompanyName(symbol: string): Promise<string | null> 
   return n && n.trim() ? n : null;
 }
 
+/** The company name when the name list is already in memory (no wait), so a screen can show it on its first frame. */
+export function peekCompanyName(symbol: string): string | null {
+  const n = nameMap?.get((symbol || '').toUpperCase());
+  return n && n.trim() ? n : null;
+}
+
 // -- Index ------------------------------------------------------------------
 
 export interface LoadedIndex {

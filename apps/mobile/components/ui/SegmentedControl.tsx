@@ -29,10 +29,13 @@ export function SegmentedControl<V extends string>({
   const segW = width > 0 ? (width - PAD * 2) / options.length : 0;
   const x = useSharedValue(0);
   const ready = useSharedValue(0);
+  // Owner 2026-12-24: the chosen tab showed white for a moment while the screen opened. The selected segment keeps its own
+  // colour until the sliding pill has been placed, so there is never a frame with no highlight.
+  const [placed, setPlaced] = useState(false);
 
   useEffect(() => {
     if (!segW) return;
-    if (!ready.get()) { x.set(index * segW); ready.set(1); return; }       // first layout: place it, no animation
+    if (!ready.get()) { x.set(index * segW); ready.set(1); setPlaced(true); return; }       // first layout: place it, no animation
     x.set(withTiming(index * segW, { duration: 220, easing: EASE_IN_OUT, reduceMotion: ReduceMotion.System }));
   }, [index, segW, x, ready]);
 
@@ -60,8 +63,8 @@ export function SegmentedControl<V extends string>({
             accessibilityState={{ selected }}
             accessibilityLabel={o.label}
             style={({ pressed }) => [styles.segment, compact && styles.compact, pressed && !selected && styles.pressed,
-              // before the first layout the pill is not drawn yet: colour the selected segment itself
-              !segW && selected && { backgroundColor: tokens.accent }]}
+              // until the pill is placed: colour the selected segment itself
+              !placed && selected && { backgroundColor: tokens.accent }]}
           >
             <Text
               style={[styles.text, { color: selected ? tokens.onAccent : tokens.textSecondary }]}

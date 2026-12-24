@@ -15,9 +15,9 @@ import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppStore, Timeframe } from '../../src/store';
-import { getTopStocks, getCachedTopStocks, getStockDetailAll, StockItem } from '../../src/api/stockService';
+import { getTopStocks, getCachedTopStocks, StockItem } from '../../src/api/stockService';
 import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
-import { prefetch, MINUTE } from '../../src/cache/cache';
+import { warmStockScreen } from '../../src/stock/warm';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { PressableScale } from '../../components/ui/PressableScale';
 import { useStockSearch } from '../../src/search/useStockSearch';
@@ -209,7 +209,8 @@ export default function HomeScreen() {
     });
   }, [topMap, selectedTimeframe, commitTop, markSettled]);
 
-  const warmStock = (sym: string) => prefetch(`stock:${sym.toUpperCase()}`, () => getStockDetailAll(sym), 10 * MINUTE);
+  // A finger on a stock starts loading everything its screen shows (scores, scores card, name), owner 2026-12-24.
+  const warmStock = (sym: string) => warmStockScreen(sym);
 
   useEffect(() => {
     loadStocks();

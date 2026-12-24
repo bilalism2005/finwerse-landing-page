@@ -3,11 +3,12 @@
 // 2026-12-24): the period once under the tabs, "Went up 3.1% or more", "Accuracy 58%", "Beat most stocks / 58 of 100 times
 // / others 50". Rings show the same numbers. The day's rank is one small line at the end. Every element keeps its full
 // plain-language sentence as its accessibility label (platform rule 4). Words and data come from src/probability/lines.ts.
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
 import { getStockProbability } from '../../src/api/stockService';
 import { useCached } from '../../src/cache/cache';
+import { probabilityKey, PROBABILITY_MAX_AGE } from '../../src/stock/warm';
 import { CARD_TITLE, rankLine, visualFor } from '../../src/probability/lines';
 import type { VisualStat } from '../../src/probability/lines';
 import { formatAsOf } from '../../src/chat/format';
@@ -36,14 +37,23 @@ const tint = (hex: string, alpha: string) => (/^#[0-9a-f]{6}$/i.test(hex) ? `${h
 
 export function ProbabilityCard({ symbol, initialTimeframe, tokens }: { symbol: string; initialTimeframe: Timeframe; tokens: ThemeTokens }) {
   const [timeframe, setTimeframe] = useState<Timeframe>(initialTimeframe);
-  // Shown at once from the saved copy, and checked with the server on every open (a cheap 304 when unchanged). The key
-  // carries the row layout version: an app update never shows a copy saved in an older layout.
-  const q = useCached(`prob:v4:${symbol.toUpperCase()}`, () => getStockProbability(symbol), 0);
-  const s = styles(tokens);
-  // While the first copy loads, hold the card's place so the screen does not jump when it arrives (owner 2026-12-24: the
-  // page seemed to scroll by itself). A stock with no rows at all shows no card.
-  if (!q.data) return q.loading ? <View style={[s.card, s.placeholder]} accessible accessibilityRole="progressbar" accessibilityLabel="Loading what happened before" /> : null;
-  if (!q.data.timeframes.length) return null;
+  // Shown at once from the saved copy; the rows change once a day, so a copy under 10 minutes old is used as it is (owner
+  // 2026-12-24: the card loaded after the rest of the screen). Home starts this request when a finger touches the stock.
+  const q = useCached(probabilityKey(symbol), () => getStockProbability(symbol), PROBABILITY_MAX_AGE);
+  const s = useMemo(() => styles(tokens), [tokens]);
+  // A stock with no rows at all shows no card.
+  if (!q.data && !q.loading) return null;
+  if (q.data && !q.data.timeframes.length) return null;
+  // The title and tabs are drawn from the first frame, and while the first copy loads the body is a placeholder of the same
+  // shape and size (owner 2026-12-24: the card grew when it loaded and the tab turned blue late).
+  const header = (
+    <>
+      <View style={s.badge}><Text style={s.badgeText}>NEW</Text></View>
+      <Text style={s.title} accessibilityRole="header" maxFontSizeMultiplier={1.6}>{CARD_TITLE}</Text>
+      <SegmentedControl options={TABS} value={timeframe} onChange={setTimeframe} tokens={tokens} style={{ backgroundColor: tokens.secondarySurface }} />
+    </>
+  );
+  if (!q.data) return <View style={s.card}>{header}<CardSkeleton s={s} t={tokens} /></View>;
   const row = q.data.timeframes.find((t) => t.timeframe === timeframe);
   const v = row ? visualFor(row, q.data.score_date ? formatAsOf(q.data.score_date) : null) : null;
   const move = v?.stats.find((st) => st.key !== 'most' && st.key !== 'nifty');
@@ -54,9 +64,7 @@ export function ProbabilityCard({ symbol, initialTimeframe, tokens }: { symbol: 
   // up, and the NEW pill above the title so the title has the full width.
   return (
     <View style={s.card}>
-      <View style={s.badge}><Text style={s.badgeText}>NEW</Text></View>
-      <Text style={s.title} accessibilityRole="header" maxFontSizeMultiplier={1.6}>{CARD_TITLE}</Text>
-      <SegmentedControl options={TABS} value={timeframe} onChange={setTimeframe} tokens={tokens} style={{ backgroundColor: tokens.secondarySurface }} />
+      {header}
 
       {!v ? <Text style={s.empty}>No numbers for this period yet.</Text> : (
         <Animated.View key={timeframe} entering={FadeIn.duration(150).reduceMotion(ReduceMotion.System)} style={s.body}>
@@ -84,6 +92,47 @@ export function ProbabilityCard({ symbol, initialTimeframe, tokens }: { symbol: 
           </View>
         </Animated.View>
       )}
+    </View>
+  );
+}
+
+/** The body's loading shape, built from the real tiles' styles and line heights so the card keeps its size when the numbers
+ *  arrive. Text in it is invisible (it only sets the height); the blocks are quiet surface colour, no animation. */
+function CardSkeleton({ s, t }: { s: ReturnType<typeof styles>; t: ThemeTokens }) {
+  const hide = { color: 'transparent' } as const;
+  const block = { backgroundColor: t.secondarySurface, borderRadius: 6 } as const;
+  return (
+    <View style={s.body} accessible accessibilityRole="progressbar" accessibilityLabel="Loading what happened before">
+      <View style={[s.tile, s.moveTile, { backgroundColor: t.secondarySurface, borderColor: t.secondarySurface }]}>
+        <View style={s.moveLeft}>
+          <Text style={[s.moveHead, hide]}>Went up</Text>
+          <View style={[block, { backgroundColor: t.canvas, width: 120 }]}><Text style={[s.moveBig, hide]}>0%</Text></View>
+          <Text style={[s.moveTail, hide]}>or more</Text>
+        </View>
+        <View style={s.moveRight}>
+          <View style={{ width: 48, height: 48, borderRadius: 24, borderWidth: 5, borderColor: t.canvas }} />
+          <Text style={[s.moveRightLabel, hide]}>Accuracy</Text>
+        </View>
+      </View>
+      <View style={s.pairRow}>
+        {[0, 1].map((i) => (
+          <View key={i} style={[s.tile, s.ringTile]}>
+            <View style={{ width: 56, height: 56, borderRadius: 28, borderWidth: 6, borderColor: t.canvas }} />
+            <View style={s.ringHeadBox}><Text style={[s.ringHead, hide]}>Beat most stocks</Text></View>
+            <Text style={[s.ringTail, hide]}>times out of 100</Text>
+          </View>
+        ))}
+      </View>
+      <View style={s.chip}>
+        <View style={{ flexShrink: 1 }}>
+          <Text style={[s.chipHead, hide]}>If it fell: usually</Text>
+          <Text style={[s.chipBig, hide]}>0%</Text>
+        </View>
+      </View>
+      <View style={s.bottom}>
+        <Text style={[s.rankLine, hide]}>Rank 120 of 2,014 today</Text>
+        <Text style={[s.foot, hide]}>Test version · Not advice · 24 Dec 2026</Text>
+      </View>
     </View>
   );
 }
@@ -132,7 +181,6 @@ function styles(t: ThemeTokens) {
     badgeText: { fontSize: 10, fontWeight: '700', letterSpacing: 0.6, color: t.accent },
     title: { fontSize: 17, lineHeight: 22, fontWeight: '700', color: t.textPrimary },
     empty: { fontSize: 13, color: t.textSecondary },
-    placeholder: { height: 420, opacity: 0.6 },
     body: { gap: 10 },
     tile: { padding: TILE.padding, borderRadius: TILE.radius },
     moveTile: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, padding: 16 },

@@ -193,22 +193,41 @@ PROB_FIELDS = ("timeframe", "horizon_days", "model_score", "score_fifth", "beats
                "mv_up_highest_year", "mv_dn_pct", "mv_dn_came_true", "mv_dn_lowest_year", "mv_dn_highest_year")
 
 
+# The rows change once a day (the 3:45 PM IST batch), so each stock's answer is kept in memory for a few minutes: the stock
+# screen opened again is answered without a database round trip (owner 2026-12-24: the card loaded slower than the scores).
+PROB_CACHE_SECONDS = 600
+PROB_CACHE_MAX = 5000
+_prob_cache: dict = {}
+
+
 @router.get("/{symbol}/probability")
 def get_stock_probability(symbol: str, db: Session = Depends(get_db)):
     """The stock's latest stored probability rows, one per timeframe (spec/capabilities/probability-scores.md rule 62).
-    A plain read of the daily batch's table; nothing is computed here. 404 when the stock has no rows yet."""
-    T = models.StockProbabilityDaily
+    A plain read of the daily batch's table; nothing is computed here. 404 when the stock has no rows yet. One query
+    (the latest date as a sub-query), and a 10-minute in-memory copy per stock."""
     sym = symbol.upper()
-    latest = db.query(func.max(T.score_date)).filter(T.stock_symbol == sym).scalar()
-    if latest is None:
-        raise HTTPException(status_code=404, detail="No probability scores for this stock yet")
+    now = time.monotonic()
+    hit = _prob_cache.get(sym)
+    if hit and hit[0] > now:
+        if hit[1] is None:
+            raise HTTPException(status_code=404, detail="No probability scores for this stock yet")
+        return hit[1]
+    T = models.StockProbabilityDaily
+    latest = db.query(func.max(T.score_date)).filter(T.stock_symbol == sym).scalar_subquery()
     rows = db.query(T).filter(T.stock_symbol == sym, T.score_date == latest).all()
+    if len(_prob_cache) >= PROB_CACHE_MAX:
+        _prob_cache.clear()
+    if not rows:
+        _prob_cache[sym] = (now + 60, None)       # a stock with no rows yet is asked again after a minute
+        raise HTTPException(status_code=404, detail="No probability scores for this stock yet")
     order = {"short": 0, "medium": 1, "long": 2}
-    return {
+    body = {
         "symbol": sym,
-        "score_date": latest.isoformat(),
+        "score_date": rows[0].score_date.isoformat(),
         "timeframes": [{f: getattr(r, f) for f in PROB_FIELDS} for r in sorted(rows, key=lambda r: order.get(r.timeframe, 9))],
     }
+    _prob_cache[sym] = (now + PROB_CACHE_SECONDS, body)
+    return body
 
 
 @router.get("/{symbol}/score")
