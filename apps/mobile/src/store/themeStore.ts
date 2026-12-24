@@ -13,7 +13,7 @@ interface ThemeState {
 export const useThemeStore = create<ThemeState>()(
   persist(
     (set) => ({
-      mode: 'dark',
+      mode: 'light', // owner 2026-12-24: a first launch opens in light mode (a saved choice still wins)
       setMode: (mode: ThemeMode) => set({ mode }),
     }),
     {
