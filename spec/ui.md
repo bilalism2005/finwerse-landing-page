@@ -15,6 +15,13 @@ Two clients, both built to consume the same `apps/api` REST surface via `package
 
 `apps/mobile` is adopting a full visual redesign, screen by screen, from an approved Claude Design prototype ("Finwerse Interactive Prototype," governing doc `00_MASTER_DESIGN_PROMPT.md`). This section is the **authoritative token reference** for that redesign — every screen spec touched by this initiative points back here instead of restating values. Screens not yet reached by the redesign keep their existing implementation and are **not** expected to match these tokens yet (see per-screen status in "Views / Screens (mobile)" below).
 
+### Layout pass 2026-12-24 (owner screenshots; `.claude/skills/layout-review`)
+
+- Cards 16 radius / 16 padding, tiles 12 / 12, 20 side margin, 4-pt spacing (`apps/mobile/src/theme/layout.ts`).
+- **Portfolio holding card:** header = ticker, then a period pill ("Short") and a Held / Sold pill on the right; three equal stat columns, label over value (held: Qty, Avg price, Invested; sold: Sold qty, Sale price, Profit / loss with sign and %); one date line "Bought 1 Dec 2026 · Sold 18 Dec 2026" above a thin divider; action buttons of equal width across the row ("Mark as sold", "Edit", "Delete").
+- **Portfolio health:** the gauge, "scale −100 to 100" (the old "/ 100" was wrong for a −100..100 score), "Helping" / "Holding back" (were Green / Red Score) and the three parts sit in one score card; parts renamed Price trend / Company finances / News mood with the band word ("Weak −20"); "Your mix" / "Even mix (10 sectors)"; section titles "What's holding it back" and "Each holding's effect"; holding line "96.5% of portfolio · Price trend −19 · Finances 14".
+- **Ask AI scores table:** rows Move, Accuracy (58%), Beat most stocks, Beat the market, Rank of N today; comparison cells show "others 50" (was "beat · avg 50"); visible dividers.
+
 ### Colour system 2026-12-24 (owner: "colours aren't good; look professional") — supersedes every palette value below
 
 Authoritative values: `apps/mobile/src/theme/tokens.ts`. The 13-role structure is unchanged; only values move. Deep slate surfaces, one calm blue accent, and band colours picked to stay apart for colour-blind readers (the old lime / cyan / coral read as neon, and lime against coral was hard to tell apart for red-green colour blindness).

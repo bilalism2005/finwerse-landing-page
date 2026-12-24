@@ -33,3 +33,16 @@ Also read: Anthropic's `frontend-design` skill (web visual style; not layout-spe
 - Chat table cells keep ▲ / ▼ inside the cell (they are the direction mark in a small grid, centred).
 - Layout balance can only be judged on a real screen: please send Home, Portfolio, Health, Ask AI, Alerts, News and
   More screenshots; each will be checked against the skill's section 2 and 3.
+
+## Second pass, from the owner's screenshots (Ask AI, Home, Portfolio, Health, stock)
+
+| Screen | Found | Fixed |
+|---|---|---|
+| Portfolio card | "Invested ₹21,106" wrapped alone; buttons of three widths huddled right; ISO dates; ALL-CAPS tags | three equal stat columns; equal-width buttons across the row; "1 Dec 2026"; "Short" / "Held" pills |
+| Health | "−8 / 100" on a −100..100 score; jargon labels; no card round the score; Title Case headings | "scale −100 to 100"; one score card; plain names with band words; sentence case |
+| Ask AI table | "58/100 true", "beat · avg 50" (different from the stock screen); faint dividers | own Accuracy row in %; "others 50"; visible dividers |
+| Home | rows aligned; number, name, bar and score on clean columns | no change |
+| Stock | screenshot predates the balanced move tile (update 52f20766) | see first pass |
+
+Open: Health says 100% "Unknown" sector for the owner's holdings (data, not layout: sector missing for TASTYBITE and
+AYMSYNTEX); Ask AI's plain-text view and accessibility text still say "came true N in 100" (API wording).

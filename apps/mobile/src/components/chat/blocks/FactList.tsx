@@ -46,18 +46,19 @@ const vsOf = (v: any): Vs => (v && (v.side === 'better' || v.side === 'worse') &
 
 /**
  * The full scores card (owner 2026-12-23): a small table, periods across; rows for the move (▲/▼ size, how often it came true),
- * against most stocks and against the Nifty 50 (▲ N "beat" / ▼ N "lost" in 100, against the average stock) and the day's rank.
+ * against most stocks and against the Nifty 50 (▲ / ▼ N in 100, against the average stock) and the day's rank.
  * Every cell has an arrow and a word as well as a colour. With very large text the list view is used instead (nothing is cut).
  */
 function ProbGrid({ block, ctx, focus, rows }: { block: Block; ctx: BlockCtx; focus?: boolean; rows: any[] }) {
   const { styles: s, tokens } = ctx;
   const cols = rows.map((r) => ({ t: tileOf(r), raw: r?.tile ?? {} }));
   const total = cols.find((c) => c.t?.total != null)?.t?.total ?? null;
-  const cell = { flex: 1, alignItems: 'center' as const, paddingVertical: 6 };
+  // Owner 2026-12-24: same words as the stock screen (Accuracy %, others N) and one value per cell where possible.
+  const cell = { flex: 1, alignItems: 'center' as const, paddingVertical: 8 };
   const label = { width: 84, color: tokens.textSecondary, fontSize: 13, fontWeight: '600' as const };
   const small = { color: tokens.textSecondary, fontSize: 12, marginTop: 1 };
   const big = { fontSize: 16, fontWeight: '700' as const };
-  const divider = { borderTopWidth: 1, borderTopColor: tokens.dividerSubtle };
+  const divider = { borderTopWidth: 1, borderTopColor: tokens.dividerStrong };
   const vsCell = (v: Vs, key: string) => (
     <View key={key} style={cell}>
       {v ? (
@@ -66,7 +67,7 @@ function ProbGrid({ block, ctx, focus, rows }: { block: Block; ctx: BlockCtx; fo
             {`${v.side === 'better' ? '\u25b2' : '\u25bc'} ${v.n}`}
           </Text>
           {/* the arrow compares with the average stock; the word says what the number counts (46 "beat" can still be under half) */}
-          <Text style={small}>{`${v.side === 'better' ? 'beat' : 'lost'}${v.avg != null ? ` \u00b7 avg ${v.avg}` : ''}`}</Text>
+          {v.avg != null ? <Text style={small}>{`others ${v.avg}`}</Text> : null}
         </>
       ) : <Text style={[small, { fontSize: 14 }]}>{'\u2014'}</Text>}
     </View>
@@ -89,24 +90,33 @@ function ProbGrid({ block, ctx, focus, rows }: { block: Block; ctx: BlockCtx; fo
                 <Text style={[big, { color: c.t.dir === 'up' ? tokens.positive : tokens.negative }]} numberOfLines={1} adjustsFontSizeToFit>
                   {`${c.t.dir === 'up' ? '\u25b2' : '\u25bc'} ${c.t.move.replace(/^[+-]/, '')}`}
                 </Text>
-                {c.t.cameTrue != null ? <Text style={small}>{`${c.t.cameTrue}/100 true`}</Text> : null}
               </>
             ) : <Text style={[small, { fontSize: 14 }]}>{'\u2014'}</Text>}
           </View>
         ))}
       </View>
+      {cols.some((c) => c.t?.cameTrue != null) ? (
+        <View style={[{ flexDirection: 'row', alignItems: 'center' }, divider]}>
+          <Text style={label}>Accuracy</Text>
+          {cols.map((c, i) => (
+            <View key={`a${i}`} style={cell}>
+              <Text style={[big, { color: tokens.textPrimary, fontSize: 15 }]}>{c.t?.cameTrue != null ? `${c.t.cameTrue}%` : '\u2014'}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
       <View style={[{ flexDirection: 'row', alignItems: 'center' }, divider]}>
-        <Text style={label}>vs most stocks</Text>
+        <Text style={label}>Beat most stocks</Text>
         {cols.map((c, i) => vsCell(vsOf(c.raw.vs_most), `b${i}`))}
       </View>
       {hasNifty ? (
         <View style={[{ flexDirection: 'row', alignItems: 'center' }, divider]}>
-          <Text style={label}>vs Nifty 50</Text>
+          <Text style={label}>Beat the market</Text>
           {cols.map((c, i) => vsCell(vsOf(c.raw.vs_nifty), `n${i}`))}
         </View>
       ) : null}
       <View style={[{ flexDirection: 'row', alignItems: 'center' }, divider]}>
-        <Text style={label}>{total != null ? `Rank of ${total.toLocaleString('en-IN')}` : 'Rank'}</Text>
+        <Text style={label}>{total != null ? `Rank of ${total.toLocaleString('en-IN')} today` : 'Rank today'}</Text>
         {cols.map((c, i) => (
           <View key={`r${i}`} style={cell}>
             <Text style={[big, { color: tokens.textPrimary, fontSize: 15 }]}>{c.t?.rank != null ? `#${c.t.rank.toLocaleString('en-IN')}` : '\u2014'}</Text>

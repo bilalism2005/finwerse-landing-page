@@ -51,10 +51,13 @@ function describeArc(cx: number, cy: number, r: number, startAngle: number, endA
 
 const GAUGE_TRACK_PATH = describeArc(GAUGE_CX, GAUGE_CY, GAUGE_RADIUS, 180, 0);
 
+// Owner 2026-12-24: the app-wide band words.
+const BAND_WORD: Record<Band, string> = { green: 'Strong', amber: 'Okayish', red: 'Weak' };
+
 const EVIDENCE_ROWS: { key: 'technical_score' | 'safety_score' | 'sentiment_score'; label: string }[] = [
-  { key: 'technical_score', label: 'Technical' },
-  { key: 'safety_score', label: 'Safety' },
-  { key: 'sentiment_score', label: 'Sentiment' },
+  { key: 'technical_score', label: 'Price trend' },        // owner 2026-12-24: plain names, same as the stock screen
+  { key: 'safety_score', label: 'Company finances' },
+  { key: 'sentiment_score', label: 'News mood' },
 ];
 
 // Categorical sector-identity palette — exempt from the single-accent-color/theme-role
@@ -142,8 +145,8 @@ export default function HealthScreen() {
           </View>
         </View>
         <Text style={styles.holdingMeta}>
-          Weight: {(item.weight * 100).toFixed(1)}%  ·  Tech: {item.technical_score ?? 'Not available'}  ·  Safety:{' '}
-          {item.safety_score ?? 'Not available'}
+          {(item.weight * 100).toFixed(1)}% of portfolio  ·  Price trend {item.technical_score ?? '—'}  ·  Finances{' '}
+          {item.safety_score ?? '—'}
         </Text>
       </View>
     );
@@ -246,10 +249,12 @@ export default function HealthScreen() {
       {header}
       {timeframeControl}
 
+      {/* Layout pass 2026-12-24: the score, its two halves and its three parts sit in one card, like the stock screen */}
+      <View style={styles.scoreCard}>
       {/* Score hero — semi-circle gauge, arc fill proportional to (score + 100) / 2 */}
       <View style={styles.gaugeWrap}>
         <Svg width={GAUGE_WIDTH} height={GAUGE_HEIGHT}>
-          <Path d={GAUGE_TRACK_PATH} stroke={tokens.dividerSubtle} strokeWidth={GAUGE_STROKE} strokeLinecap="round" fill="none" />
+          <Path d={GAUGE_TRACK_PATH} stroke={tokens.secondarySurface} strokeWidth={GAUGE_STROKE} strokeLinecap="round" fill="none" />
           {gaugeFraction > 0 && <GaugeFill fraction={gaugeFraction} color={BAND_COLOR[overallBand]} />}
         </Svg>
         <View style={styles.gaugeNumeralOverlay}>
@@ -257,18 +262,18 @@ export default function HealthScreen() {
             <Text style={[styles.gaugeScore, { color: BAND_COLOR[overallBand] }]}>
               {Math.round(healthData.overall_score)}
             </Text>
-            <Text style={styles.gaugeScoreSuffix}> / 100</Text>
           </View>
         </View>
       </View>
+      <Text style={styles.gaugeScale}>scale −100 to 100</Text>
 
       <View style={styles.splitScoresRow}>
         <View style={styles.splitBox}>
-          <Text style={styles.splitLabel}>Green Score</Text>
+          <Text style={styles.splitLabel}>Helping</Text>
           <Text style={[styles.splitVal, { color: tokens.positive }]}>{Math.round(healthData.green_score)}</Text>
         </View>
         <View style={styles.splitBox}>
-          <Text style={styles.splitLabel}>Red Score</Text>
+          <Text style={styles.splitLabel}>Holding back</Text>
           <Text style={[styles.splitVal, { color: tokens.negative }]}>{Math.round(healthData.red_score)}</Text>
         </View>
       </View>
@@ -285,7 +290,7 @@ export default function HealthScreen() {
               <View style={styles.evidenceTopRow}>
                 <Text style={styles.evidenceLabel}>{row.label}</Text>
                 <Text style={[styles.evidenceValue, { color: na ? tokens.textSecondary : BAND_COLOR[band as Band] }]}>
-                  {na ? 'Not Available' : Math.round(value as number)}
+                  {na ? (row.key === 'sentiment_score' ? 'No recent news' : 'Not available') : `${BAND_WORD[band as Band]} ${Math.round(value as number)}`}
                 </Text>
               </View>
               {!na && (
@@ -300,6 +305,7 @@ export default function HealthScreen() {
           );
         })}
       </View>
+      </View>
 
       {/* Diversification */}
       <View style={styles.section}>
@@ -311,10 +317,10 @@ export default function HealthScreen() {
         </View>
 
         <View style={styles.chartBox}>
-          <Text style={styles.chartLabel}>Your Allocation (Actual)</Text>
+          <Text style={styles.chartLabel}>Your mix</Text>
           {renderHorizontalBar(healthData.sectors)}
 
-          <Text style={[styles.chartLabel, { marginTop: 16 }]}>Ideal Reference (10 equal sectors)</Text>
+          <Text style={[styles.chartLabel, { marginTop: 16 }]}>Even mix (10 sectors)</Text>
           {renderHorizontalBar(Array(10).fill({ weight: 0.1, sector: 'Ideal' }))}
         </View>
 
@@ -323,7 +329,7 @@ export default function HealthScreen() {
 
       {/* AI Bottleneck Report — restyle only, interaction logic unchanged */}
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>AI Bottleneck Report</Text>
+        <Text style={styles.sectionTitle}>What's holding it back</Text>
         <Pressable
           style={({ pressed }) => [styles.bottleneckBtn, pressed && styles.bottleneckBtnPressed]}
           onPress={() => {
@@ -338,7 +344,7 @@ export default function HealthScreen() {
 
       {/* Holdings Impact */}
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Holdings Impact ({timeframe})</Text>
+        <Text style={styles.sectionTitle}>Each holding's effect</Text>
         <View style={styles.holdingsCard}>
           {healthData.holdings.map((item, index) => renderHolding(item, index === healthData.holdings.length - 1))}
         </View>
@@ -470,6 +476,19 @@ function createStyles(tokens: ThemeTokens) {
       backgroundColor: tokens.elevatedSurface,
     },
 
+    scoreCard: {
+      backgroundColor: tokens.elevatedSurface,
+      borderRadius: 16,
+      padding: 16,
+      paddingBottom: 4,
+      marginBottom: 24,
+    },
+    gaugeScale: {
+      fontSize: 13,
+      color: tokens.textSecondary,
+      textAlign: 'center',
+      marginTop: 2,
+    },
     gaugeWrap: {
       width: GAUGE_WIDTH,
       height: GAUGE_HEIGHT,
@@ -520,14 +539,14 @@ function createStyles(tokens: ThemeTokens) {
     },
 
     evidenceSection: {
-      marginBottom: 24,
+      marginBottom: 8,
     },
     evidenceRow: {
       paddingVertical: 16,
     },
     rowDivider: {
       borderBottomWidth: 1,
-      borderBottomColor: tokens.dividerSubtle,
+      borderBottomColor: tokens.dividerStrong,   // inside the score card (2026-12-24)
     },
     evidenceTopRow: {
       flexDirection: 'row',
@@ -547,7 +566,7 @@ function createStyles(tokens: ThemeTokens) {
     evidenceBarTrack: {
       height: 3,
       borderRadius: 2,
-      backgroundColor: tokens.dividerSubtle,
+      backgroundColor: tokens.canvas,            // visible on the score card (2026-12-24)
       overflow: 'hidden',
       marginTop: 12,
     },

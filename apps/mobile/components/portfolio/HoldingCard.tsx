@@ -32,73 +32,61 @@ function HoldingCardImpl({ item, tokens, onSell, onEdit, onDelete }: HoldingCard
   const pnl = !isHeld && soldTotal !== null ? soldTotal - soldQty * item.avg_price : null;
   const pnlPct = !isHeld && pnl !== null && item.avg_price > 0 ? (pnl / (soldQty * item.avg_price)) * 100 : null;
 
+  // Layout pass 2026-12-24 (layout-review): three equal stat columns (label over value) instead of one wrapping line,
+  // plain dates, and action buttons of equal width across the whole row.
+  const stats: { label: string; value: string; color?: string }[] = isHeld
+    ? [
+        { label: 'Qty', value: formatCount(item.quantity) },
+        { label: 'Avg price', value: formatPrice(item.avg_price) },
+        { label: 'Invested', value: formatRupees(totalInvested) },
+      ]
+    : [
+        { label: 'Sold qty', value: formatCount(soldQty) },
+        { label: 'Sale price', value: item.sold_price != null ? formatPrice(item.sold_price) : '—' },
+        {
+          label: 'Profit / loss',
+          value: pnl !== null ? `${pnl >= 0 ? '+' : '−'}${formatRupees(Math.abs(pnl))}${pnlPct !== null ? ` (${pnlPct >= 0 ? '+' : '−'}${Math.abs(pnlPct).toFixed(1)}%)` : ''}` : '—',
+          color: pnl !== null ? (pnl >= 0 ? tokens.positive : tokens.negative) : undefined,
+        },
+      ];
+  const dates = `Bought ${plainDate(item.purchase_date) ?? 'date not set'}${!isHeld && item.sold_date ? ` · Sold ${plainDate(item.sold_date)}` : ''}`;
+
   return (
     <View style={styles.holdingCard}>
       <View style={styles.cardHeader}>
         <Text style={styles.ticker}>{item.stock_symbol}</Text>
-        <View style={[styles.statusPill, isHeld ? styles.statusPillHeld : styles.statusPillSold]}>
-          <Text style={[styles.statusPillText, isHeld ? styles.statusPillTextHeld : styles.statusPillTextSold]}>
-            {isHeld ? 'HELD' : 'SOLD'}
-          </Text>
-        </View>
-      </View>
-
-      {isHeld ? (
-        <View style={styles.metricsRow}>
-          <Text style={styles.metricsLine}>
-            <Text style={styles.metricLabelInline}>Qty </Text>
-            <Text style={styles.metricValueInline}>{formatCount(item.quantity)}</Text>
-            <Text style={styles.metricLabelInline}>  ·  Avg </Text>
-            <Text style={styles.metricValueInline}>{formatPrice(item.avg_price)}</Text>
-            <Text style={styles.metricLabelInline}>  ·  Invested </Text>
-            <Text style={styles.metricValueInline}>{formatRupees(totalInvested)}</Text>
-          </Text>
-        </View>
-      ) : (
-        <View style={styles.metricsRow}>
-          <Text style={styles.metricsLine}>
-            <Text style={styles.metricLabelInline}>Sold Qty </Text>
-            <Text style={styles.metricValueInline}>{formatCount(soldQty)}</Text>
-            <Text style={styles.metricLabelInline}>  ·  Price </Text>
-            <Text style={styles.metricValueInline}>
-              {item.sold_price != null ? formatPrice(item.sold_price) : '—'}
+        <View style={styles.headerTags}>
+          <View style={styles.periodTag}>
+            <Text style={styles.periodTagText}>
+              {item.intended_holding_period ? item.intended_holding_period[0].toUpperCase() + item.intended_holding_period.slice(1) : 'No period'}
             </Text>
-            <Text style={styles.metricLabelInline}>  ·  P&L </Text>
-            {pnl !== null ? (
-              <Text style={[styles.metricValueInline, { color: pnl >= 0 ? tokens.positive : tokens.negative }]}>
-                {pnl >= 0 ? '+' : ''}
-                {formatRupees(pnl)}{pnlPct !== null ? ` (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}%)` : ''}
-              </Text>
-            ) : (
-              <Text style={styles.metricValueInline}>—</Text>
-            )}
-          </Text>
-        </View>
-      )}
-
-      <View style={styles.cardMetaRow}>
-        <View style={styles.periodTag}>
-          <Text style={styles.periodTagText}>
-            {item.intended_holding_period ? item.intended_holding_period.toUpperCase() : 'PERIOD NOT SET'}
-          </Text>
+          </View>
+          <View style={[styles.statusPill, isHeld ? styles.statusPillHeld : styles.statusPillSold]}>
+            <Text style={[styles.statusPillText, isHeld ? styles.statusPillTextHeld : styles.statusPillTextSold]}>
+              {isHeld ? 'Held' : 'Sold'}
+            </Text>
+          </View>
         </View>
       </View>
 
-      <View style={styles.cardDivider} />
-
-      <View style={styles.dateRow}>
-        <Text style={styles.dateText}>
-          Bought: {item.purchase_date || 'date not set'}{!isHeld && item.sold_date ? ` • Sold: ${item.sold_date}` : ''}
-        </Text>
+      <View style={styles.statGrid}>
+        {stats.map((st) => (
+          <View key={st.label} style={styles.stat}>
+            <Text style={styles.statLabel}>{st.label}</Text>
+            <Text style={[styles.statValue, st.color ? { color: st.color } : null]}>{st.value}</Text>
+          </View>
+        ))}
       </View>
+
+      <Text style={styles.dateText}>{dates}</Text>
 
       <View style={styles.cardActions}>
         {isHeld && (
           <PressableScale
-            style={[styles.actionBtn, styles.sellBtn, mode === 'light' && { backgroundColor: sellBg, ...sellBorder, ...badgeInset(sellBorder, 16, 8) }]} pressedStyle={styles.actionBtnPressed}
+            style={[styles.actionBtn, styles.sellBtn, mode === 'light' && { backgroundColor: sellBg, ...sellBorder, ...badgeInset(sellBorder, 12, 8) }]} pressedStyle={styles.actionBtnPressed}
             onPress={() => onSell(item)}
           >
-            <Text style={styles.sellBtnText}>Mark as Sold</Text>
+            <Text style={styles.sellBtnText}>Mark as sold</Text>
           </PressableScale>
         )}
         <PressableScale
@@ -108,7 +96,7 @@ function HoldingCardImpl({ item, tokens, onSell, onEdit, onDelete }: HoldingCard
           <Text style={styles.actionBtnText}>Edit</Text>
         </PressableScale>
         <PressableScale
-          style={[styles.actionBtn, styles.deleteBtn, { backgroundColor: deleteBg, ...deleteBorder, ...badgeInset(deleteBorder, 16, 8) }]} pressedStyle={styles.actionBtnPressed}
+          style={[styles.actionBtn, styles.deleteBtn, { backgroundColor: deleteBg, ...deleteBorder, ...badgeInset(deleteBorder, 12, 8) }]} pressedStyle={styles.actionBtnPressed}
           onPress={() => onDelete(item.id, item.stock_symbol)}
         >
           <Text style={styles.deleteBtnText}>Delete</Text>
@@ -116,6 +104,14 @@ function HoldingCardImpl({ item, tokens, onSell, onEdit, onDelete }: HoldingCard
       </View>
     </View>
   );
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "2026-12-01" -> "1 Dec 2026"; anything else is shown as it is. */
+function plainDate(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}` : iso;
 }
 
 // Re-renders only when its own item/tokens/callback props change, instead of
@@ -144,7 +140,7 @@ function createStyles(tokens: ThemeTokens) {
     statusPill: {
       paddingHorizontal: 8,
       paddingVertical: 4,
-      borderRadius: 6,
+      borderRadius: 999,
     },
     statusPillHeld: {
       backgroundColor: withAlpha(tokens.accent, '26'),
@@ -153,7 +149,7 @@ function createStyles(tokens: ThemeTokens) {
       backgroundColor: tokens.secondarySurface,
     },
     statusPillText: {
-      fontSize: 11,
+      fontSize: 12,
       fontWeight: '700',
     },
     statusPillTextHeld: {
@@ -162,59 +158,61 @@ function createStyles(tokens: ThemeTokens) {
     statusPillTextSold: {
       color: tokens.textTertiary,
     },
-    metricsRow: {
-      marginBottom: 12,
-    },
-    metricsLine: {
-      fontSize: 15,
-      lineHeight: 20,
-    },
-    metricLabelInline: {
-      color: tokens.textSecondary,
-    },
-    metricValueInline: {
-      color: tokens.textPrimary,
-      fontWeight: '600',
-    },
-    cardMetaRow: {
+    headerTags: {
       flexDirection: 'row',
       alignItems: 'center',
+      gap: 8,
+    },
+    statGrid: {
+      flexDirection: 'row',
+      gap: 12,
+      marginBottom: 12,
+    },
+    stat: {
+      flex: 1,
+      gap: 4,
+    },
+    statLabel: {
+      fontSize: 12,
+      color: tokens.textSecondary,
+    },
+    statValue: {
+      fontSize: 15,
+      fontWeight: '600',
+      color: tokens.textPrimary,
+      fontVariant: ['tabular-nums'],
     },
     periodTag: {
       paddingHorizontal: 8,
-      paddingVertical: 3,
-      borderRadius: 6,
+      paddingVertical: 4,
+      borderRadius: 999,
       backgroundColor: tokens.secondarySurface,
     },
     periodTagText: {
-      fontSize: 10,
+      fontSize: 12,
       fontWeight: '600',
-      color: tokens.textTertiary,
-    },
-    cardDivider: {
-      borderTopWidth: 1,
-      borderTopColor: tokens.dividerSubtle,
-      marginTop: 12,
-    },
-    dateRow: {
-      paddingTop: 12,
+      color: tokens.textSecondary,
     },
     dateText: {
       fontSize: 12,
       color: tokens.textTertiary,
+      paddingTop: 12,
+      borderTopWidth: 1,
+      borderTopColor: tokens.dividerSubtle,
     },
     cardActions: {
       flexDirection: 'row',
-      justifyContent: 'flex-end',
-      gap: 12,
+      gap: 8,
       paddingTop: 12,
     },
     actionBtn: {
-      paddingHorizontal: 16,
+      flex: 1,
+      paddingHorizontal: 12,
       paddingVertical: 8,
       minHeight: 44, // >= 44pt touch target
+      alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: 8,
+      borderRadius: 12,
       backgroundColor: tokens.secondarySurface,
     },
     actionBtnPressed: {
