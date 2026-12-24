@@ -1,6 +1,6 @@
 """READ-ONLY: export parsed quarterly results (market data, no user data) to a local pickle."""
 import os, sys
-API = r"C:/finwerse/apps/api"
+API = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "apps", "api")
 sys.path.insert(0, API)
 from dotenv import load_dotenv
 load_dotenv(os.path.join(API, ".env"))
@@ -16,6 +16,6 @@ try:
 finally:
     db.close()
 df = pd.DataFrame(rows, columns=["symbol", "period_start", "period_end", "statement", "filed_at", "revenue", "total_income", "profit", "eps"])
-out = r"C:/Users/bilal/AppData/Local/Temp/claude/s/417058692333/scratchpad/fund/quarterly.pkl"
+out = r"./quarterly.pkl"
 df.to_pickle(out)
 print(len(df), df.symbol.nunique(), df.filed_at.min(), df.filed_at.max())

@@ -4,7 +4,7 @@ the out-of-sample ranking better? Same cases, same walk-forward, same model sett
 A result counts from the trading day AFTER it was filed (filed_at, IST), so a model only uses what was public.
     python study.py <cases.pkl> <quarterly.pkl> <out.json> [labels] [horizons]"""
 import json, os, sys, time
-API = r"C:/finwerse/apps/api"
+API = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "apps", "api")
 sys.path.insert(0, API)
 import numpy as np
 import pandas as pd
