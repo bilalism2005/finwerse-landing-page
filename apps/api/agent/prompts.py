@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Sequence
 from .schema import INTENTS
 
 ROUTER_SYSTEM = """You classify one message sent to Finwerse Ask AI, an assistant for the Indian equity cash market.
-Return one JSON object with exactly these keys: intents (array of strings), stock_mentions (array of strings), uses_my_stock (boolean), uses_that_stock (boolean), horizon_words (array of strings), topic (string), answers_pending (boolean), wants_stock_ideas (boolean), asks_forecast (boolean), criteria_request ("none" or "attribute_filter"), criteria_text (string), trade_statement ("none", "past_sale" or "past_purchase"), refers_to_own_trade (boolean), asks_to_act (boolean).
+Return one JSON object with exactly these keys: intents (array of strings), stock_mentions (array of strings), uses_my_stock (boolean), uses_that_stock (boolean), horizon_words (array of strings), periods (array of strings), topic (string), answers_pending (boolean), wants_stock_ideas (boolean), asks_forecast (boolean), criteria_request ("none" or "attribute_filter"), criteria_text (string), trade_statement ("none", "past_sale" or "past_purchase"), refers_to_own_trade (boolean), asks_to_act (boolean).
 
 intents (choose one or more):
 - stock_overview: tell me about a stock, how is a stock doing
@@ -36,6 +36,7 @@ stock_mentions: the company names or tickers the user wrote, exactly as written.
 uses_my_stock: true when the user says "my stock", "my share" or similar without naming it.
 uses_that_stock: true when the user points back to a stock from earlier ("that one", "it").
 horizon_words: the phrases that state a holding period ("3 months", "long term", "tomorrow"); when not in English write it in English with its number ("2 hafte" becomes "2 weeks").
+periods: which of the three holding periods the answer should cover: any of "short" (7 to 30 days, the app says "2 weeks"), "medium" (1 to 4 months, "1.5 months") and "long" (4 to 12 months, "6 months"). Decide it like a person reading the whole conversation, not from single words. A period the user states now counts ("for 6 months" is long; "all 3 periods", "all timeframes", "every period" is all three). A period from earlier counts ONLY when this message keeps going with the same question and states no period of its own: about the same stock ("and its chances?", "why?"), or the same question asked about another stock in a short follow-up ("and Infosys?", "compare with TCS"). A new question, or a general question ("tell me about X", "X?", just a company name on its own) with no period stated gets an empty list: the answer then covers all three. When the user asks for more periods than before, list every period they now want. Examples when the period in use is Long: "and Infosys?" -> ["long"]; "why is it weak?" -> ["long"]; "what about the fall side?" -> ["long"]; "for 2 weeks?" -> ["short"]; "all 3 periods" -> ["short", "medium", "long"]; "Tell me about HAL" -> []; "HAL" -> []; "Tasty bites" -> []. Under 7 days or over 12 months: put the words in horizon_words and leave periods empty.
 topic: for education, the term asked about; otherwise an empty string.
 answers_pending: true only when a question is open (shown below) and this message answers it.
 wants_stock_ideas: true when the user asks for stock suggestions, picks, ideas, a shortlist or the best stocks and has not named one company, whatever the wording or language and whether or not a holding period is given. Examples: "give me a stock for a short term trade", "any good company for 6 months?", "what should I look at today", "mujhe 2 hafte ke liye koi achha share batao", "agle 6 mahine ke liye best stocks dikhao", "which shares look strong right now", "I have some money to put to work for a month, what are my options", "any hidden gems for long term? small caps preferably". False when the user names a company, asks about their own holdings or trades, asks what a term means, asks about the market as a whole, or when criteria_request is "attribute_filter" (the whole request is a property of the company: then wants_stock_ideas is false).
@@ -56,6 +57,7 @@ ROUTER_SCHEMA: Dict[str, Any] = {
         "uses_my_stock": {"type": "boolean"},
         "uses_that_stock": {"type": "boolean"},
         "horizon_words": {"type": "array", "items": {"type": "string"}},
+        "periods": {"type": "array", "items": {"type": "string", "enum": ["short", "medium", "long"]}},
         "topic": {"type": "string"},
         "answers_pending": {"type": "boolean"},
         "wants_stock_ideas": {"type": "boolean"},
@@ -67,7 +69,7 @@ ROUTER_SCHEMA: Dict[str, Any] = {
         "asks_to_act": {"type": "boolean"},
         "wants": {"type": "array", "items": {"type": "string", "enum": ["price", "scores", "card", "parts", "news", "fundamentals"]}},
     },
-    "required": ["intents", "stock_mentions", "uses_my_stock", "uses_that_stock", "horizon_words", "topic", "answers_pending",
+    "required": ["intents", "stock_mentions", "uses_my_stock", "uses_that_stock", "horizon_words", "periods", "topic", "answers_pending",
                  "wants_stock_ideas", "asks_forecast", "criteria_request", "criteria_text", "trade_statement", "refers_to_own_trade", "asks_to_act", "wants"],
     "additionalProperties": False,
 }
@@ -207,7 +209,7 @@ POINTS:
 - a short point
 
 Rules:
-1. ANSWER answers the user's question with the data that is closest to what they need to decide. If they ask whether to act on a stock, answer with how it did before in times like now, for example: "In times like now, Tata Motors went up [move_medium] or more within 1.5 months. This reading was right [accuracy_medium] of the time before." Lead with the period given, unless the user named another one.
+1. ANSWER answers the user's question with the data that is closest to what they need to decide. If they ask whether to act on a stock, answer with how it did before in times like now, for example: "In times like now, Tata Motors went up [move_medium] or more within 1.5 months. This reading was right [accuracy_medium] of the time before." If a PERIOD TO LEAD WITH is given, lead with it. If the user named no period, give the short general picture over the periods in the SLOTS (for example how it did within 2 weeks, 1.5 months and 6 months), most useful first; never pick one period and leave the others out without saying why. The general picture is still one or two short sentences: say what the periods have in common, or which one stands out; the cards show every number, so do not list them all. Example: "In times like now, Infosys went up within 2 weeks and 6 months, but down within 1.5 months. The 6-month reading was right most often." Keep every sentence under 20 words.
 2. POINTS: two to four points, most useful first. Each point is the number and then what it means for THIS question, in simple words, as one or two short sentences with a capital letter and a full stop, at most 20 words. Example: "It beat most stocks [most_medium] times out of 100. That is more often than other stocks." Use the comparison words from the SLOTS list; do not repeat the ANSWER.
 3. Never write a digit or a number in words, except the period names 2 weeks, 1.5 months and 6 months and the words "out of 100". Use only the slots listed. Never invent a slot.
 4. Describe; never advise. Never tell the user what to do with a stock, never forecast, and never use words that give trading instructions or tell someone to put money in or keep money out, not even to decline. The system adds those lines itself.

@@ -24,6 +24,7 @@ class RouterResult:
     uses_my_stock: bool = False
     uses_that_stock: bool = False
     horizon_words: List[str] = field(default_factory=list)
+    periods: List[str] = field(default_factory=list)   # the periods the answer should cover, judged by the model from the whole conversation
     topic: str = ""
     answers_pending: bool = False
     trade_statement: str = "none"   # D8: none | past_sale | past_purchase; set by the model reading the message, keyword fallback only when it is down
@@ -242,6 +243,8 @@ def normalise_router_data(data: Dict[str, Any]) -> Dict[str, Any]:
         "intents": _clean_intents(data.get("intents")), "stock_mentions": _strs_capped(data.get("stock_mentions"), MAX_MENTIONS, MAX_MENTION_CHARS),
         "uses_my_stock": _bool(data.get("uses_my_stock")), "uses_that_stock": _bool(data.get("uses_that_stock")),
         "horizon_words": _strs_capped(data.get("horizon_words"), MAX_HORIZON_WORDS, MAX_MENTION_CHARS),
+        "periods": sorted({x for x in data.get("periods") or [] if x in ("short", "medium", "long")}, key=("short", "medium", "long").index)
+                   if isinstance(data.get("periods"), list) else [],
         "topic": data["topic"][:MAX_TOPIC_CHARS] if isinstance(data.get("topic"), str) else "",
         "asks_to_act": _bool(data.get("asks_to_act")),
         "answers_pending": _bool(data.get("answers_pending")), "wants_stock_ideas": _bool(data.get("wants_stock_ideas")),
@@ -280,7 +283,8 @@ async def route(models: ModelChain, message: str, window: Sequence[Dict[str, str
         ctx_parts.append(f"Stock in focus (the last stock discussed): {focus}. A message that names no company but asks about a stock's "
                          "scores, rises or falls, chances, price, news, chart or indicators is about this stock: set uses_that_stock to true "
                          "and the matching intent (stock_overview when unsure). A follow-up that names none of the stock, period or side "
-                         "continues them; anything the user names now replaces the earlier one.")
+                         "continues them; anything the user names now replaces the earlier one. The period in use is a hint for `periods`, never a "
+                         "default: a new stock or a general question without a stated period gets an empty `periods`.")
     system = prompts.ROUTER_SYSTEM + ("\n\n" + "\n".join(ctx_parts) if ctx_parts else "")
     msgs = [{"role": m["role"], "content": m["text"]} for m in window[-config.ROUTER_WINDOW_MESSAGES:] if m.get("text")]
     msgs.append({"role": "user", "content": message})
@@ -312,7 +316,7 @@ async def route(models: ModelChain, message: str, window: Sequence[Dict[str, str
     _count("model")
     res = RouterResult(
         intents=data["intents"], stock_mentions=data["stock_mentions"], uses_my_stock=data["uses_my_stock"], uses_that_stock=data["uses_that_stock"],
-        horizon_words=data["horizon_words"], topic=data["topic"], answers_pending=data["answers_pending"], trade_statement=data["trade_statement"],
+        horizon_words=data["horizon_words"], periods=data["periods"], topic=data["topic"], answers_pending=data["answers_pending"], trade_statement=data["trade_statement"],
         wants_stock_ideas=data["wants_stock_ideas"], asks_forecast=data["asks_forecast"], criteria_request=data["criteria_request"],
         criteria_text=data["criteria_text"], refers_to_own_trade=data["refers_to_own_trade"], asks_to_act=data["asks_to_act"],
         wants=data["wants"], source="model", model=chain.response.model, tokens_in=chain.response.tokens_in, tokens_out=chain.response.tokens_out)

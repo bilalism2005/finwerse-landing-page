@@ -131,3 +131,4 @@ TRADE_REVIEW_MAX_TRADES = 5              # several closed trades and none named:
 
 # Owner 2026-12-24: the writer model words a stock answer (answer first, cards, points; agent/lead.py). "0" = the code-built words only.
 CHAT_LEAD_WRITER = _env("CHAT_LEAD_WRITER", "1") not in ("0", "false", "off", "")
+LEAD_WRITER_RETRIES = int(os.environ.get("CHAT_LEAD_WRITER_RETRIES", "1"))   # one more try with the check reasons before the code-built text

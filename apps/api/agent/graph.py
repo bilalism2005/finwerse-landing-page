@@ -370,7 +370,14 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         # whole message adds a stock only when it is an exact ticker/name/alias hit while the model is up, and never from an ordinary word.
         mentions: List[Mention] = []
         unresolved: List[str] = []
-        for phrase in rr.stock_mentions:
+        _norm = lambda x: re.sub(r"[^a-z0-9]", "", (x or "").lower())  # noqa: E731
+        earlier = _norm(" ".join(m_.get("text") or "" for m_ in ctx.get("messages", [])))
+        for phrase in list(rr.stock_mentions):
+            # The model must name only what the user wrote NOW ("All 3 periods" came back naming the stock of the earlier message): a phrase
+            # found only in the earlier messages is dropped, and the stock in focus answers as for any message that names no stock.
+            if _norm(phrase) and _norm(phrase) not in _norm(message) and _norm(phrase) in earlier:
+                rr.stock_mentions.remove(phrase)
+                continue
             m = resolver.resolve_phrase(phrase)
             if m.kind != "none":
                 mentions.append(m)
@@ -460,12 +467,21 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 if any(m.chosen.symbol in owned for m in clear_m):
                     intents = ["trade_review"]
         horizon = router_mod.parse_horizon(message, rr.horizon_words)
-        # Conversation state: a follow-up, or a message that names no new stock, keeps the period and side in use unless it names its own.
         carry = bool(mem) and (follow or not solid)
         carried_period = None
-        if horizon is None and carry and mem.get("period") in ("short", "medium", "long") and not ({"ranked_list"} & set(intents)):
-            horizon = router_mod.Horizon([mem["period"]], "user_words")
-            carried_period = mem["period"]
+        if rr.source == "model":
+            # Owner 2026-12-24 ("Tasty bites" after a 1.5-month question got 1.5 months only; "All 3 periods" got it again): WHICH periods
+            # the answer covers is judged by the router model from the whole conversation (its `periods`). Code keeps only what the user's
+            # own words fix: a span typed now ("for 6 months") and the under-7-days / over-12-months rules. No period = all three.
+            if rr.periods and not (horizon and (horizon.explicit_span or horizon.under_7_days)):
+                horizon = router_mod.Horizon(list(rr.periods), "user_words", beyond_12_months=bool(horizon and horizon.beyond_12_months))
+                if mem.get("period") in rr.periods and router_mod.parse_horizon(message, rr.horizon_words) is None:
+                    carried_period = mem.get("period")
+        elif horizon is None and carry and mem.get("period") in ("short", "medium", "long") and not ({"ranked_list"} & set(intents)):
+            # router model down (keyword fallback): a short follow-up that names no new stock keeps the period in use
+            if not solid:
+                horizon = router_mod.Horizon([mem["period"]], "user_words")
+                carried_period = mem["period"]
         # Rule 10g (F5): a whether-to-act question gets the fixed line in code, about a stock or not. The signal is structural: the model's own
         # `asks_to_act` or its decision_question label, with the keyword decision rule as the safety net when the model labelled it otherwise or nothing.
         act_signal = rr.asks_to_act or "decision_question" in rr.intents or "decision_question" in router_mod.keyword_route(message).intents
@@ -1383,16 +1399,23 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         ctx, periods_asked = _summary_inputs(state, resolver)
         sym, name = stocks[0]["symbol"], resolver.display(stocks[0]["symbol"]) if hasattr(resolver, "display") else stocks[0]["name"]
         name = stocks[0].get("name") or name
-        slots = lead_mod.slots_for(ctx, sym)
-        period = lead_mod.pick_period(periods_asked, slots)
-        if not period:
+        asked = list(dict.fromkeys(periods_asked))
+        # two or more periods asked ("all 3 periods") = the general picture over those; one = lead with it; none = over all three
+        slots = lead_mod.slots_for(ctx, sym, asked if len(asked) >= 2 else lead_mod.PERIODS)
+        period = lead_mod.pick_period(asked if len(asked) == 1 else [], slots)
+        if not period and not lead_mod.general_periods(slots):
             return None
         bands = {}
         for p in lead_mod.PERIODS:
             c = blocks_mod._score_cell(blocks_mod._score_fact(ctx, "overall", p, sym))
             if c.get("score") is not None and c.get("band"):
                 bands[blocks_mod.PERIOD_NAME[p]] = {"Red": "weak", "Amber": "okayish", "Green": "strong"}.get(c["band"], "")
-        band_word = bands.get(blocks_mod.PERIOD_NAME[period])
+        if period:
+            band_word = bands.get(blocks_mod.PERIOD_NAME[period])
+        else:       # no period named: one word when the three agree, else each period's word
+            words = [bands.get(blocks_mod.PERIOD_NAME[p]) for p in lead_mod.PERIODS if bands.get(blocks_mod.PERIOD_NAME[p])]
+            band_word = (f"{words[0]} for all three periods" if len(words) == 3 and len(set(words)) == 1 else
+                         ", ".join(f"{w} for {lead_mod.DURATION[p]}" for p, w in zip(lead_mod.PERIODS, [bands.get(blocks_mod.PERIOD_NAME[p]) for p in lead_mod.PERIODS]) if w)) or None
         flags = state.get("flags", {})
         decision = state.get("workflow") in ("stock_decision", "my_stock") or bool(flags.get("asks_to_act"))
         answer = points = None
@@ -1407,23 +1430,31 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             req = LLMRequest(role="writer", system=prompts.LEAD_SYSTEM, messages=msgs, max_tokens=config.WRITER_MAX_TOKENS_SUMMARY,
                              reasoning_effort=config.WRITER_REASONING_EFFORT, timeout_s=config.WRITER_MODEL_TIMEOUT_SECONDS,
                              meta={"lead": True, "view": view, "question": state["message"], "workflow": state.get("workflow")})
-            try:
-                res = await deps.models.complex_writer.complete(req, start=0)
+            names = _protected_names(state, resolver) + [s_["symbol"] for s_ in stocks]
+            # Generate, check, and on a refusal ONE more try with the reasons in plain words (owner 2026-12-24: the writer decides the words;
+            # the code-built text is the last resort, not the usual answer). The checks are the same on both tries.
+            for attempt in range(1 + config.LEAD_WRITER_RETRIES):
+                try:
+                    res = await deps.models.complex_writer.complete(req, start=0)
+                except ModelError as e:
+                    models_used.append({"role": "writer", "model": None, "outcome": "all_failed"})
+                    reasons = [f"model:{getattr(e, 'reason', 'error')}"]
+                    break
                 budget["tokens_in"] = budget.get("tokens_in", 0) + res.response.tokens_in
                 budget["tokens_out"] = budget.get("tokens_out", 0) + res.response.tokens_out
-                models_used.append({"role": "writer", "model": res.response.model, "attempts": res.attempts})
+                models_used.append({"role": "writer", "model": res.response.model, "attempts": res.attempts, "try": attempt + 1})
                 parsed = lead_mod.parse_writer(res.response.text)
-                names = _protected_names(state, resolver) + [s_["symbol"] for s_ in stocks]
-                reasons = lead_mod.check(parsed[0], parsed[1], slots, names, state["message"], name, period) if parsed else ["shape"]
+                reasons = lead_mod.check(parsed[0], parsed[1], slots, names, state["message"], name, period, ticker=sym) if parsed else ["shape"]
                 if not reasons:
                     answer = lead_mod.fill(parsed[0], slots)
                     points = [lead_mod.fill(x, slots) for x in parsed[1]]
-                else:
-                    logger.warning("lead writer text rejected: %s", reasons[:4])
-                    logger.debug("lead writer rejected text: %s", (res.response.text or "")[:400])
-            except ModelError as e:
-                models_used.append({"role": "writer", "model": None, "outcome": "all_failed"})
-                reasons = [f"model:{getattr(e, 'reason', 'error')}"]
+                    break
+                logger.warning("lead writer text rejected (try %d): %s", attempt + 1, reasons[:4])
+                logger.debug("lead writer rejected text: %s", (res.response.text or "")[:400])
+                msgs = _alternate(msgs + [{"role": "assistant", "content": res.response.text or ""},
+                                          {"role": "user", "content": lead_mod.retry_note(reasons, name, period)}])
+                req = LLMRequest(role=req.role, system=req.system, messages=msgs, max_tokens=req.max_tokens, reasoning_effort=req.reasoning_effort,
+                                 timeout_s=req.timeout_s, meta={**(req.meta or {}), "retry": attempt + 1})
         if answer is None:
             answer = lead_mod.code_answer(name, slots, period)
             points = lead_mod.code_points(slots, period, band_word)
@@ -1900,7 +1931,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             # Owner 2026-12-24 (answer first): the name may sit anywhere in the first paragraph ("In times like now, Aditya Birla Capital went up").
             first_para = text.lstrip().split("\n\n")[0]
             short_nm = re.sub(r"\s+(?:limited|ltd\.?)$", "", s.get("name") or "", flags=re.IGNORECASE)
-            obvious = bool(typed) and typed in shown and (text.lstrip().startswith(s["name"]) or (short_nm and short_nm in first_para))
+            # the typed words are visibly the name: each word (a plural "s" aside: "Tasty bites") is part of it
+            words = re.findall(r"[a-z0-9]+", (s.get("phrase") or "").lower())
+            visible = bool(typed) and (typed in shown or all(w in shown or w.rstrip("s") in shown for w in words))
+            obvious = visible and (text.lstrip().startswith(s["name"]) or (short_nm and short_nm in first_para))
             if s.get("assumed") and not obvious:
                 leading.append(f"Assuming you mean {s['name']}.")
         if flags.get("guarantee") and not skip_guarantee and state.get("route_kind") == "stock":

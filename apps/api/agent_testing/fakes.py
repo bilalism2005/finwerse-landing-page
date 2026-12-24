@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import random
 import threading
 import time
@@ -440,9 +441,19 @@ def keyword_router_json(req: LLMRequest) -> str:
     global _FAKE_NAMER
     if _FAKE_NAMER is None:
         _FAKE_NAMER = EntityResolver(index_from_rows(SYMBOL_ROWS, PRIORITIES))
-    named = [m.phrase for m in _FAKE_NAMER.scan_message(req.meta.get("message", ""))]
+    msg = req.meta.get("message", "")
+    named = [m.phrase for m in _FAKE_NAMER.scan_message(msg)]
+    # periods, as a model reading the conversation would judge them: the period typed now; else the period in use (from the focus line)
+    # only for a follow-up that continues the same question ("for 6 months?" then "and Infosys?"); never for a new or general question.
+    from agent import router as _router
+    hz = _router.parse_horizon(msg, [])
+    periods = list(hz.buckets) if hz else []
+    in_use = re.search(r"period in use (Short|Medium|Long)", req.system or "")
+    continues = _router.follow_up_form(msg) and (not named or re.match(r"\s*(?:and|compare|what about|vs)\b", msg, re.I))
+    if not periods and in_use and continues:
+        periods = [in_use.group(1).lower()]
     return json.dumps({"intents": kw["intents"], "stock_mentions": named, "uses_my_stock": kw["uses_my_stock"], "uses_that_stock": kw["uses_that_stock"],
-                       "horizon_words": [], "topic": kw["topic"], "answers_pending": False,
+                       "horizon_words": [], "periods": periods, "topic": kw["topic"], "answers_pending": False,
                        "wants_stock_ideas": "ranked_list" in kw["intents"], "asks_forecast": False, "criteria_request": "none", "criteria_text": ""})
 
 

@@ -61,9 +61,9 @@ check("check: a digit of its own is refused", "prose" in L.check("It went up 5% 
 check("check: a number word is refused", "prose" in L.check("It rose sixty times.", ["x"], slots, [], ""))
 check("check: advice wording is refused", "wording" in L.check("You should buy it now.", ["x"], slots, [], ""))
 check("check: no points is refused", "no_points" in L.check("It went up [move_medium].", [], slots, [], ""))
-check("check: 'similar 1.5\u2011month periods' (a special hyphen) and 'the Nifty 50' are plain words", L.check("It went up [move_medium].", ["It beat the Nifty 50 [nifty_medium] out of 100 in similar 1.5\u2011month periods."], {**slots, "nifty_medium": L.Slot("49", "x")}, [], "") == [])
+check("check: 'similar 1.5\u2011month periods' (a special hyphen) and 'the Nifty 50' are plain words", L.check("It went up [move_medium] within 1.5 months.", ["It beat the Nifty 50 [nifty_medium] out of 100 in similar 1.5\u2011month periods."], {**slots, "nifty_medium": L.Slot("49", "x")}, [], "") == [])
 check("check: the answer must name the resolved company (not an old name)", "stock_name" in L.check("In times like now, Zomato went up [move_medium].", ["x"], slots, [], "", "Eternal Limited")
-      and L.check("In times like now, Eternal went up [move_medium].", ["x"], slots, [], "", "Eternal Limited") == [])
+      and L.check("In times like now, Eternal went up [move_medium] within 1.5 months.", ["x"], slots, [], "", "Eternal Limited") == [])
 check("check: 'matched the market' misstates a count and is refused", "count_verb" in L.check("It went up [move_medium].", ["It matched the market [move_medium] out of 100."], slots, [], ""))
 check("check: an answer with a number must say over how long", "no_period" in L.check("It went up [move_medium].", ["x"], slots, [], "", "", "medium")
       and "no_period" not in L.check("It went up [move_medium] within 1.5 months.", ["x"], slots, [], "", "", "medium"))
@@ -102,14 +102,96 @@ for label, bad in (("its own digit", "ANSWER: Reliance went up 12% before.\nPOIN
 # ---- writer off: code-built
 a3, _, _ = make_agent()
 e3 = turn(a3, "Tell me about Reliance", "l3")
-check("writer off: the code-built answer leads with the 1.5-month move and its accuracy",
-      part(e3, "summary").startswith("In times like now, Reliance Industries Limited went up") and "1.5 months" in part(e3, "summary") and "% of the time before" in part(e3, "summary"))
+check("writer off, no period named: the code-built answer gives the general picture over 2 weeks, 1.5 months and 6 months",
+      part(e3, "summary").startswith("In times like now, Reliance Industries Limited went") and all(d in part(e3, "summary") for d in ("2 weeks", "1.5 months", "6 months")))
+check("writer off, no period named: the points give each period's accuracy",
+      all(f"For {d}, this reading was right" in part(e3, "meaning") for d in ("2 weeks", "1.5 months", "6 months")))
+e3b = turn(make_agent()[0], "is reliance good for 1.5 months", "l3b")
+check("writer off, one period named: the answer leads with that move and its accuracy",
+      "1.5 months" in part(e3b, "summary") and "% of the time before" in part(e3b, "summary") and "6 months" not in part(e3b, "summary"))
 check("writer off: two to four points, no 'others' or 'average stock' anywhere", 2 <= part(e3, "meaning").count("\n- ") + 1 <= 4 and "others" not in part(e3, "meaning")
       and "average stock" not in part(e3, "meaning"))
 e4 = turn(make_agent()[0], "is reliance good for 6 months", "l4")
 check("a stated period leads: 6 months", "6 months" in part(e4, "summary") and "1.5 months" not in part(e4, "summary"))
 e5 = turn(make_agent()[0], "Tell me about New Co", "l5")
 check("a stock with no scores card keeps the older summary (no 'times like now' claim)", "times like now" not in part(e5, "summary"))
+
+# ---- owner 2026-12-24: the period of an earlier question is not assumed for a new stock; "all 3 periods" gets all three
+import json as _json  # noqa: E402
+
+
+def _router(periods_for):
+    def fn(req):
+        msg = req.meta["message"]
+        kw = req.meta["keyword"]
+        named = {"is tcs good for 1.5 months": ["tcs"], "Reliance": ["Reliance"]}.get(msg, [])
+        return _json.dumps({"intents": ["stock_overview"], "stock_mentions": named, "uses_my_stock": False, "uses_that_stock": not named,
+                            "horizon_words": [], "periods": periods_for[msg], "topic": "", "answers_pending": False, "wants_stock_ideas": False,
+                            "asks_forecast": False, "criteria_request": "none", "criteria_text": "", "wants": []})
+    return fn
+
+
+_pf = {"is tcs good for 1.5 months": ["medium"], "Reliance": [], "All 3 periods": ["short", "medium", "long"]}
+aP, dpP, _ = make_agent(router_models=[ScriptedModel("fake-router", _router(_pf))])
+
+
+def _turn_t(msg, cid):
+    evs = run(collect(aP, user_id="u_none", message=msg, thread_id="pp", client_message_id=cid, blocks_v=1))
+    rec = dpP.records[-1] if hasattr(dpP, "records") else None
+    return evs, rec
+
+
+ep1, _ = _turn_t("is tcs good for 1.5 months", "pp1")
+ep2, _ = _turn_t("Reliance", "pp2")
+check("a new stock after a 1.5-month question (model: no period): the general picture over all three periods, not 1.5 months only",
+      all(d in part(ep2, "summary") for d in ("2 weeks", "1.5 months", "6 months")) and "Reliance" in part(ep2, "summary"))
+ep3, _ = _turn_t("All 3 periods", "pp3")
+check("'All 3 periods' (model: all three): the answer covers all three periods",
+      all(d in part(ep3, "summary") for d in ("2 weeks", "1.5 months", "6 months")))
+
+check("check: a period jammed straight after a number ('52 1.5 months out of 100') is refused",
+      "period_misplaced" in L.check("It went up [move_medium] or more within 1.5 months.", ["It beat most stocks [most_medium] 1.5 months out of 100."],
+                                    {**slots, "most_medium": L.Slot("52", "x")}, [], ""))
+
+_sl3 = {"most_short": L.Slot("51", "x"), "most_long": L.Slot("57", "x"), "move_long": L.Slot("16%", "UP")}
+check("check: an answer over several periods needs the period in each point with a number",
+      "point_no_period" in L.check("It went up [move_long] or more within 6 months.", ["It beat most stocks [most_short] times out of 100.", "It beat most stocks [most_long] times out of 100."], _sl3, [], "")
+      and "point_no_period" not in L.check("It went up [move_long] or more within 6 months.", ["Within 2 weeks, it beat most stocks [most_short] times out of 100.", "Within 6 months, it beat most stocks [most_long] times out of 100."], _sl3, [], ""))
+
+# ---- owner 2026-12-24: a refused text gets ONE more try with the reasons, before the code-built text
+_texts = ["ANSWER: In times like now, Reliance went up [move_medium] or more.\nPOINTS:\n- It beat most stocks [most_medium] times out of 100.",
+          "ANSWER: In times like now, Reliance went up [move_medium] or more within 1.5 months.\nPOINTS:\n- It beat most stocks [most_medium] times out of 100."]
+_seenR = []
+
+
+def _retry_fn(req):
+    _seenR.append(req)
+    return _texts[min(len(_seenR), 2) - 1]
+
+
+aR, _, _ = make_agent(writer_chain=[ScriptedModel("fake-lead", _retry_fn)], lead_writer=True)
+eR = turn(aR, "is reliance good for 1.5 months", "lr1")
+check("a refused text (no period) gets one more try with the reason in plain words, and the fixed text is shown",
+      len(_seenR) == 2 and "say over how long" in _seenR[1].messages[-1]["content"] and "went up" in part(eR, "summary")
+      and part(eR, "meaning").startswith("- It beat most stocks"))
+
+# ---- a stock name the router model copied from an EARLIER message is not a stock named now
+_pc = {"is tcs good for 1.5 months": (["tcs"], ["medium"]), "All 3 periods": (["tcs"], ["short", "medium", "long"])}
+
+
+def _copy_router(req):
+    msg = req.meta["message"]
+    named, periods = _pc[msg]
+    return _json.dumps({"intents": ["stock_overview"], "stock_mentions": named, "uses_my_stock": False, "uses_that_stock": False,
+                        "horizon_words": [], "periods": periods, "topic": "", "answers_pending": False, "wants_stock_ideas": False,
+                        "asks_forecast": False, "criteria_request": "none", "criteria_text": "", "wants": []})
+
+
+aC, _, _ = make_agent(router_models=[ScriptedModel("fake-router", _copy_router)])
+run(collect(aC, user_id="u_none", message="is tcs good for 1.5 months", thread_id="cp", client_message_id="cp1", blocks_v=1))
+eC = run(collect(aC, user_id="u_none", message="All 3 periods", thread_id="cp", client_message_id="cp2", blocks_v=1))
+check("'All 3 periods' with the earlier stock copied by the model: still that stock (from focus), no 'Assuming you mean' line",
+      "Tata Consultancy" in part(eC, "summary") and "Assuming you mean" not in part(eC, "summary"))
 
 print(f"\n{len(failures)} failed" if failures else "\nALL CHECKS PASSED")
 sys.exit(1 if failures else 0)

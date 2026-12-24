@@ -33,6 +33,7 @@ PERIODS = ("short", "medium", "long")
 SLOT_RE = re.compile(r"\[([a-z_]+)\]")
 POINTS_MAX = 4
 ANSWER_MAX_WORDS = 45
+ANSWER_MAX_WORDS_GENERAL = 60    # no period named: the answer may cover the three periods
 POINT_MAX_WORDS = 22
 SENTENCE_MAX = 22          # a slot fills to one token, so a sentence of the writer is counted with slots as words
 
@@ -87,23 +88,59 @@ def slots_for(ctx: BlockContext, symbol: str, periods: Sequence[str] = PERIODS) 
                 out[f"{key}_{p}"] = Slot(_n(n), f"times out of 100 it {verb} {what} within {dur}" + (f"; that is {cmp}" if cmp else ""))
         rank, total = ctx.ix.get("probability", f"rank_{p}", symbol), ctx.ix.get("probability", f"rank_total_{p}", symbol)
         if rank is not None and total is not None and is_num(rank.get("value")) and is_num(total.get("value")):
+            share = float(rank["value"]) / max(float(total["value"]), 1.0)
+            where = ("in the top tenth" if share <= 0.1 else "in the top quarter" if share <= 0.25 else "in the top half" if share <= 0.5
+                     else "in the bottom half" if share <= 0.75 else "in the bottom quarter")
             out[f"rank_{p}"] = Slot(f"#{int(round(float(rank['value']))):,} of {int(round(float(total['value']))):,}",
-                                    f"its place among all stocks today for {dur} (1 is the best)")
+                                    f"its place among all stocks today for {dur} (1 is the best); that is {where} of the list")
+    _mark_largest(out, [p for p in periods if f"move_{p}" in out])
     return out
 
 
+def _num_of(v: str) -> Optional[float]:
+    m = re.search(r"\d+(?:\.\d+)?", v.replace(",", ""))
+    return float(m.group(0)) if m else None
+
+
+def _mark_largest(out: Dict[str, Slot], ps: List[str]) -> None:
+    """The writer never sees a value, so code tells it which period stands out (so 'the 6-month rise stands out' is grounded)."""
+    if len(ps) < 2:
+        return
+    for kind, words in (("move", "the biggest move of the periods shown"), ("accuracy", "the highest accuracy of the periods shown")):
+        vals = {p: _num_of(out[f"{kind}_{p}"].value) for p in ps if f"{kind}_{p}" in out}
+        vals = {p: v for p, v in vals.items() if v is not None}
+        if len(vals) >= 2 and list(vals.values()).count(max(vals.values())) == 1:
+            top = max(vals, key=vals.get)
+            out[f"{kind}_{top}"] = Slot(out[f"{kind}_{top}"].value, out[f"{kind}_{top}"].means + f"; this is {words}")
+
+
 def pick_period(stated: Sequence[str], slots: Dict[str, Slot]) -> Optional[str]:
-    """The period the answer leads with: the one the user named, else the middle one, else any with a move."""
-    for p in list(stated) + ["medium", "short", "long"]:
+    """The period the answer leads with when the user named one or more (the first with a move). None = the user named no period
+    (or none of the named ones has a move): the answer then gives the general picture over every period with a move."""
+    for p in stated:
         if f"move_{p}" in slots:
             return p
     return None
 
 
+def general_periods(slots: Dict[str, Slot]) -> List[str]:
+    return [p for p in PERIODS if f"move_{p}" in slots]
+
+
 # ------------------------------------------------------------------------------------------------ code-built answer and points
 def code_answer(name: str, slots: Dict[str, Slot], period: Optional[str]) -> Optional[str]:
-    """The short answer from the facts: how the stock did before in times like now, for one period."""
-    if not period or f"move_{period}" not in slots:
+    """The short answer from the facts: how the stock did before in times like now, for one period, or (no period) for every period."""
+    if not period:
+        ps = general_periods(slots)
+        if not ps:
+            return None
+        out = []
+        for i, p in enumerate(ps):          # one short sentence for each period (plain-language rule)
+            mv = slots[f"move_{p}"]
+            who = f"In times like now, {name}" if i == 0 else "It"
+            out.append(f"{who} went {'up' if 'UP' in mv.means else 'down'} {mv.value} or more within {DURATION[p]}.")
+        return " ".join(out)
+    if f"move_{period}" not in slots:
         return None
     mv = slots[f"move_{period}"]
     up = "UP" in mv.means
@@ -117,7 +154,17 @@ def code_answer(name: str, slots: Dict[str, Slot], period: Optional[str]) -> Opt
 def code_points(slots: Dict[str, Slot], period: Optional[str], band_word: Optional[str] = None) -> List[str]:
     """Up to four short bullets: what each number on the scores card means, for the lead period."""
     if not period:
-        return []
+        out = []
+        for p in general_periods(slots):
+            acc, most = slots.get(f"accuracy_{p}"), slots.get(f"most_{p}")
+            bits = [f"this reading was right {acc.value} of the time before" if acc else "",
+                    f"it beat most stocks {most.value} times out of 100" if most and "better than" in most.means.split(";")[0] else ""]
+            bits = [b for b in bits if b]
+            if bits:
+                out.append(f"For {DURATION[p]}, " + ", and ".join(bits) + ".")
+        if band_word and len(out) < POINTS_MAX:
+            out.append(f"The Finwerse score reads {band_word}. It looks at price trend, company finances and news.")
+        return out[:POINTS_MAX]
     dur = DURATION[period]
     out: List[str] = []
     mv = slots.get(f"move_{period}")
@@ -144,6 +191,8 @@ def writer_view(name: str, slots: Dict[str, Slot], period: Optional[str], band_w
     lines = [f"STOCK: {name}"]
     if period:
         lines.append(f"PERIOD TO LEAD WITH: {DURATION[period]}")
+    else:
+        lines.append("PERIOD: the user named none, so give the general picture over the periods in the SLOTS, most useful first.")
     lines.append("SLOTS (write the slot name in square brackets where its number goes; the system puts the number in):")
     lines += [f"- [{k}]: {v.means}" for k, v in slots.items()] or ["- (none)"]
     if band_words:
@@ -170,18 +219,28 @@ def parse_writer(text: str) -> Optional[Tuple[str, List[str]]]:
     return (answer, points) if answer else None
 
 
+_MISPLACED = re.compile(r"\]\s*(?:or more\s+)?(?:2 weeks|1\.5 months|6 months)\b")
 _SHORT_NAME = re.compile(r"\s+(?:limited|ltd\.?)$", re.IGNORECASE)
 _WRONG_VERB = re.compile(r"\b(?:match(?:ed|es)?|equal(?:led|ed|s)?|tied?)\b", re.IGNORECASE)
 
 
 def check(answer: str, points: Sequence[str], slots: Dict[str, Slot], names: Sequence[str], user_message: str, stock_name: str = "",
-          period: Optional[str] = None) -> List[str]:
+          period: Optional[str] = None, ticker: str = "") -> List[str]:
     """Reasons the writer's text cannot be shown (empty = fine). Checked BEFORE the slots are filled."""
     reasons: List[str] = []
-    if period and SLOT_RE.search(answer) and not any(d in _HYPHENS.sub("-", answer).replace("-", " ") for d in DURATION_PHRASES):
+    if SLOT_RE.search(answer) and not any(d in _HYPHENS.sub("-", answer).replace("-", " ") for d in DURATION_PHRASES):
         reasons.append("no_period")           # a number in the answer always says over how long
+    periods_used = {k.rsplit("_", 1)[-1] for x in [answer, *points] for k in SLOT_RE.findall(x)}
+    if not period and len(periods_used) > 1:
+        # several periods in one answer: a point with a number says which period it is for, or the reader cannot tell 57 from 52
+        for x in points:
+            if SLOT_RE.search(x) and not any(d in _HYPHENS.sub("-", x).replace("-", " ") for d in DURATION_PHRASES):
+                reasons.append("point_no_period")
+                break
+    if any(_MISPLACED.search(_HYPHENS.sub("-", x)) for x in [answer, *points]):
+        reasons.append("period_misplaced")     # "52 1.5 months out of 100", "right [accuracy_medium] 1.5 months of the time"
     short = _SHORT_NAME.sub("", stock_name or "").strip()
-    if short and short.lower() not in answer.lower():
+    if short and short.lower() not in answer.lower() and not (ticker and re.search(rf"\b{re.escape(ticker)}\b", answer, re.IGNORECASE)):
         reasons.append("stock_name")          # the answer names the resolved company (not an old name or a nickname)
     if any(_WRONG_VERB.search(x) for x in [answer, *points]):
         reasons.append("count_verb")          # "matched the market 49 out of 100" misstates what the count counts
@@ -189,7 +248,7 @@ def check(answer: str, points: Sequence[str], slots: Dict[str, Slot], names: Seq
         reasons.append("no_points")
     if len(points) > POINTS_MAX:
         reasons.append("too_many_points")
-    if len(SLOT_RE.sub("N", answer).split()) > ANSWER_MAX_WORDS:
+    if len(SLOT_RE.sub("N", answer).split()) > (ANSWER_MAX_WORDS if period else ANSWER_MAX_WORDS_GENERAL):
         reasons.append("answer_too_long")
     for part in [answer, *points]:
         for s in SLOT_RE.findall(part):
@@ -210,7 +269,7 @@ def check(answer: str, points: Sequence[str], slots: Dict[str, Slot], names: Seq
     return sorted(set(reasons))
 
 
-_MOVE_NO_MORE = re.compile(r"(\[move_[a-z]+\])(?!\s+or\s+more)")
+_MOVE_NO_MORE = re.compile(r"(?<!at least )(\[move_[a-z]+\])(?!\s+or\s+more)")
 
 
 def tidy(part: str) -> str:
@@ -230,3 +289,34 @@ def fill(part: str, slots: Dict[str, Slot]) -> str:
 
 def points_text(points: Sequence[str]) -> str:
     return "\n".join(f"- {p}" for p in points)
+
+
+def retry_note(reasons: Sequence[str], stock_name: str, period: Optional[str]) -> str:
+    """What was wrong with the writer's last text, in plain words, for ONE more try (the checks stay exactly the same)."""
+    short = _SHORT_NAME.sub("", stock_name or "").strip()
+    hints = {
+        "no_period": "In the ANSWER, say over how long with the word 'within', for example 'went up [move_" + (period or "medium") + "] or more within "
+                     + (DURATION[period] if period else "1.5 months") + "'. Say it once, after the move.",
+        "point_no_period": "This answer covers several periods, so start each point that has a number with its period, for example "
+                           "'Within 6 months, it beat most stocks [most_long] times out of 100.'",
+        "period_misplaced": "A period name never comes straight after a number. Write 'within 1.5 months' after the whole phrase, "
+                            "for example 'beat most stocks [most_medium] times out of 100 within 1.5 months', or leave it out of the points.",
+        "stock_name": f"Call the stock {short}.",
+        "count_verb": "Say exactly what a count counts: 'it beat most stocks [slot] times out of 100'. Never 'matched'.",
+        "no_points": "Write two to four POINTS.",
+        "too_many_points": f"Write at most {POINTS_MAX} POINTS.",
+        "answer_too_long": f"The ANSWER is too long. Keep it under {ANSWER_MAX_WORDS if period else ANSWER_MAX_WORDS_GENERAL} words: "
+                           "the cards show every number, so say only the most useful thing.",
+        "point_too_long": f"Each point must be under {POINT_MAX_WORDS} words.",
+        "sentence_too_long": f"Use shorter sentences: under {SENTENCE_MAX} words each, counting each slot as one word.",
+        "prose": "Do not write any digit or number word yourself. Use the slots.",
+        "wording": "Describe only. Do not use words that tell the user what to do with a stock.",
+        "shape": "Use exactly the shape ANSWER: then POINTS: with one point on each line starting with '- '.",
+    }
+    out = []
+    for r in reasons:
+        if r.startswith("unknown_slot:"):
+            out.append(f"[{r.split(':', 1)[1]}] is not a slot. Use only the slots listed.")
+        elif r in hints:
+            out.append(hints[r])
+    return "Your last text could not be shown. Fix this and write it again:\n" + "\n".join(f"- {x}" for x in dict.fromkeys(out))
