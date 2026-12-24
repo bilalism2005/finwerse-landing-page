@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Dict, List, Optional, Set
 
-from . import chat_config, events
+from . import chat_config, config, events
 from .chat_gate import Admission, ChatGate
 from .runner import Agent, TurnRequest
 from .schema import ChatEvent
@@ -282,7 +282,8 @@ def get_runtime() -> ChatRuntime:
                          store=store, persister=persister, queue=PostgresWriteBackQueue(), twitter=TwitterApiClient(),
                          live_quote=AngelQuoteClient(repo.angel_token, cache, limiter, CircuitBreaker("angel_one", cache), batch_running=repo.batch_running_today),
                          live_news=IndianApiNewsClient(SqlChatLaneStore(), cache, limiter, CircuitBreaker("indianapi", cache)),
-                         summarizer=Summarizer(models.summary, store), actions=actions)
+                         summarizer=Summarizer(models.summary, store), actions=actions,
+                         lead_writer=config.CHAT_LEAD_WRITER)
         agent = Agent(deps, make_lazy_saver(LazyPostgresCheckpointer()))
         gate = ChatGate(DataAdapter(ChatService()), limiter, peek=agent.peek)
         _runtime = ChatRuntime(agent, gate, persister, actions=actions)

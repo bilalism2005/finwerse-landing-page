@@ -53,12 +53,13 @@ BUSY_LINE = "The helper is busy, so this is a short summary."
 
 # Blocks in display order for the default and the deeper answer (E2 of ask-ai-chatbot.md). `advice` = the fixed not-advice line.
 WORKFLOWS: Dict[str, Dict[str, Any]] = {
-    "stock_overview":   {"advice": False, "blocks": ("score_strip", "probability_card", "driver_list", "price_card"),
-                         "deep": ("score_strip", "probability_card", "driver_list_all", "price_card", "fact_list", "news_list")},
-    "stock_decision":   {"advice": True, "blocks": ("score_strip", "probability_card"),
-                         "deep": ("score_strip", "probability_card", "driver_list_all", "price_card", "fact_list", "news_list")},
-    "my_stock":         {"advice": True, "blocks": ("holdings_list", "score_strip", "probability_card", "driver_list"),
-                         "deep": ("holdings_list", "score_strip", "probability_card", "driver_list_all", "price_card", "fact_list", "news_list")},
+    # Owner 2026-12-24: the scores card ("how this stock did in times like now") comes first, then the overall score.
+    "stock_overview":   {"advice": False, "blocks": ("probability_card", "score_strip", "driver_list", "price_card"),
+                         "deep": ("probability_card", "score_strip", "driver_list_all", "price_card", "fact_list", "news_list")},
+    "stock_decision":   {"advice": True, "blocks": ("probability_card", "score_strip"),
+                         "deep": ("probability_card", "score_strip", "driver_list_all", "price_card", "fact_list", "news_list")},
+    "my_stock":         {"advice": True, "blocks": ("holdings_list", "probability_card", "score_strip", "driver_list"),
+                         "deep": ("holdings_list", "probability_card", "score_strip", "driver_list_all", "price_card", "fact_list", "news_list")},
     "price_check":      {"advice": False, "blocks": ("price_card",), "deep": ("price_card", "score_strip", "news_list")},
     "stock_news":       {"advice": False, "blocks": ("news_list",), "deep": ("news_list", "score_strip")},
     "market_view":      {"advice": False, "blocks": ("price_card",), "deep": ("price_card",)},
@@ -292,7 +293,7 @@ def _all_missing(ctx: BlockContext, symbol: str, period: str) -> bool:
 # (`wants`, read by the router model with a word fallback); a general question gets the workflow's default set.
 WANT_BLOCKS = {"scores": "score_strip", "card": "probability_card", "parts": "driver_list", "price": "price_card", "news": "news_list",
                "fundamentals": "fact_list"}
-WANT_ORDER = ("scores", "card", "parts", "fundamentals", "news", "price")
+WANT_ORDER = ("card", "scores", "parts", "fundamentals", "news", "price")   # owner 2026-12-24: the scores card first
 FORECAST_BLOCKS = ("probability_card", "score_strip")      # "will it fall?", "fall scores": the scores card first, then the overall score
 
 

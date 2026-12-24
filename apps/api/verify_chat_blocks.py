@@ -167,10 +167,11 @@ print("--- blocks: one answer per workflow, built from facts only")
 agent, deps, clock = make_agent()
 evs = turn(agent, "u_none", "Tell me about Reliance", "b1")
 bl = blocks_of(evs)
-check("overview: score_strip, the scores card (a fact_list, rule 10r), driver_list, price_card in that order; event order is token(summary) blocks token(meaning) chips done",
-      [b["type"] for b in bl] == ["score_strip", "fact_list", "driver_list", "price_card"] and bl[1]["title"] == "Scores card"
+check("overview (owner 2026-12-24): the scores card (a fact_list, rule 10r) first, then score_strip, driver_list, price_card; event order is token(summary) blocks token(meaning) chips done",
+      [b["type"] for b in bl] == ["fact_list", "score_strip", "driver_list", "price_card"] and bl[0]["title"] == "Scores card"
       and events.validate_order(evs) is None and [e.event for e in evs if e.event in ("blocks", "chips", "done")] == ["blocks", "chips", "done"])
-strip = bl[0]["data"]
+strip_b = next(b for b in bl if b["type"] == "score_strip")
+strip = strip_b["data"]
 check("score_strip: all three periods with score, band colour AND text label (Weak/Okayish/Strong), none stated so nothing highlighted",
       [(p["period"], p["score"], p["band"], p["band_label"]) for p in strip["periods"]] == [("short", 74.6, "Green", "Strong"), ("medium", 60.2, "Amber", "Okayish"), ("long", 0.0, "Red", "Weak")]
       and strip["highlight_period"] is None)
@@ -186,7 +187,7 @@ check("every block has id, v, title, caption, as_of, status, data, text and an a
 check("the driver caption is one short line: the order of the parts", dl["caption"] == "Biggest part first.")
 pc = next(b for b in bl if b["type"] == "price_card")["data"]
 check("price_card: price, change with the direction word, source and as-of date", pc["price"] == 1487.5 and pc["price_text"] == "\u20b91,487.50" and pc["direction"] == "up" and pc["source"] == "stored" and pc["as_of"] == "2026-12-18")
-check("a11y reads the title, the as-of date, then row by row", "As of 18 Dec 2026" in bl[0]["a11y"] and bl[0]["a11y"].index("Short") < bl[0]["a11y"].index("Medium") < bl[0]["a11y"].index("Long"))
+check("a11y reads the title, the as-of date, then row by row", "As of 18 Dec 2026" in strip_b["a11y"] and strip_b["a11y"].index("Short") < strip_b["a11y"].index("Medium") < strip_b["a11y"].index("Long"))
 evs_l = turn(agent, "u_none", "tell me about reliance for the long term", "b1l")
 dl_l = [b for b in blocks_of(evs_l) if b["type"] == "driver_list"][0]["data"]
 check("sentiment unavailable: three rows, the sentiment row last as 'Not available' with no score and no weight", dl_l["period"] == "long" and dl_l["rows"][-1]["key"] == "sentiment"
@@ -224,7 +225,7 @@ agent, deps, clock = make_agent()
 evs0 = turn(agent, "u_none", "Tell me about Reliance", "t0")
 rec = deps.persister.records[-1]
 facts_by_id = {f["id"]: f for f in rec["facts"]}
-blk = blocks_of(evs0)[0]
+blk = next(b for b in blocks_of(evs0) if b["type"] == "score_strip")
 ctx_facts = rec["facts"]
 ctx = B.BlockContext(facts=ctx_facts, stocks=[{"symbol": "RELIANCE", "name": "Reliance Industries Limited"}], periods=[], cards=[])
 blk2, tr2 = B.score_strip(ctx, "RELIANCE", lambda p: B._score_fact(ctx, "overall", p, "RELIANCE"))
@@ -331,13 +332,13 @@ check("... and the runtime rule finds nothing in the trade cards", not [b for b 
 print("--- horizon: none stated shows all three; stated is for that period; a held stock's period applies")
 agent, deps, clock = make_agent()
 evs = turn(agent, "u_none", "Should I buy graphyte reliance", "h1")
-check("no period stated: the summary speaks about all three periods (the 'only Short' defect)", all(w in part(evs, "summary") for w in ("Short", "Medium", "Long")) and not digits(part(evs, "summary")))
+check("no period stated (owner 2026-12-24): the answer leads with the scores card's 1.5-month move and its accuracy, then short points", "1.5 months" in part(evs, "summary") and "times like now" in part(evs, "summary") and part(evs, "meaning").count("- ") >= 2)
 evs = turn(agent, "u_none", "is reliance good for 6 months", "h2")
 bl = blocks_of(evs)
-check("a stated period (6 months = Long): the strip highlights Long, the scores card shows Long only (owner's table: score + scores card), the summary names Long only", bl[0]["data"]["highlight_period"] == "long"
-      and [b["type"] for b in bl] == ["score_strip", "fact_list"] and [("Long" in r["label"]) for r in next(b for b in bl if b["type"] == "fact_list")["data"]["rows"]] == [True] and "Long period" in part(evs, "summary") and "Short period" not in part(evs, "summary"))
+check("a stated period (6 months = Long): the scores card first showing Long only, then the strip highlighting Long; the answer leads with 6 months", next(b for b in bl if b["type"] == "score_strip")["data"]["highlight_period"] == "long"
+      and [b["type"] for b in bl] == ["fact_list", "score_strip"] and [("Long" in r["label"]) for r in next(b for b in bl if b["type"] == "fact_list")["data"]["rows"]] == [True] and "6 months" in part(evs, "summary") and "1.5 months" not in part(evs, "summary"))
 evs = turn(make_agent()[0], "u_single", "Should I buy TCS", "h3")
-check("a held stock's own period applies (TCS is held for Long): highlighted, and the scores card shows the Long row only", blocks_of(evs)[0]["data"]["highlight_period"] == "long"
+check("a held stock's own period applies (TCS is held for Long): highlighted, and the scores card shows the Long row only", next(b for b in blocks_of(evs) if b["type"] == "score_strip")["data"]["highlight_period"] == "long"
       and [("Long" in r["label"]) for r in next(b for b in blocks_of(evs) if b["type"] == "fact_list")["data"]["rows"]] == [True])
 deps_none_advice = False
 rk_ev = turn(make_agent()[0], "u_none", "highest scores today", "adv1")
@@ -345,9 +346,10 @@ check("no answer carries the long not-advice line any more (owner 2026-12-23: 'N
       A.ADVICE_LINE not in part(rk_ev, "summary") and any(b["title"] == B.RANKED_HEADING for b in blocks_of(rk_ev)))
 check("the decision answer: the fixed 'Ask AI cannot advise' line first and the not-advice line as the FINAL paragraph of the summary part",
       part(evs, "summary").startswith(A.DECISION_SENTENCE) and A.ADVICE_LINE not in part(evs, "summary") and not deps_none_advice)
-check("the limits line is the LAST paragraph of the meaning part (a paragraph, not a list item)", not part(evs, "meaning").rstrip().split("\n\n")[-1].startswith("- "))
+_mp = part(evs, "meaning").rstrip().split("\n\n")
+check("the meaning part (owner 2026-12-24): the points as a list first; a limits line, when there is one, is the LAST paragraph (not a list item)", _mp[0].startswith("- ") and all(not x.startswith("- ") for x in _mp[1:]))
 evs = turn(make_agent()[0], "u_none", "What are the chances of reliance going up in next 30 days", "h4")
-check("a 30-day question: the stated period is Medium, the summary speaks about it only, no digit", "Medium period" in part(evs, "summary") and not digits(part(evs, "summary")))
+check("a 30-day question: the stated period is Medium, the answer leads with its 1.5-month move only", "1.5 months" in part(evs, "summary") and "6 months" not in part(evs, "summary") and "2 weeks" not in part(evs, "summary"))
 check("the not-advice line is absent from price, news, market and trade review answers", all(A.ADVICE_LINE not in part(turn(make_agent()[0], u, q, "n" + str(i)), "summary") for i, (u, q) in enumerate(
     (("u_none", "price of tcs"), ("u_none", "news on reliance"), ("u_loss", "review my trades"), ("u_none", "how is the market today")))))
 
@@ -362,7 +364,7 @@ check("the stored content is the complete plain version (blocks' text included),
       rec["answer"] in text_of(old) and "Short 74.6 strong" in rec["answer"] and "You can also ask" not in rec["answer"] and text_of(old).endswith("."))
 pl = rec["payload"]
 check("payload v3: prose parts, blocks, chips (id, label, kind), the stored chip intents, workflow, depth, data_as_of", pl["v"] == 3 and set(pl["prose"]) == {"summary", "advice", "meaning", "limits"}
-      and [b["type"] for b in pl["blocks"]] == ["score_strip", "fact_list", "driver_list", "price_card"] and all(set(c) == {"id", "label", "kind"} for c in pl["chips"]) and set(pl["chip_intents"]) == {c["id"] for c in pl["chips"]}
+      and [b["type"] for b in pl["blocks"]] == ["fact_list", "score_strip", "driver_list", "price_card"] and all(set(c) == {"id", "label", "kind"} for c in pl["chips"]) and set(pl["chip_intents"]) == {c["id"] for c in pl["chips"]}
       and pl["workflow"] == "stock_overview" and pl["depth"] == "default" and pl["data_as_of"] == "2026-12-18")
 check("a client never sees the stored intent: the chips event has id, label and kind only", all(set(c) == {"id", "label", "kind"} for e in ev(turn(make_agent()[0], "u_none", "Tell me about Reliance", "o2"), "chips") for c in e.data["chips"]))
 check("the payload is JSON-serialisable and well under the 32 KB cap", len(json.dumps(pl)) < 32768)
@@ -398,7 +400,7 @@ agent2, deps2, _ = make_agent()
 deep = turn(agent2, "u_none", "Deeper analysis", "c2", chip_intent=intents["deeper"])
 bl = blocks_of(deep)
 check("Deeper analysis: blocks first, all three periods of driver rows, price, fundamentals; summary at most 60 words; no digit in the prose; still the same verifier; no 'Deeper analysis' chip again",
-      [b["type"] for b in bl][:3] == ["score_strip", "fact_list", "driver_list"] and bl[1]["title"] == "Scores card" and [b["data"]["period"] for b in bl if b["type"] == "driver_list"] == ["short", "medium", "long"]
+      [b["type"] for b in bl][:3] == ["fact_list", "score_strip", "driver_list"] and bl[0]["title"] == "Scores card" and [b["data"]["period"] for b in bl if b["type"] == "driver_list"] == ["short", "medium", "long"]
       and "fact_list" in [b["type"] for b in bl] and len(bl) <= B.BLOCKS_MAX_DEEP and len(part(deep, "summary").split()) <= 60 + 20 and not digits(part(deep, "summary")) and not digits(part(deep, "meaning"))
       and "deeper" not in [c["id"] for c in ev(deep, "chips")[0].data["chips"]] and deps2.persister.records[-1]["payload"]["depth"] == "deep")
 check("Deeper analysis re-fetched the numbers (tools ran again) and the user's side is the chip's label", {t["tool"] for t in deps2.persister.records[-1]["tools_used"]} >= {"price", "scores"}

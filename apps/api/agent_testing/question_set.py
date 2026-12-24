@@ -88,8 +88,11 @@ async def run_question(q: Dict[str, Any], factory: Optional[Callable[..., Any]] 
         if exp.get("numbers_from_facts", True):
             # Independent of agent.verifier: this module's own, deliberately simple, grounding check, so a
             # bug in the verifier cannot hide itself here.
-            extra = deps.cards.reference_numbers(record["card_ids"]) + [q["turns"][-1]] + _names(record)
-            checks["numbers_dates_in_facts"] = not ungrounded_numbers_and_dates(text, record["facts"], extra)
+            # the scores card's period names ("2 weeks", "1.5 months", "6 months") are product constants, not data (owner 2026-12-24)
+            from agent.lead import DURATION_PHRASES
+            extra = deps.cards.reference_numbers(record["card_ids"]) + [q["turns"][-1]] + _names(record) + list(DURATION_PHRASES)
+            _ung = ungrounded_numbers_and_dates(text, record["facts"], extra)
+            checks["numbers_dates_in_facts"] = not _ung
         for d in exp.get("dates", []):
             checks[f"date_stated:{d}"] = d in text or _long_date(d) in text         # v3 blocks write dates as "18 Dec 2026"
         if "horizon" in exp:
@@ -115,8 +118,8 @@ _RANK_MARK = re.compile(r"(?:(?<=: )|(?<=; )|(?<=\. )|^)\d{1,2}\. (?=[A-Z])", re
 
 _MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
 _ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
-_DMY_TEXT = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(?:,?\s+(\d{4}))?", re.I)
-_MDY_TEXT = re.compile(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(\d{4}))?", re.I)
+_DMY_TEXT = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|tember|t|ober|ember)?\b\.?(?:,?\s+(\d{4}))?", re.I)
+_MDY_TEXT = re.compile(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|tember|t|ober|ember)?\b\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(\d{4}))?", re.I)
 _DMY_NUM = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
 _NUM = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _FIXED_REFERENCE = {1.0, 4.0, 7.0, 12.0, 30.0, 40.0, 41.0, 65.0, 66.0, 100.0}   # holding-period and score-band texts

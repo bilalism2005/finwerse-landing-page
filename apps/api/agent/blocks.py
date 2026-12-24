@@ -50,7 +50,7 @@ FIXED_NUMBERS = {"-100", "100", "40", "65", "1", "2", "3", "4", "5", "6", "7", "
 RUPEE = "\u20b9"
 
 RANKED_HEADING = "Highest Finwerse scores, not recommendations"
-RANKED_FILTER_NOTE = "Only actively traded stocks with a current score."
+RANKED_FILTER_NOTE = "Only stocks that trade a lot and have a score today."
 
 PILLAR_LABEL = {"overall": "Overall score", "technical": "Technical score", "safety": "Safety score", "sentiment": "Sentiment score"}
 PILLAR_CARD = {"overall": "score.overall", "technical": "score.technical", "safety": "score.safety", "sentiment": "score.sentiment"}
@@ -822,7 +822,7 @@ def fact_list_fundamentals(ctx: BlockContext, symbol: str) -> Tuple[Dict[str, An
 
 
 # ====================================================================================== the scores card (fact_list form)
-PROB_PERIOD = {"short": "two weeks", "medium": "six weeks", "long": "six months"}
+PROB_PERIOD = {"short": "2 weeks", "medium": "1.5 months", "long": "6 months"}   # owner 2026-12-24: as the stock screen says them
 UP, DOWN = "\u25b2", "\u25bc"     # ▲ ▼
 
 
@@ -910,7 +910,7 @@ def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PE
             if a:
                 tr.add(["rows", k, "tile", f"vs_{key}", "avg"], a, "num", 0)
             used.append(f)
-            parts.append(f"{better if side == 'better' else worse} {_n(f['value'])} in 100" + (f" (average stock {_n(a['value'])})" if a else ""))
+            parts.append(f"{better if side == 'better' else worse} {_n(f['value'])} in 100")      # owner 2026-12-24: no "others" / average shown
         rows.append({"label": label, "value_text": value_text, "as_of": None, "meaning": " \u00b7 ".join(parts) or None, "tile": tile})
     # "grid": periods across, rows for the move, vs most stocks, vs the Nifty 50 and the rank (owner 2026-12-23). An older app shows the list.
     data = {"rows": rows, "layout": "grid"}

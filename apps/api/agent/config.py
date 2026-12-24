@@ -127,3 +127,7 @@ UNDER_REVIEW_QUARANTINE_TYPES = ("split", "bonus")
 # --- trade review (ask-ai-chatbot.md rule 26, D2)
 CLOSE_LOOKBACK_DAYS = 10                 # the closing-price lookup looks back this many days for the last trading day (rule 21d)
 TRADE_REVIEW_MAX_TRADES = 5              # several closed trades and none named: the most recent few, compact
+
+
+# Owner 2026-12-24: the writer model words a stock answer (answer first, cards, points; agent/lead.py). "0" = the code-built words only.
+CHAT_LEAD_WRITER = _env("CHAT_LEAD_WRITER", "1") not in ("0", "false", "off", "")

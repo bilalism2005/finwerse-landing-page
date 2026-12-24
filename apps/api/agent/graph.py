@@ -28,6 +28,7 @@ from .live import CURRENT_USER, NoopWriteBackQueue, NullLiveNews, NullLiveQuote,
 from .llm import LLMRequest, ModelError, Models
 from .plan import FAST_INTENTS, STOCK_INTENTS, UNAVAILABLE_ONLY, build_steps
 from . import profile as profile_mod
+from . import lead as lead_mod
 from .repo import Repository
 from .resolver import EntityResolver, Mention, build_index, index_from_rows, normalize
 from .schema import Fact, facts_from_dicts, gap
@@ -114,6 +115,8 @@ class AgentState(TypedDict, total=False):
     answer_payload: Optional[Dict[str, Any]]
     writer_raw: str
     shorter_note: bool
+    lead_verified: bool          # the answer came from agent/lead.py (numbers filled in code): verify skips the summary checks
+    lead_points: List[str]       # the "What this means" bullets of that answer
     # output
     refusal: Optional[Dict[str, Any]]
     terminal_error: Optional[Dict[str, Any]]
@@ -192,6 +195,9 @@ class AgentDeps:
     # Owner 2026-12-23: stock answers open with one code-built line, no writer model. True puts the writer back for stock answers; only the
     # writer-safety tests use it (the same writer, verifier and safe-template code also serves compare and portfolio answers).
     stock_writer: bool = False
+    # Owner 2026-12-24: a stock answer is a short answer, the cards, then short points (agent/lead.py). True = the writer model chooses the
+    # words (numbers only through slots filled in code); False, busy or a failed check = the same shape built in code from the facts.
+    lead_writer: bool = False
 
     def __post_init__(self) -> None:
         self.background: set = set()
@@ -242,6 +248,7 @@ def _fresh_turn() -> Dict[str, Any]:
         "action_draft": None, "action_answer": None, "action_text": "", "action_outcome": "",
         "trade_ctx": None, "trade_choice": None, "action_prefill": None, "lead_text": "",
         "depth": "default", "workflow": "", "blocks": [], "block_traces": {}, "blocks_dropped": [], "answer": None, "answer_payload": None, "writer_raw": "", "shorter_note": False,
+        "lead_verified": False, "lead_points": [],
     }
 
 
@@ -1365,9 +1372,75 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             text = templates.with_forecast_sentence(text)
         return _with_prefix(state, text)
 
+    _LEAD_WORKFLOWS = frozenset({"stock_overview", "stock_decision", "my_stock"})
+
+    async def _compose_lead(state: AgentState, resolver: EntityResolver) -> Optional[Dict[str, Any]]:
+        """Owner 2026-12-24: answer first (with the scores card's numbers), the cards, then short points. None = no scores card for this
+        stock, so the older summary path runs."""
+        stocks = state.get("entities", {}).get("stocks", [])
+        if not stocks:
+            return None
+        ctx, periods_asked = _summary_inputs(state, resolver)
+        sym, name = stocks[0]["symbol"], resolver.display(stocks[0]["symbol"]) if hasattr(resolver, "display") else stocks[0]["name"]
+        name = stocks[0].get("name") or name
+        slots = lead_mod.slots_for(ctx, sym)
+        period = lead_mod.pick_period(periods_asked, slots)
+        if not period:
+            return None
+        bands = {}
+        for p in lead_mod.PERIODS:
+            c = blocks_mod._score_cell(blocks_mod._score_fact(ctx, "overall", p, sym))
+            if c.get("score") is not None and c.get("band"):
+                bands[blocks_mod.PERIOD_NAME[p]] = {"Red": "weak", "Amber": "okayish", "Green": "strong"}.get(c["band"], "")
+        band_word = bands.get(blocks_mod.PERIOD_NAME[period])
+        flags = state.get("flags", {})
+        decision = state.get("workflow") in ("stock_decision", "my_stock") or bool(flags.get("asks_to_act"))
+        answer = points = None
+        models_used = list(state.get("models_used", []))
+        budget = dict(state.get("budget", {}))
+        reasons: List[str] = []
+        if deps.lead_writer and flags.get("writer_unavailable") != "rate_limited":
+            view = lead_mod.writer_view(name, slots, period, bands, decision, bool(flags.get("asks_forecast")))
+            window = [m for m in state.get("context", {}).get("messages", [])][-config.WRITER_WINDOW_MESSAGES:]
+            user_msg = prompts.build_lead_user_message(state["message"], view, state.get("context", {}).get("summary", ""))
+            msgs = _alternate([{"role": m["role"], "content": m["text"]} for m in window] + [{"role": "user", "content": user_msg}])
+            req = LLMRequest(role="writer", system=prompts.LEAD_SYSTEM, messages=msgs, max_tokens=config.WRITER_MAX_TOKENS_SUMMARY,
+                             reasoning_effort=config.WRITER_REASONING_EFFORT, timeout_s=config.WRITER_MODEL_TIMEOUT_SECONDS,
+                             meta={"lead": True, "view": view, "question": state["message"], "workflow": state.get("workflow")})
+            try:
+                res = await deps.models.complex_writer.complete(req, start=0)
+                budget["tokens_in"] = budget.get("tokens_in", 0) + res.response.tokens_in
+                budget["tokens_out"] = budget.get("tokens_out", 0) + res.response.tokens_out
+                models_used.append({"role": "writer", "model": res.response.model, "attempts": res.attempts})
+                parsed = lead_mod.parse_writer(res.response.text)
+                names = _protected_names(state, resolver) + [s_["symbol"] for s_ in stocks]
+                reasons = lead_mod.check(parsed[0], parsed[1], slots, names, state["message"], name, period) if parsed else ["shape"]
+                if not reasons:
+                    answer = lead_mod.fill(parsed[0], slots)
+                    points = [lead_mod.fill(x, slots) for x in parsed[1]]
+                else:
+                    logger.warning("lead writer text rejected: %s", reasons[:4])
+                    logger.debug("lead writer rejected text: %s", (res.response.text or "")[:400])
+            except ModelError as e:
+                models_used.append({"role": "writer", "model": None, "outcome": "all_failed"})
+                reasons = [f"model:{getattr(e, 'reason', 'error')}"]
+        if answer is None:
+            answer = lead_mod.code_answer(name, slots, period)
+            points = lead_mod.code_points(slots, period, band_word)
+        if not answer:
+            return None
+        return {"draft": _decorate_summary(state, answer), "writer_raw": "", "compose_failed": False, "lead_verified": True, "lead_points": points or [],
+                "budget": budget, "models_used": models_used,
+                "verifier": {"passed": True, "repaired": False, "repairs": [], "issue_codes": reasons}}
+
     async def _compose_v3(state: AgentState) -> Dict[str, Any]:
         wf = state["workflow"]
         resolver = await deps.resolver.get()
+        # The old digit-free summary writer for stock answers (deps.stock_writer) is kept for its safety tests; the new shape runs otherwise.
+        if wf in _LEAD_WORKFLOWS and state.get("depth", "default") != "deep" and (deps.lead_writer or not deps.stock_writer):
+            led = await _compose_lead(state, resolver)
+            if led is not None:
+                return led
         facts = state.get("facts", [])
         has_scores = any(f["tool"] in ("scores", "portfolio_health", "portfolio") and f.get("value") is not None and f["status"] not in ("missing", "under_review") for f in facts)
         if wf not in _WRITER_WORKFLOWS or not has_scores:
@@ -1628,6 +1701,17 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         wf = state["workflow"]
         flags = state.get("flags", {})
         busy_reason = flags.get("writer_unavailable") or ""
+        if state.get("lead_verified"):
+            # agent/lead.py: the words were checked there and every number was copied from a fact by code. Only the wording scan runs again.
+            summary = state.get("draft", "")
+            asm = _assemble(state, resolver, summary, busy_reason == "rate_limited")
+            pts = [x for x in state.get("lead_points", []) if not find_banned_wording(x, names, state.get("message", ""))]
+            asm["answer"]["meaning"] = lead_mod.points_text(pts)
+            out = dict(asm)
+            out.update({"draft": summary, "compose_failed": False, "safe_template_used": False,
+                        "outcome": state.get("outcome") or _outcome({**state, "safe_template_used": False}),
+                        "verifier": {**(state.get("verifier") or {}), "passed": True, "blocks_dropped": asm["blocks_dropped"]}})
+            return out
         out: Dict[str, Any] = {}
         summary: Optional[str] = None
         emptied = False
@@ -1813,7 +1897,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             # Kept when the typed words are not visibly part of the name (a renamed company "zomato" -> Eternal, a typo, a nickname).
             typed = re.sub(r"[^a-z0-9]", "", (s.get("phrase") or "").lower())
             shown = re.sub(r"[^a-z0-9]", "", (s.get("name") or "").lower())
-            obvious = bool(typed) and typed in shown and text.lstrip().startswith(s["name"])
+            # Owner 2026-12-24 (answer first): the name may sit anywhere in the first paragraph ("In times like now, Aditya Birla Capital went up").
+            first_para = text.lstrip().split("\n\n")[0]
+            short_nm = re.sub(r"\s+(?:limited|ltd\.?)$", "", s.get("name") or "", flags=re.IGNORECASE)
+            obvious = bool(typed) and typed in shown and (text.lstrip().startswith(s["name"]) or (short_nm and short_nm in first_para))
             if s.get("assumed") and not obvious:
                 leading.append(f"Assuming you mean {s['name']}.")
         if flags.get("guarantee") and not skip_guarantee and state.get("route_kind") == "stock":

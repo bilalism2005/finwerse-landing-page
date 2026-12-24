@@ -363,6 +363,8 @@ Every answer built from data has five parts in this order. Parts 2 to 5 are buil
 
 **The deeper answer (D18).** Same anatomy with `depth = deep`: a summary of at most 60 words, then up to 8 blocks (every period, component-level driver rows, fundamentals, news, price), then the meaning section for the first 10 rows, then the limits line. Blocks first, no digits in prose, same verifier. It is produced by re-running the same playbook with `depth = deep`; numbers are re-fetched, never reused (rule 11).
 
+**15.1a Stock-answer shape (owner 2026-12-24, `agent/lead.py`; `ask-ai-chatbot.md` rule 10t).** For overview, decision and my-stock answers that have a scores card (default depth): the summary part is a short answer built from the scores card's numbers, the blocks start with the scores card, and the meaning part is two to four short bullets on what the numbers mean. The writer model (`AgentDeps.lead_writer`, on in the runtime via `CHAT_LEAD_WRITER`, default on) writes `ANSWER:` / `POINTS:` text using slot names only; `lead.check` refuses unknown slots, its own digits or number words (period names and "out of 100" excepted), advice wording, long sentences, and a missing or too-long point list; `lead.fill` then copies each fact's display into its slot. A refused or missing writer text falls back to `lead.code_answer` / `lead.code_points` (same shape, same facts). Because every number is copied by code from a fact, the summary checks of 15.2 are skipped for this answer (`lead_verified`); the banned-wording scan still runs on the points, and blocks keep their trace check.
+
 ### 15.2 Verifier changes (D15)
 
 The verifier stays deterministic code with no AI call and the C13 requirements (p95 at most 100 ms). Changes:

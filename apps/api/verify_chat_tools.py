@@ -1219,7 +1219,7 @@ txt = text_of(evs)
 rec = last_rec(deps)
 check("an overview reads the scores card and shows it: ▲ rise row, its past accuracy, rank and (since the full card, 2026-12-23) the beat counts",
       "probability" in {t["tool"] for t in rec["tools_used"]} and "Scores card for Reliance Industries Limited" in txt
-      and "\u25b2 Short \u00b7 two weeks: +4.7%" in txt and "Accuracy 58%" in txt and "Rank 120 of 2,000" in txt
+      and "\u25b2 Short \u00b7 2 weeks: +4.7%" in txt and "Accuracy 58%" in txt and "Rank 120 of 2,000" in txt
       and "Better than most stocks 56 in 100" in txt and "single years" not in txt)
 _pc = next((b for b in last_rec(deps)["payload"]["blocks"] if b["title"] == "Scores card"), None)
 check("... the card is sent as a grid: each row's tile has period, direction, move, came-true count, rank and the two comparisons (owner 2026-12-23)",
@@ -1229,14 +1229,14 @@ check("... the card is sent as a grid: each row's tile has period, direction, mo
 check("... and never says probability scores are not ready (the old 'not ready yet' line is gone)",
       "probability scores" not in txt.lower() and "not ready" not in txt.split("Chart patterns")[0].lower())
 evs, agent, deps = agent_run("u_none", "Tell me about Infosys")
-check("... a bottom-half stock shows the ▼ fall row", "\u25bc Short \u00b7 two weeks: -4.4%" in text_of(evs) and "Accuracy 55%" in text_of(evs))
+check("... a bottom-half stock shows the ▼ fall row", "\u25bc Short \u00b7 2 weeks: -4.4%" in text_of(evs) and "Accuracy 55%" in text_of(evs))
 _deep = run(collect(make_agent()[0], user_id="u_none", message="Tell me about Infosys", client_message_id="dp", chip_intent=None))
 _intents = last_rec(deps)["payload"]["chip_intents"] if last_rec(deps).get("payload") else {}
 if "deeper" in _intents:
     _a2, _d2, _ = make_agent()
     _dt = text_of(run(collect(_a2, user_id="u_none", message="Deeper analysis", client_message_id="dp2", chip_intent=_intents["deeper"])))
     check("... the deeper answer has the did-worse side and no single-year range (owner 2026-12-24)",
-          "single years" not in _dt and "Worse than most stocks 56 in 100 (average stock 50)" in _dt)
+          "single years" not in _dt and "Worse than most stocks 56 in 100" in _dt and "average stock" not in _dt)
 else:
     check("... the deeper answer has the did-worse side (a Deeper analysis chip exists)", False)
 evs, agent, deps = agent_run("u_none", "Tell me about New Co")
@@ -1281,7 +1281,7 @@ _evs = run(collect(_agent, user_id="u_none", message="Tell me about the fall sco
 _txt = text_of(_evs)
 check("'Tell me about the fall scores of this stock' after Reliance: the scores card with the FALL row for each period, not 'past-results not available'",
       "Past-results data is not available" not in _txt and "Scores card for Reliance Industries Limited" in _txt
-      and "\u25bc Short \u00b7 two weeks: -5.2%" in _txt and "\u25bc Medium \u00b7 six weeks: -8.8%" in _txt and "\u25b2" not in _txt)
+      and "\u25bc Short \u00b7 2 weeks: -5.2%" in _txt and "\u25bc Medium \u00b7 1.5 months: -8.8%" in _txt and "\u25b2" not in _txt)
 
 print("--- the stock in focus carries over to a follow-up that names no stock (owner screenshot 2026-12-23, logged turn: intents [])")
 
@@ -1302,7 +1302,7 @@ run(collect(_ag, user_id="u_none", message="Tell me about Reliance", thread_id="
 _e = run(collect(_ag, user_id="u_none", message="Tell me about the fall scores", thread_id="focus1", client_message_id="fo2"))
 _t = text_of(_e)
 check("'Tell me about the fall scores' after Reliance (router: no intents): Reliance's scores card with the FALL rows, not 'What would you like to know?'",
-      "Scores card for Reliance Industries Limited" in _t and "\u25bc Short \u00b7 two weeks: -5.2%" in _t and "What would you like to know" not in _t
+      "Scores card for Reliance Industries Limited" in _t and "\u25bc Short \u00b7 2 weeks: -5.2%" in _t and "What would you like to know" not in _t
       and last_rec(_dp)["stock_symbols"] == ["RELIANCE"])
 check("... and the router model is told which stock is in focus", any("Stock in focus (the last stock discussed): Reliance Industries Limited (RELIANCE)" in r.system for r in _fr.requests))
 _ag2, _dp2, _ = make_agent(router_models=[ScriptedModel("fake-router", _empty_router_for({"Tell me about the fall scores"}))])
@@ -1327,7 +1327,7 @@ check("block plans: general = the default set; fundamentals only; card + overall
       _A.stock_plan("stock_overview", "default", []) == _A.WORKFLOWS["stock_overview"]["blocks"]
       and _A.stock_plan("stock_overview", "default", ["fundamentals"]) == ("fact_list",)
       and _A.stock_plan("stock_overview", "default", ["card"]) == ("probability_card", "score_strip")
-      and _A.stock_plan("stock_decision", "default", ["scores", "card"]) == ("score_strip", "probability_card")
+      and _A.stock_plan("stock_decision", "default", ["scores", "card"]) == ("probability_card", "score_strip")
       and _A.stock_plan("my_stock", "default", ["news"]) == ("holdings_list", "news_list")
       and _A.stock_plan("stock_overview", "deep", ["price"]) == _A.WORKFLOWS["stock_overview"]["deep"])
 _ag5, _dp5, _ = make_agent()

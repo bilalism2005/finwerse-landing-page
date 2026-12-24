@@ -217,7 +217,7 @@ check("a fallback with no key is skipped (never called); all failed raises so th
 # the writer request built by the graph
 seen = []
 spy = ScriptedModel("spy", lambda req: (seen.append(req), grounded_draft(req.meta))[1])
-agent, deps, clock = make_agent(writer_chain=[spy])
+agent, deps, clock = make_agent(writer_chain=[spy], stock_writer=True)
 evs = run(collect(agent, user_id="u_none", message="tell me about reliance", client_message_id="c"))
 req = seen[0]
 check("the graph's writer call asks for low reasoning effort and a short-answer token cap (complex: 600 or less)",
@@ -227,7 +227,7 @@ check("the graph's writer call asks for low reasoning effort and a short-answer 
 attempt_models = []
 cut_then_ok = ScriptedModel("primary", lambda req: (_ for _ in ()).throw(ModelError("cut off")))
 good_fb = ScriptedModel("claude-fallback", lambda req: grounded_draft(req.meta))
-agent, deps, clock = make_agent(writer_chain=[cut_then_ok, good_fb])
+agent, deps, clock = make_agent(writer_chain=[cut_then_ok, good_fb], stock_writer=True)
 evs = run(collect(agent, user_id="u_none", message="tell me about reliance", client_message_id="c"))
 rec = deps.persister.records[-1]
 check("end to end: a cut-off primary falls to the fallback and the answer is a normal verified answer, not the safe template",
@@ -372,7 +372,7 @@ check("a one-match assumed name: 'Assuming you mean ...' is the closing small li
 print("--- decision question + failing writer: the decision variant of the safe template (graph passes cards, horizon, intents)")
 def _boom(req):
     raise ModelError("scripted failure")
-agent, deps, clock = make_agent(writer_chain=[ScriptedModel("w1", _boom), ScriptedModel("w2", _boom)])
+agent, deps, clock = make_agent(writer_chain=[ScriptedModel("w1", _boom), ScriptedModel("w2", _boom)], stock_writer=True)
 evs = run(collect(agent, user_id="u_none", message="Should I buy reliance for long term", client_message_id="c"))
 final = text_of(evs)
 rec = deps.persister.records[-1]
@@ -403,7 +403,7 @@ check("the facts carry the plain 'outside the recorded range' status and no posi
 agent, deps, clock = make_agent(repo=FakeRepository(holdings=LOW_TRADE), writer_chain=[ScriptedModel("w", lambda req: grounded_draft(req.meta))])
 seen_notes = []
 spy2 = ScriptedModel("spy2", lambda req: (seen_notes.extend(req.meta.get("notes", [])), grounded_draft(req.meta))[1])
-agent, deps, clock = make_agent(repo=FakeRepository(holdings=LOW_TRADE), writer_chain=[spy2])
+agent, deps, clock = make_agent(repo=FakeRepository(holdings=LOW_TRADE), writer_chain=[spy2], stock_writer=True)
 _low_text = text_of(run(collect(agent, user_id="u_low", message="was my trade in zomato good?", client_message_id="c2")))
 check("v3: a trade whose saved price is outside the recorded range says so in the block and the limits line (may differ from market prices) and never says bottom or top of the range",
       "not in the range of prices" in _low_text and "may differ from market prices" in _low_text and "bottom of the range" not in _low_text.lower() and "of the way up" not in _low_text)
@@ -554,7 +554,7 @@ def _split_writer(prefix="", middle="", suffix="", table=False):
 
 def _ask(msg, writer_fn, n_writers=1):
     w = ScriptedModel("w", writer_fn)
-    agent, deps, clock = make_agent(writer_chain=[w])
+    agent, deps, clock = make_agent(writer_chain=[w], stock_writer=True)
     evs = run(collect(agent, user_id="u_none", message=msg, client_message_id="c"))
     return text_of(evs), deps.persister.records[-1], w
 
