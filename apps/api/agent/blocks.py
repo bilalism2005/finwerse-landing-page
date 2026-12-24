@@ -575,7 +575,7 @@ def ranked_list(ctx: BlockContext, periods: Sequence[str], rows_per_period: int)
         m = r.get("move")
         if not m:
             return ""
-        return f" {UP if m['dir'] == 'up' else DOWN} {m['move_text']}" + (f", came true {m['came_true']} in 100" if m["came_true"] is not None else "")
+        return f" {UP if m['dir'] == 'up' else DOWN} {m['move_text']}" + (f", accuracy {m['came_true']}%" if m["came_true"] is not None else "")
     for pb in plist:
         body = " ".join(f"{r['rank']}. {r['name']} ({r['symbol']}) {r['score_text']} {str(r['band_label']).lower()} ({BAND_COLOUR_WORD[r['band']]}){_mv(r)}." for r in pb["rows"]) or "none listed."
         lines.append(f"{PERIOD_NAME[pb['period']]}: {body}")
@@ -854,7 +854,7 @@ def _side_cell(ctx: "BlockContext", symbol: str, key: str, p: str) -> Optional[T
 
 def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PERIODS) -> Tuple[Dict[str, Any], Trace]:
     """The stock page's scores card as a fact_list, one tight row per holding period (owner 2026-12-23: readable in 3-5 seconds):
-    "▲ Short · two weeks   +4.4%" with "Came true 58 in 100 · Rank 226 of 2,014" under it. The move row is the one the stock page
+    "▲ Short · two weeks   +4.4%" with "Accuracy 58% · Rank 226 of 2,014" under it. The move row is the one the stock page
     shows (rank rule, 7-point profit override, agent/tools.py) or the side the user asked about, with the beat-most / beat-Nifty
     counts. No single-year range (owner 2026-12-24). Every number is a stored fact of the `probability` tool."""
     tr = Trace()
@@ -883,7 +883,7 @@ def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PE
             used.append(move)
             came = g("move_came_true")
             if came is not None and is_num(came.get("value")):
-                parts.append(f"Came true {_n(came['value'])} in 100")
+                parts.append(f"Accuracy {_n(came['value'])}%")   # owner 2026-12-24: same words as the stock screen
                 tile["came_true"] = int(round(float(came["value"])))
                 tr.add(["rows", k, "tile", "came_true"], came, "num", 0)
             if ranked:
@@ -915,7 +915,7 @@ def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PE
     # "grid": periods across, rows for the move, vs most stocks, vs the Nifty 50 and the rank (owner 2026-12-23). An older app shows the list.
     data = {"rows": rows, "layout": "grid"}
     name = ctx.name(symbol)
-    # Owner 2026-12-24: no "reached in 60 of 100" line and no single-year range anywhere; "came true N in 100" is enough.
+    # Owner 2026-12-24: no "reached in 60 of 100" line and no single-year range anywhere; "Accuracy N%" is enough.
     caption = "From similar past cases. Not a forecast."
     lines = [f"{r['label']}: {r['value_text']}." + (f" {r['meaning']}." if r["meaning"] else "") for r in rows]
     text = f"Scores card for {name}:\n" + "\n".join(lines)

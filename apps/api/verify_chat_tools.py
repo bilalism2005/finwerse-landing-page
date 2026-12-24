@@ -1219,7 +1219,7 @@ txt = text_of(evs)
 rec = last_rec(deps)
 check("an overview reads the scores card and shows it: ▲ rise row, its past accuracy, rank and (since the full card, 2026-12-23) the beat counts",
       "probability" in {t["tool"] for t in rec["tools_used"]} and "Scores card for Reliance Industries Limited" in txt
-      and "\u25b2 Short \u00b7 two weeks: +4.7%" in txt and "Came true 58 in 100" in txt and "Rank 120 of 2,000" in txt
+      and "\u25b2 Short \u00b7 two weeks: +4.7%" in txt and "Accuracy 58%" in txt and "Rank 120 of 2,000" in txt
       and "Better than most stocks 56 in 100" in txt and "single years" not in txt)
 _pc = next((b for b in last_rec(deps)["payload"]["blocks"] if b["title"] == "Scores card"), None)
 check("... the card is sent as a grid: each row's tile has period, direction, move, came-true count, rank and the two comparisons (owner 2026-12-23)",
@@ -1229,7 +1229,7 @@ check("... the card is sent as a grid: each row's tile has period, direction, mo
 check("... and never says probability scores are not ready (the old 'not ready yet' line is gone)",
       "probability scores" not in txt.lower() and "not ready" not in txt.split("Chart patterns")[0].lower())
 evs, agent, deps = agent_run("u_none", "Tell me about Infosys")
-check("... a bottom-half stock shows the ▼ fall row", "\u25bc Short \u00b7 two weeks: -4.4%" in text_of(evs) and "Came true 55 in 100" in text_of(evs))
+check("... a bottom-half stock shows the ▼ fall row", "\u25bc Short \u00b7 two weeks: -4.4%" in text_of(evs) and "Accuracy 55%" in text_of(evs))
 _deep = run(collect(make_agent()[0], user_id="u_none", message="Tell me about Infosys", client_message_id="dp", chip_intent=None))
 _intents = last_rec(deps)["payload"]["chip_intents"] if last_rec(deps).get("payload") else {}
 if "deeper" in _intents:
