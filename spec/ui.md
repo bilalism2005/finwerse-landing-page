@@ -28,17 +28,19 @@ Authoritative values: `apps/mobile/src/theme/tokens.ts`. The 13-role structure i
 
 | Role | Dark | Light |
 |---|---|---|
-| Canvas | `#0E1116` | `#F3F5F8` |
-| Elevated surface (cards) | `#171C23` | `#FFFFFF` |
-| Secondary surface (tiles, tab track) | `#202731` | `#EDF0F4` |
-| Divider subtle / strong | `#262E39` / `#323C49` | `#E2E6EC` / `#C9D0DA` |
-| Text primary / secondary / tertiary | `#E8ECF1` / `#A9B2BE` / `#939DAA` | `#0F141A` / `#475262` / `#566173` |
-| Accent / on-accent | `#6EA8FF` / `#0B1220` | `#1F5FD1` / `#FFFFFF` |
-| Positive (Green band) | `#22C3B0` | `#08736A` |
-| Warning (Amber band) | `#F2C230` | `#876500` |
-| Negative (Red band) | `#F26D4F` | `#8F1D1D` |
+| Canvas | `#0C1015` | `#F3F5F8` |
+| Elevated surface (cards) | `#161A20` | `#FFFFFF` |
+| Secondary surface (tiles, tab track) | `#1F2329` | `#EDF0F4` |
+| Divider subtle / strong | `#22272D` / `#31363D` | `#E2E6EC` / `#C9D0DA` |
+| Text primary / secondary / tertiary | `#E6ECF5` / `#A2AEC1` / `#8C98AC` | `#0F141A` / `#475262` / `#566173` |
+| Accent / on-accent | `#5391FF` / `#0C1015` | `#1F5FD1` / `#FFFFFF` |
+| Positive (Green band) | `#49A197` | `#08736A` |
+| Warning (Amber band) | `#DDB968` | `#876500` |
+| Negative (Red band) | `#E46D64` | `#8F1D1D` |
 
 Checks (2026-12-24): every text role is at least 4.5:1 on canvas, elevated and secondary in both themes (lowest: light warning 4.72, dark tertiary 5.48, dark negative 5.07); on-accent 7.76 dark / 5.81 light. Band trio through the dataviz validator (`--pairs all`): worst colour-blind gap 12.5 dark / 10.1 light (target 8), normal-vision gap 20.9 / 15.2 (floor 15); the only flag is the categorical lightness band, which does not apply to status colours. A 15% tint of any band colour over the dark card keeps that colour's text readable (coral 4.7:1), so the old solid dark-red badge literal is retired. The band colours always come with a word (Weak / Okayish / Strong) or an arrow, never colour alone. Health's sector bar uses the dataviz skill's validated categorical order (blue, orange, aqua, yellow, magenta, green, violet, red), stepped per theme. The app icon / splash background (`app.json`) moves to `#0E1116` and needs a new store build to show; everything else ships as an app update. Full numbers: `research/colour-system-2026-12-24.md`.
+
+**Dark mode rebuilt from the light colours (owner, same day: "the light mode looks good, not the dark; use the same colours, switch their proportions").** Each dark colour is its light twin's hue and chroma (OKLCH) with only the lightness raised to the least that reads on the dark surfaces (and on its own 15% badge tint); neutrals are the light canvas's cool grey-blue at dark lightness. Gold sits lighter than red in dark (the reverse of light, where maroon is darkest) so the pair stays apart. Checks: all text at least 4.5:1 on all three dark surfaces and on badge tints (lowest 4.56); band trio colour-blind gap 8.9, normal-vision 18.4.
 
 ### Palette source — replaced 2026-08-25 (Color Hunt `222831-393e46-00adb5-eeeeee`)
 

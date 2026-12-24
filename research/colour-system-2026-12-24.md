@@ -42,3 +42,20 @@ maroon (light) separates them on the blue-yellow axis and by lightness.
 - The NEW pill sits above the title, so the title uses the full width (no lone "now" on a second line).
 - The loss row: words and number stacked on the left, "others" on the right, on one baseline.
 - Finwerse score card: the big score is on the left edge with "scale −100 to 100" under it and the band pill on the right.
+
+## Dark mode rebuilt from the light colours (same day)
+
+Owner: "light mode looks good, dark doesn't; use the same colours as light, switch their proportions."
+Method (`derive_dark.py`, OKLCH): keep each light colour's hue and chroma; raise only lightness until it reads at
+4.5:1 on the dark canvas, card and tile and on its own 15% badge tint. Neutrals: the light canvas hue at dark lightness.
+
+| Role | Light | Dark (same hue, lifted) | OKLCH L light -> dark |
+|---|---|---|---|
+| Accent | `#1F5FD1` | `#5391FF` | 0.52 -> 0.67 |
+| Positive | `#08736A` | `#49A197` | 0.50 -> 0.65 |
+| Warning | `#876500` | `#DDB968` | 0.53 -> 0.80 (lifted above red so the pair stays apart) |
+| Negative | `#8F1D1D` | `#E46D64` | 0.43 -> 0.67 |
+
+Validator (dark, `--pairs all`): colour-blind gap 8.9 (target 8), normal-vision gap 18.4 (floor 15).
+First try with gold at the same lightness as red failed (3.7 / 13.3), so gold was raised, mirroring light mode where
+maroon is the darkest of the three.
