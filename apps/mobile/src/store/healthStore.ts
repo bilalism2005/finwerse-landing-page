@@ -32,6 +32,8 @@ export interface PortfolioHealthData {
   diversification_score: number;
   sector_summary_sentence: string;
   sectors: SectorInfo[];
+  /** Share (0-1) of money in holdings with no sector on record; left out of `sectors`. Older API: missing. */
+  no_sector_weight?: number;
   holdings: StockHealthInfo[];
 }
 

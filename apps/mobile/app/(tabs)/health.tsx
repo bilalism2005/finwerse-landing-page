@@ -242,6 +242,7 @@ export default function HealthScreen() {
   const overallBand = getBand(healthData.overall_score);
   const gaugeFraction = normalizedPercent(healthData.overall_score) / 100;
   const divBand = getBand(healthData.diversification_score);
+  const hasSectors = healthData.sectors.length > 0;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -311,11 +312,15 @@ export default function HealthScreen() {
       <View style={styles.section}>
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>Diversification</Text>
-          <Text style={[styles.sectionMetaScore, { color: BAND_COLOR[divBand] }]}>
-            {Math.round(healthData.diversification_score)} / 100
-          </Text>
+          {hasSectors && (
+            <Text style={[styles.sectionMetaScore, { color: BAND_COLOR[divBand] }]}>
+              {Math.round(healthData.diversification_score)} / 100
+            </Text>
+          )}
         </View>
 
+        {/* Sector fix 2026-12-24: holdings with no sector are left out by the API; with none known, show only the sentence */}
+        {hasSectors && (
         <View style={styles.chartBox}>
           <Text style={styles.chartLabel}>Your mix</Text>
           {renderHorizontalBar(healthData.sectors)}
@@ -323,6 +328,7 @@ export default function HealthScreen() {
           <Text style={[styles.chartLabel, { marginTop: 16 }]}>Even mix (10 sectors)</Text>
           {renderHorizontalBar(Array(10).fill({ weight: 0.1, sector: 'Ideal' }))}
         </View>
+        )}
 
         <Text style={styles.sentence}>{healthData.sector_summary_sentence}</Text>
       </View>

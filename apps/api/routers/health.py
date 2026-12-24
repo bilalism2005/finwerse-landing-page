@@ -55,6 +55,9 @@ class PortfolioHealthResponse(BaseModel):
     sector_summary_sentence: str
     sectors: List[SectorInfo]
     holdings: List[StockHealthInfo]
+    # Share (0-1) of the money in holdings with no sector on record; they are left out of `sectors`
+    # and the diversification score instead of being shown as an "Unknown" sector.
+    no_sector_weight: float = 0.0
 
 class BottleneckRequest(BaseModel):
     timeframe: str
@@ -115,7 +118,7 @@ def compute_portfolio_health(db: Session, user_id: str, timeframe: str) -> Portf
             technical_score=safe_int(tech),
             safety_score=safe_int(safe),
             sentiment_score=sent,
-            sector=score.sector if score else "Unknown"
+            sector=(score.sector or None) if score else None
         ))
         
     if total_invested == 0:
@@ -170,33 +173,41 @@ def compute_portfolio_health(db: Session, user_id: str, timeframe: str) -> Portf
     else:
         red_score = 0
         
-    # 5. Diversification (HHI)
+    # 5. Diversification (HHI) over holdings WITH a sector on record. Holdings with no sector are left
+    # out (never shown as an "Unknown" sector); their share is reported in no_sector_weight.
     sector_investments = {}
+    no_sector_value = 0.0
     for info in stock_infos:
-        sec = info.sector or "Unknown"
-        sector_investments[sec] = sector_investments.get(sec, 0.0) + info.invested_value
-        
+        if info.sector:
+            sector_investments[info.sector] = sector_investments.get(info.sector, 0.0) + info.invested_value
+        else:
+            no_sector_value += info.invested_value
+    known_total = sum(sector_investments.values())
+    no_sector_weight = (no_sector_value / total_invested) if total_invested else 0.0
+
     sectors = []
     hhi = 0.0
     for sec, val in sector_investments.items():
-        w = val / total_invested
+        w = val / known_total
         sectors.append(SectorInfo(sector=sec, invested_value=val, weight=w))
         hhi += w * w
-        
+
     # Sort sectors by weight descending
     sectors.sort(key=lambda x: x.weight, reverse=True)
-    
-    # Diversification Score = 100 * (1 - (HHI - 0.10) / (1.0 - 0.10))
-    raw_div = 100.0 * (1.0 - (hhi - 0.10) / 0.90)
+
+    # Diversification Score = 100 * (1 - (HHI - 0.10) / (1.0 - 0.10)); 0 when no holding has a sector.
+    raw_div = 100.0 * (1.0 - (hhi - 0.10) / 0.90) if sectors else 0.0
     diversification_score = max(0, min(100, int(round(raw_div))))
-    
+
     # Sector Sentence
     if sectors:
         max_sec = sectors[0]
         sector_summary_sentence = f"A well-diversified portfolio keeps each sector around 10-12%. Your largest sector concentration is {int(max_sec.weight*100)}% in {max_sec.sector}, {'well above' if max_sec.weight > 0.20 else 'close to'} that."
+        if no_sector_value > 0:
+            sector_summary_sentence += f" {no_sector_weight*100:.0f}% of your money is in stocks with no sector on record, so it is left out."
     else:
-        sector_summary_sentence = "No sector data."
-        
+        sector_summary_sentence = "No sector is on record for your holdings yet."
+
     # 6. Sort holdings worst-to-best by overall score (Serial Position Effect)
     stock_infos.sort(key=lambda x: x.overall_score if x.overall_score is not None else 999)
 
@@ -210,7 +221,8 @@ def compute_portfolio_health(db: Session, user_id: str, timeframe: str) -> Portf
         diversification_score=diversification_score,
         sector_summary_sentence=sector_summary_sentence,
         sectors=sectors,
-        holdings=stock_infos
+        holdings=stock_infos,
+        no_sector_weight=no_sector_weight,
     )
 
 @router.get("", response_model=PortfolioHealthResponse)
@@ -280,7 +292,7 @@ def build_bottleneck_context(requested: str, by_tf: dict) -> str:
             o = x.overall_score if x else None
             parts.append(f"{tf} {o if o is not None else 'n/a'} ({_band_word(o)})")
         lines.append(
-            f"- {h.stock_symbol} | sector {h.sector or 'Unknown'} | weight {h.weight*100:.1f}% | "
+            f"- {h.stock_symbol} | sector {h.sector or 'not on record'} | weight {h.weight*100:.1f}% | "
             f"overall by timeframe: {'; '.join(parts)} | requested-timeframe technical {h.technical_score}, safety {h.safety_score}"
         )
     return "\n".join(lines)

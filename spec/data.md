@@ -37,7 +37,7 @@ Current computed scores per stock — the primary read path for `/stocks/*`.
 | safety_score_{short,medium,long} | Float | no | -100..100 |
 | sentiment_score_{short,medium,long} | String | no | Stored as string — value or `"Not Available"`. Article windows: short 3 d, medium 15 d, long 30 d. **`sentiment_score_short` takes the medium value when the 3-day window is empty but the 15-day one is not** (batch-set, indistinguishable from a genuine short value by design; no flag column — `spec/capabilities/daily-batch-data-refresh.md` rule 12) |
 | overall_score_{short,medium,long} | Float | no | -100..100, indexed — the four-score/three-timeframe matrix the whole product is built on |
-| sector | String | no | |
+| sector | String | no | NSE's own "sector" level (about 22 values, e.g. "Capital Goods", "Financial Services"), from NSE quote data `secInfo.sector`. **Written only by `scripts/sync_sectors.py`** (manual, roughly monthly; fails closed below 80% found); no daily job writes it, so the batch's keyed upserts never touch it. NULL = not on record (2026-12-24) |
 | market_cap_category | String | no | |
 
 ### Entity: StockCandle

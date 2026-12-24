@@ -24,9 +24,10 @@ Shows which holdings are strongest and weakest and answers "am I diversified" fo
 | Groq (Bottleneck Report only) | LLM call, `openai/gpt-oss-120b` → `openai/gpt-oss-20b` fallback | `500` if both fail or `GROQ_API_KEY` unset |
 
 ## Business Rules
-- Diversification formula (Herfindahl-Hirschman Index over sector-grouped invested value):
+- Sector comes from `stock_scores.sector` (NSE classification, `spec/data.md`). **A holding with no sector on record is left out of the sector mix and the diversification score; it is never shown as an "Unknown" sector** (2026-12-24). Its share of the money is returned as `no_sector_weight` (0-1), and the summary sentence adds "N% of your money is in stocks with no sector on record, so it is left out." When no holding has a sector: `sectors` is empty, `diversification_score` is 0, the sentence is "No sector is on record for your holdings yet.", and the mobile screen hides the score and the bars and shows only the sentence.
+- Diversification formula (Herfindahl-Hirschman Index over sector-grouped invested value, holdings with a sector only):
   ```
-  sector_weight_i = sector_total_invested_value / portfolio_total_invested_value
+  sector_weight_i = sector_total_invested_value / total_invested_value_of_holdings_with_a_sector
   HHI = Σ(sector_weight_i²)
   Diversification Score = 100 × (1 - (HHI - 0.10) / (1.0 - 0.10)), clipped to 0-100
   ```
@@ -38,6 +39,7 @@ Shows which holdings are strongest and weakest and answers "am I diversified" fo
 - [x] `GET /portfolio/health?timeframe=...` returns correct weighted scores excluding Sentiment-absent stocks from that one average only
 - [x] Diversification score matches the documented HHI formula (verified against `compute_portfolio_health` in `routers/health.py`)
 - [x] Empty portfolio returns an all-zero response, not a 4xx/5xx
+- [x] Holdings with no sector are left out of the mix, never shown as "Unknown" (`verify_sectors.py`)
 - [x] (as shipped, superseded 2026-12-19) Bottleneck Report is the only endpoint in the product whose system prompt explicitly permits hold/sell language
 - [ ] **Acceptance criterion for the rewrite (spec'd 2026-12-19, not built):** the Bottleneck Report's system prompt no longer permits buy/sell/avoid/invest framing, and the same deterministic banned-wording check used on chatbot answers (`spec/agent.md` node 13) finds none of the banned words in the report's output across a test set of portfolios (including all-weak, all-strong, one-holding and empty portfolios), with a real Groq call.
 
