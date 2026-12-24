@@ -49,11 +49,14 @@ const vsOf = (v: any): Vs => (v && (v.side === 'better' || v.side === 'worse') &
  * against most stocks and against the Nifty 50 (▲ / ▼ N in 100, against the average stock) and the day's rank.
  * Every cell has an arrow and a word as well as a colour. With very large text the list view is used instead (nothing is cut).
  */
+// Owner 2026-12-24: the scores card's columns say how long, like the stock screen's tabs (same three buckets, platform rule 3).
+const PROB_COLUMN: Record<string, string> = { short: '2 weeks', medium: '1.5 months', long: '6 months' };
+
 function ProbGrid({ block, ctx, focus, rows }: { block: Block; ctx: BlockCtx; focus?: boolean; rows: any[] }) {
   const { styles: s, tokens } = ctx;
   const cols = rows.map((r) => ({ t: tileOf(r), raw: r?.tile ?? {} }));
   const total = cols.find((c) => c.t?.total != null)?.t?.total ?? null;
-  // Owner 2026-12-24: same words as the stock screen (Accuracy %, others N) and one value per cell where possible.
+  // Owner 2026-12-24: same words as the stock screen (Accuracy %), the columns say how long, one value per cell.
   const cell = { flex: 1, alignItems: 'center' as const, paddingVertical: 8 };
   const label = { width: 84, color: tokens.textSecondary, fontSize: 13, fontWeight: '600' as const };
   const small = { color: tokens.textSecondary, fontSize: 12, marginTop: 1 };
@@ -66,8 +69,7 @@ function ProbGrid({ block, ctx, focus, rows }: { block: Block; ctx: BlockCtx; fo
           <Text style={[big, { color: v.side === 'better' ? tokens.positive : tokens.negative }]} numberOfLines={1} adjustsFontSizeToFit>
             {`${v.side === 'better' ? '\u25b2' : '\u25bc'} ${v.n}`}
           </Text>
-          {/* the arrow compares with the average stock; the word says what the number counts (46 "beat" can still be under half) */}
-          {v.avg != null ? <Text style={small}>{`others ${v.avg}`}</Text> : null}
+          {/* owner 2026-12-24: no "others N" line; the arrow and colour still say better or worse than the average stock */}
         </>
       ) : <Text style={[small, { fontSize: 14 }]}>{'\u2014'}</Text>}
     </View>
@@ -78,7 +80,7 @@ function ProbGrid({ block, ctx, focus, rows }: { block: Block; ctx: BlockCtx; fo
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
         <View style={{ width: 84 }} />
         {cols.map((c, i) => (
-          <View key={`h${i}`} style={cell}><Text style={s.pillPeriod}>{periodName(c.t?.period ?? c.raw.period)}</Text></View>
+          <View key={`h${i}`} style={cell}><Text style={s.pillPeriod}>{PROB_COLUMN[c.t?.period ?? c.raw.period] ?? periodName(c.t?.period ?? c.raw.period)}</Text></View>
         ))}
       </View>
       <View style={[{ flexDirection: 'row', alignItems: 'center' }, divider]}>
