@@ -8,7 +8,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
 import { getStockProbability } from '../../src/api/stockService';
 import { useCached } from '../../src/cache/cache';
-import { CARD_TITLE, accuracyLine, rankLine, visualFor } from '../../src/probability/lines';
+import { CARD_TITLE, rankLine, visualFor } from '../../src/probability/lines';
 import type { VisualStat } from '../../src/probability/lines';
 import { formatAsOf } from '../../src/chat/format';
 import type { ThemeTokens } from '../../src/theme/tokens';
@@ -101,8 +101,9 @@ function MoveTile({ st, s, t }: { st: VisualStat; s: ReturnType<typeof styles>; 
       </View>
       {st.accuracy ? (
         <View style={s.moveRight}>
-          <Ring value={st.accuracy.cameTrue} size={64} stroke={7} color={color} track={t.secondarySurface} textColor={t.textPrimary} />
-          <Text style={s.moveRightLabel}>{accuracyLine(st.accuracy.cameTrue)}</Text>
+          {/* owner 2026-12-24: the number once, in the ring ("58%"); the word under it */}
+          <Ring value={st.accuracy.cameTrue} size={64} stroke={7} color={color} track={t.secondarySurface} textColor={t.textPrimary} suffix="%" />
+          <Text style={s.moveRightLabel}>Accuracy</Text>
         </View>
       ) : null}
     </View>

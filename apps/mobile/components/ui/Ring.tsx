@@ -9,10 +9,10 @@ import Animated, { Easing, ReduceMotion, useAnimatedProps, useSharedValue, withT
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 export function Ring({
-  value, size, stroke, color, track, textColor, tick, tickColor, label, labelColor,
+  value, size, stroke, color, track, textColor, tick, tickColor, label, labelColor, suffix,
 }: {
   value: number; size: number; stroke: number; color: string; track: string; textColor: string;
-  tick?: number | null; tickColor?: string; label?: string; labelColor?: string;
+  tick?: number | null; tickColor?: string; label?: string; labelColor?: string; suffix?: string;
 }) {
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
@@ -38,7 +38,7 @@ export function Ring({
         {tickLine}
       </Svg>
       <View style={[StyleSheet.absoluteFill, styles.center]}>
-        <Text maxFontSizeMultiplier={1.3} style={[styles.num, { color: textColor, fontSize: Math.round(size * 0.3) }]}>{Math.round(v)}</Text>
+        <Text maxFontSizeMultiplier={1.3} style={[styles.num, { color: textColor, fontSize: Math.round(size * (suffix ? 0.26 : 0.3)) }]}>{Math.round(v)}{suffix ?? ''}</Text>
         {label ? <Text maxFontSizeMultiplier={1.3} style={[styles.label, { color: labelColor ?? textColor }]}>{label}</Text> : null}
       </View>
     </View>
