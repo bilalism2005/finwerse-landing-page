@@ -34,6 +34,9 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
            "Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9", "Referer": BASE + "/"}
 MIN_MATCH_RATE = 0.80
 MAX_LEN = 80
+# A few stocks still carry NSE's old all-capitals names (seen 2026-12-24): folded into the current names.
+OLD_NAMES = {"SERVICES": "Services", "CONSTRUCTION": "Construction", "AUTOMOBILE": "Automobile and Auto Components",
+             "HEALTHCARE SERVICES": "Healthcare"}
 
 
 def sector_from(payload) -> Optional[str]:
@@ -47,7 +50,7 @@ def sector_from(payload) -> Optional[str]:
     sec = " ".join(sec.split())
     if not sec or sec in {"-", "NA", "N/A"} or len(sec) > MAX_LEN:
         return None
-    return sec
+    return OLD_NAMES.get(sec.upper(), sec) if sec.isupper() else sec
 
 
 class Client:

@@ -27,6 +27,7 @@ def payload(sec):
 # ---- sector_from
 check("reads the sector level", sector_from(payload("Capital Goods")) == "Capital Goods")
 check("trims and squashes spaces", sector_from(payload("  Financial   Services ")) == "Financial Services")
+check("old capitals name folded", sector_from(payload("HEALTHCARE SERVICES")) == "Healthcare" and sector_from(payload("SERVICES")) == "Services")
 check("dash means none", sector_from(payload("-")) is None)
 check("blank means none", sector_from(payload("   ")) is None)
 check("missing secInfo means none", sector_from({"equityResponse": [{}]}) is None)
