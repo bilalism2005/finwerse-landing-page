@@ -63,7 +63,7 @@ The backfilled history stays useful for showing results to users (for example in
 for a later try with a different recipe (for example a separate results-only score, or results around the filing date only).
 
 Files: `study.py` (the study), `export_q.py` (read-only export of the parsed results), `results.json`, `results2.json`.
-Paths inside the scripts point at the local scratchpad where they were run.
+The scripts read and write their files in the current folder; they import `apps/api` by a repo-relative path.
 
 Backfill state on 2026-12-24: 2,079 stocks, about 89,860 parsed filings. A retry of the 272 failed filings recovered
 only a handful; NSE returns "Not Found" for the rest (the files are gone).
