@@ -1490,6 +1490,15 @@ check("a pattern-only question gets the stock's normal analysis with one line sa
       _tQ.count("Chart patterns are not built yet, so here is the normal analysis.") == 1 and "Scores card" in [b["title"] for b in last_rec(_dpQ)["payload"]["blocks"]]
       and "Chart patterns are not available yet." not in _tQ)
 
+print("--- the side rule per period, the same as apps/mobile/src/probability/lines.ts moveSide (owner 2026-12-25)")
+from agent import tools as _T  # noqa: E402
+_R = lambda tf, r, u, d: _T.move_side_why({"timeframe": tf, "score_rank": r, "rank_total": 2014, "mv_up_pct": 1, "mv_dn_pct": 1, "mv_up_came_true": u, "mv_dn_came_true": d})  # noqa: E731
+check("Reliance 24 Dec: 2 weeks rise (top half), 1.5 months fall (65 is 60%+ and higher), 6 months rise (not top 20%, rise 66 >= fall 53)",
+      [_R("short", 121, 58, 62)[0], _R("medium", 246, 58, 65)[0], _R("long", 603, 66, 53)[0]] == ["rise", "fall", "rise"])
+check("1.5 months with neither side 60%+ uses the 2-week rule; 6 months top 20% always rise; 6 months top half with a stronger fall shows the fall",
+      _R("medium", 246, 55, 59)[0] == "rise" and _R("medium", 1800, 55, 59)[0] == "fall" and _R("long", 300, 50, 60)[0] == "rise"
+      and _R("long", 603, 53, 60)[0] == "fall" and _R("short", 1800, 60, 53)[0] == "rise" and _R("short", 121, 50, 65)[0] == "rise")
+
 print("--- company numbers: the report date once, placeholders hidden (design review 2026-12-23)")
 _ff = lambda fld, v, d="2026-11-30": {"id": f"fundamentals.X.{fld}", "tool": "fundamentals", "field": fld, "value": v, "as_of": d, "source": "t", "status": "fresh",  # noqa: E731
                                      "label": fld, "unit": "", "symbol": "X", "qualifier": None, "display": str(v), "external": False}

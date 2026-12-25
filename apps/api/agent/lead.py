@@ -127,9 +127,16 @@ def general_periods(slots: Dict[str, Slot]) -> List[str]:
     return [p for p in PERIODS if f"move_{p}" in slots]
 
 
+# why the stock page shows its side: the same codes and words as agent/tools.py SIDE_WHY (fall-side codes: 3, 5, 8)
 PAGE_WHY = {1: "it ranks in the top half of today's stocks",
             2: "its rise reading came true clearly more often than its fall reading",
-            3: "it ranks in the bottom half of today's stocks"}
+            3: "it ranks in the bottom half of today's stocks",
+            4: "its rise reading came true more often, at 60 in 100 or more",
+            5: "its fall reading came true more often, at 60 in 100 or more",
+            6: "it ranks in the top fifth of today's stocks",
+            7: "its rise reading came true at least as often as its fall reading",
+            8: "its fall reading came true more often"}
+FALL_WHY = frozenset({3, 5, 8})
 
 
 def page_side_note(ctx: BlockContext, symbol: str, name: str, periods: Sequence[str] = PERIODS) -> Optional[str]:
@@ -141,7 +148,7 @@ def page_side_note(ctx: BlockContext, symbol: str, name: str, periods: Sequence[
         if f is None or not is_num(f.get("value")) or int(f["value"]) not in PAGE_WHY:
             continue
         why = int(f["value"])
-        groups.setdefault(("fall" if why == 3 else "rise", why), []).append(DURATION[p])
+        groups.setdefault(("fall" if why in FALL_WHY else "rise", why), []).append(DURATION[p])
     if not groups:
         return None
     parts = []
