@@ -49,6 +49,12 @@ app.add_middleware(
 from services.etag import ETagMiddleware  # noqa: E402
 app.add_middleware(ETagMiddleware)
 
+# Smaller answers on mobile data (owner 2026-12-25): gzip for answers of 1 KB or more. Added last, so it is the outer layer and
+# the ETag is still taken from the plain answer. The chat routes stream live (text/event-stream) and this Starlette version would
+# compress (and so hold back) a stream, so they are left out.
+from services.compression import SelectiveGZipMiddleware  # noqa: E402
+app.add_middleware(SelectiveGZipMiddleware, minimum_size=1000)
+
 app.include_router(stocks.router)
 app.include_router(portfolio.router)
 app.include_router(health.router)

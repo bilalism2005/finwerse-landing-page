@@ -33,7 +33,7 @@ Quantifies the rupee cost of a user's emotionally-driven ("impulse") trades by c
 - Requires `stock_historical_scores` to be dated, append-only history — shared infrastructure requirement with the chatbot's (currently unbuilt) backtest tool, see `spec/capabilities/ask-ai-chatbot.md`
 
 ## Known Gap (found during this spec migration)
-`/analyzer/custom-impulse` is **unauthenticated** — unlike every other portfolio-adjacent endpoint in the product, it accepts arbitrary trade data from any caller with no `auth.get_current_user` dependency. This endpoint does not appear in the original PRD at all. Confirm whether public/anonymous access is intentional (e.g. a "try it without an account" demo path) before treating this as correct.
+**Closed 2026-12-25 (owner):** `/analyzer/custom-impulse` now needs a signed-in user, takes at most 100 trades a call and at most 20 calls per user in 10 minutes (`spec/api.md`). The mobile app already sends the login token on every call, so the Impulse screen is unchanged. (Before: unauthenticated, accepting arbitrary trade data from any caller.)
 
 ## Mobile Impulse Analyzer redesign pass (2026-08-25) — return-shape check
 
@@ -43,4 +43,4 @@ During the mobile redesign, `evaluate_single_trade` (`apps/api/routers/analyzer.
 - [x] A losing trade with buy-right+sell-right is classified Not Impulse with no counterfactual computed
 - [x] Counterfactual profit is computed at the same capital deployed as the actual trade, not the same share quantity
 - [x] A trade missing historical score data at either date is excluded from analysis, not defaulted to a guess
-- [ ] Whether `/analyzer/custom-impulse`'s lack of auth is intentional — unresolved, see Known Gap
+- [x] `/analyzer/custom-impulse` auth: decided 2026-12-25, login required and rate limited (see Known Gap)

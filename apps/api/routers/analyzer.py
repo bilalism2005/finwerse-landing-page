@@ -1,7 +1,10 @@
-from typing import List, Optional
+from typing import Dict, List, Optional
 import datetime
-from pydantic import BaseModel
-from fastapi import APIRouter, Depends
+import threading
+import time
+from collections import deque
+from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import select, desc, text
 import math
@@ -22,8 +25,34 @@ class CustomTradeItem(BaseModel):
     quantity: int
     intended_holding_period: Optional[str] = "short"
 
+# Owner 2026-12-25: /custom-impulse needed no login (a tracked gap). It now needs a signed-in user, takes at most
+# CUSTOM_MAX_TRADES trades a call (each trade runs several database reads) and at most CUSTOM_CALLS_PER_WINDOW calls per user
+# in CUSTOM_WINDOW_SECONDS (kept in this process; enough for one server).
+CUSTOM_MAX_TRADES = 100
+CUSTOM_CALLS_PER_WINDOW = 20
+CUSTOM_WINDOW_SECONDS = 600
+_custom_calls: Dict[str, deque] = {}
+_custom_lock = threading.Lock()
+
+
+def custom_rate_ok(user_id: str, now: Optional[float] = None) -> bool:
+    """True and counted when this user may call /custom-impulse now; False when the limit is reached."""
+    now = time.monotonic() if now is None else now
+    with _custom_lock:
+        q = _custom_calls.setdefault(user_id, deque())
+        while q and now - q[0] >= CUSTOM_WINDOW_SECONDS:
+            q.popleft()
+        if len(q) >= CUSTOM_CALLS_PER_WINDOW:
+            return False
+        q.append(now)
+        if len(_custom_calls) > 10000:          # never grows without bound
+            for k in [k for k, v in _custom_calls.items() if not v][:5000]:
+                _custom_calls.pop(k, None)
+        return True
+
+
 class CustomImpulseRequest(BaseModel):
-    trades: List[CustomTradeItem]
+    trades: List[CustomTradeItem] = Field(..., max_length=CUSTOM_MAX_TRADES)
 
 def get_historical_score(db: Session, symbol: str, date_val, timeframe: str):
     score_record = db.query(models.StockHistoricalScore).filter(
@@ -198,12 +227,15 @@ def analyze_impulse(
 @router.post("/custom-impulse")
 def analyze_custom_impulse(
     request: CustomImpulseRequest,
+    current_user_id: str = Depends(auth.get_current_user),
     db: Session = Depends(get_db)
 ):
     """
     Analyzes user-submitted custom trades against historical technical indicators
-    and calculates counterfactual timing and avoidable impulse cost.
+    and calculates counterfactual timing and avoidable impulse cost. Signed-in users only, rate limited.
     """
+    if not custom_rate_ok(current_user_id):
+        raise HTTPException(status_code=429, detail="Too many trade checks in a short time. Please try again in a few minutes.")
     impulse_trades = []
     total_cost = 0.0
     monthly_costs = {}

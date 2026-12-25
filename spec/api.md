@@ -101,11 +101,13 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 **Response:** `{"total_cost", "monthly_costs": {YYYY-MM: cost}, "trades": [...]}`
 **Logic:** for each losing sold trade, compares actual buy/sell timing against the nearest date where the historical technical score was ≥80 (good buy) / ≤-80 (good sell), computes a counterfactual profit at equal capital deployed, and reports the rupee cost of the gap. Only losing trades are evaluated; trades missing historical score data are skipped.
 
-### `POST /analyzer/custom-impulse` (no auth)
+### `POST /analyzer/custom-impulse` (auth required since 2026-12-25)
 **Purpose:** Same impulse analysis for arbitrary user-submitted trades — the "Custom Trade Analyzer" (not limited to the user's real portfolio).
 **Request:** `{trades: [{stock_symbol, buy_price, buy_date, sell_price, sell_date, quantity, intended_holding_period?}]}`
 **Response:** same shape as `/analyzer/impulse`, but includes non-losing trades too (`is_impulse: false, rupee_cost: 0.0` when buy+sell timing was already good).
-**Note:** unauthenticated by design — lets a visitor test hypothetical trades. If this is intentional, keep; if not, it's a spec-vs-code gap worth flagging (`spec/roadmap.md` → Open Decisions).
+**Note (owner 2026-12-25):** needs a signed-in user (`auth.get_current_user`, 401 without a token), takes at most 100 trades a call (422 above), and at most 20 calls per user in 10 minutes (429 "Too many trade checks in a short time. Please try again in a few minutes.", kept in the server process). Previously unauthenticated (the tracked gap, now closed).
+
+**All endpoints (2026-12-25):** answers of 1 KB or more are gzip-compressed when the client asks for it (`services/compression.py`, outside the ETag check); the live-streamed chat routes (`/chat`, `/chatbot`) are never compressed.
 
 ### `POST /alerts` (auth required)
 **Purpose:** Create a threshold alert.
