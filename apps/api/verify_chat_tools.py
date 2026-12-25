@@ -1499,6 +1499,40 @@ check("1.5 months with neither side 60%+ uses the 2-week rule; 6 months top 20% 
       _R("medium", 246, 55, 59)[0] == "rise" and _R("medium", 1800, 55, 59)[0] == "fall" and _R("long", 300, 50, 60)[0] == "rise"
       and _R("long", 603, 53, 60)[0] == "fall" and _R("short", 1800, 60, 53)[0] == "rise" and _R("short", 121, 50, 65)[0] == "rise")
 
+print("--- the router model names the listed company a name now is, code checks it (owner 2026-12-25: 'Cairn oil', 'Microsoft')")
+
+
+def _hint_router(hints_by_msg, mentions_by_msg):
+    def fn(req):
+        msg = req.meta.get("message", "")
+        out = _json.loads(keyword_router_json(req))
+        if msg in hints_by_msg:
+            out.update({"intents": ["stock_overview"], "stock_mentions": mentions_by_msg.get(msg, []), "uses_that_stock": False,
+                        "company_hints": hints_by_msg[msg]})
+        return _json.dumps(out)
+    return fn
+
+
+_hrows = [("VEDL", "Vedanta Limited", None, 1), ("KERNEX", "Kernex Microsystems (India) Limited", None, 3)]
+_hint = {"Cairn oil": [{"said": "Cairn oil", "listed_as": "Vedanta Limited"}],
+         "Microsoft": [{"said": "Microsoft", "listed_as": "NOT_LISTED_IN_INDIA"}],
+         "Tell me about foobar corp": [{"said": "foobar corp", "listed_as": "Foobar Global Limited"}],
+         "TCS": [{"said": "TCS", "listed_as": "Infosys Limited"}]}
+_ment = {"Cairn oil": ["Cairn oil"], "Microsoft": ["Microsoft"], "Tell me about foobar corp": ["foobar corp"], "TCS": ["TCS"]}
+_agH2, _dpH2, _ = make_agent(extra_rows=_hrows, router_models=[ScriptedModel("fake-router", _hint_router(_hint, _ment))])
+_eC = run(collect(_agH2, user_id="u_none", message="Cairn oil", thread_id="h1", client_message_id="h1"))
+_cC = [e for e in _eC if e.event in ("choices", "confirm")]
+check("'Cairn oil' (model: now Vedanta Limited) asks 'Do you mean Vedanta Limited?', never answers on the guess",
+      bool(_cC) and "Do you mean Vedanta Limited?" in str(_cC[0].data) and "Scores card" not in text_of(_eC))
+_eM2 = run(collect(_agH2, user_id="u_none", message="Microsoft", thread_id="h2", client_message_id="h2"))
+check("'Microsoft' (model: not listed in India) says so plainly, and never shows Kernex",
+      "Microsoft is not listed on the Indian stock exchanges" in text_of(_eM2) and "Kernex" not in text_of(_eM2) + str([e.data for e in _eM2]))
+_eF = run(collect(_agH2, user_id="u_none", message="Tell me about foobar corp", thread_id="h3", client_message_id="h3"))
+check("a company the model names that is not exactly in our list is ignored: the usual 'could not find' question",
+      "could not find a stock" in (text_of(_eF) + str([e.data for e in _eF])) and "Foobar Global" not in text_of(_eF))
+run(collect(_agH2, user_id="u_none", message="TCS", thread_id="h4", client_message_id="h4"))
+check("an exact match on the user's own words wins over the model's suggestion (TCS stays TCS)", last_rec(_dpH2)["stock_symbols"] == ["TCS"])
+
 print("--- company numbers: the report date once, placeholders hidden (design review 2026-12-23)")
 _ff = lambda fld, v, d="2026-11-30": {"id": f"fundamentals.X.{fld}", "tool": "fundamentals", "field": fld, "value": v, "as_of": d, "source": "t", "status": "fresh",  # noqa: E731
                                      "label": fld, "unit": "", "symbol": "X", "qualifier": None, "display": str(v), "external": False}

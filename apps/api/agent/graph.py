@@ -389,6 +389,39 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 mentions.append(m)
             else:
                 unresolved.append(phrase)
+        # Owner 2026-12-25 ("Cairn oil" found nothing, "Microsoft" matched Kernex): the router model may say which listed company a name
+        # now is (merger, rename, brand) or that it is not listed in India. Code checks it: an exact match on the user's own words always
+        # wins; the model's company must be an exact name in our stock list, and it is only ever a "Do you mean ...?", never used silently.
+        not_listed: List[str] = []
+        for h in rr.company_hints:
+            said, listed, key = h["said"], h["listed_as"], _norm(h["said"])
+            if not key or (key not in _norm(message) and key not in earlier):
+                continue                                   # only words the user wrote
+            idx = next((i for i, x in enumerate(mentions) if _norm(x.phrase) == key), None)
+            own = mentions[idx] if idx is not None else None
+            if own is not None and own.kind == "clear" and own.chosen and own.chosen.exact:
+                continue
+            if own is not None and own.kind == "choices" and listed != router_mod.NOT_LISTED:
+                hit = resolver.resolve_phrase(listed)
+                if hit.chosen and any(c.symbol == hit.chosen.symbol for c in own.candidates):
+                    continue                               # "Aditya birla": the user picks from the list, the model's pick is one of them
+            if listed == router_mod.NOT_LISTED:
+                if idx is not None:
+                    mentions.pop(idx)
+                unresolved = [u for u in unresolved if _norm(u) != key]
+                not_listed.append(said)
+                continue
+            mm = resolver.resolve_phrase(listed)
+            if not (mm.kind == "clear" and mm.chosen and mm.chosen.exact):
+                continue                                   # the model's company is not exactly one of ours: ignored
+            if own is not None and own.chosen and own.chosen.symbol == mm.chosen.symbol:
+                continue
+            ask = Mention(said, "confirm", mm.chosen, [mm.chosen], assumed=True, confidence="confirm")
+            if idx is not None:
+                mentions[idx] = ask
+            else:
+                mentions.append(ask)
+            unresolved = [u for u in unresolved if _norm(u) != key]
         seen = {m.chosen.symbol for m in mentions if m.chosen}
         # The model says this is about a stock but named none (seen with short tickers after a mistyped turn: "tell me about hal"
         # after "tell me about half"): an exact hit of the free scan, which never takes an ordinary word, is the stock meant.
@@ -523,7 +556,9 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         fixed: Optional[Dict[str, Any]] = None
         kind = "stock"
         has_letters = bool(re.search(r"[A-Za-z]", message))
-        if "out_of_scope" in intents:
+        if not_listed and not any(m.chosen for m in mentions) and not unresolved:
+            kind, fixed = "out_of_scope", {"text": templates.not_listed_in_india(not_listed), "outcome": "declined"}
+        elif "out_of_scope" in intents:
             kind, fixed = "out_of_scope", {"text": templates.fixed_out_of_scope(message), "outcome": "declined"}
         elif trade_ctx:
             kind = "trade_choice"

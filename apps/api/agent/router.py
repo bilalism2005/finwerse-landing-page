@@ -37,6 +37,7 @@ class RouterResult:
     refers_to_own_trade: bool = False  # the user talks about a trade or position of their own (model-judged, any wording; M4)
     wants: List[str] = field(default_factory=list)   # data the user asks for about a stock (owner 2026-12-23: show only what is needed)
     side: str = ""                     # "rise" | "fall" when THIS message asks about one side of the scores card (model-judged, owner 2026-12-25)
+    company_hints: List[Dict[str, str]] = field(default_factory=list)   # {"said", "listed_as"}: a company known by another name (owner 2026-12-25)
     asks_to_act: bool = False         # the user asks whether to act (do something with money, shares or a position), about a stock or not (rule 10g; model-judged)
     unavailable_reason: str = ""      # "rate_limited" | "error" when the model could not be used (keyword fallback)
     source: str = "keyword"        # "model" | "keyword"
@@ -238,6 +239,20 @@ def _strs_capped(v: Any, max_items: int, max_chars: int) -> List[str]:
     return [x.strip()[:max_chars] for x in _strs(v)][:max_items]
 
 
+NOT_LISTED = "NOT_LISTED_IN_INDIA"
+
+
+def _hints(raw: Any) -> List[Dict[str, str]]:
+    """company_hints, cleaned: at most 3 {"said", "listed_as"} pairs of short strings; anything else is dropped."""
+    out: List[Dict[str, str]] = []
+    for h in raw if isinstance(raw, list) else []:
+        if isinstance(h, dict) and isinstance(h.get("said"), str) and isinstance(h.get("listed_as"), str):
+            said, listed = h["said"].strip()[:60], h["listed_as"].strip()[:80]
+            if said and listed:
+                out.append({"said": said, "listed_as": listed})
+    return out[:3]
+
+
 def normalise_router_data(data: Dict[str, Any]) -> Dict[str, Any]:
     """Defaults for every missing or mistyped field (json_object mode has no schema to enforce them). List lengths and string lengths are capped."""
     return {
@@ -256,6 +271,7 @@ def normalise_router_data(data: Dict[str, Any]) -> Dict[str, Any]:
         "refers_to_own_trade": _bool(data.get("refers_to_own_trade")),
         "wants": [w for w in dict.fromkeys(data.get("wants") or []) if w in WANTS] if isinstance(data.get("wants"), list) else [],
         "side": data.get("side") if data.get("side") in ("rise", "fall") else "",
+        "company_hints": _hints(data.get("company_hints")),
     }
 
 
@@ -333,7 +349,7 @@ async def route(models: ModelChain, message: str, window: Sequence[Dict[str, str
         horizon_words=data["horizon_words"], periods=data["periods"], topic=data["topic"], answers_pending=data["answers_pending"], trade_statement=data["trade_statement"],
         wants_stock_ideas=data["wants_stock_ideas"], asks_forecast=data["asks_forecast"], criteria_request=data["criteria_request"],
         criteria_text=data["criteria_text"], refers_to_own_trade=data["refers_to_own_trade"], asks_to_act=data["asks_to_act"],
-        wants=data["wants"], side=data["side"], source="model", model=chain.response.model, tokens_in=chain.response.tokens_in, tokens_out=chain.response.tokens_out)
+        wants=data["wants"], side=data["side"], company_hints=data["company_hints"], source="model", model=chain.response.model, tokens_in=chain.response.tokens_in, tokens_out=chain.response.tokens_out)
     logger.info("router answered by model %s (attempts %s)", chain.response.model, [a.get("outcome") for a in chain.attempts])
     res.guarantee = kw.guarantee
     res.non_english = kw.non_english

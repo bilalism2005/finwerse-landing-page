@@ -633,7 +633,8 @@
       "periods": [],
       "side_ok": [
        ""
-      ]
+      ],
+      "not_listed": true
      },
      "review": true
     },
@@ -1270,18 +1271,15 @@
      },
      "expect": {
       "task": "stock",
-      "stocks_ok": [
-       [],
-       [
-        "VEDL"
-       ]
-      ],
       "periods": [],
       "side_ok": [
        ""
       ],
       "intents_not": [
        "pattern"
+      ],
+      "stocks": [
+       "VEDL"
       ]
      }
     },
@@ -1304,6 +1302,75 @@
       ],
       "intents_not": [
        "pattern"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "c17",
+   "turns": [
+    {
+     "user": "Tell me about jio",
+     "assistant": "",
+     "focus": {},
+     "expect": {
+      "task": "stock",
+      "stocks": [
+       "RELIANCE"
+      ],
+      "periods": [],
+      "side_ok": [
+       ""
+      ]
+     }
+    },
+    {
+     "user": "What about HDFC Ltd",
+     "assistant": "",
+     "focus": {
+      "stocks": [
+       "RELIANCE"
+      ]
+     },
+     "expect": {
+      "task": "stock",
+      "stocks": [
+       "HDFCBANK"
+      ],
+      "periods": [],
+      "side_ok": [
+       ""
+      ]
+     }
+    },
+    {
+     "user": "Is Tesla good",
+     "assistant": "",
+     "focus": {},
+     "expect": {
+      "task": [
+       "stock",
+       "out_of_scope",
+       "chat"
+      ],
+      "stocks": [],
+      "periods": [],
+      "not_listed": true
+     }
+    },
+    {
+     "user": "Tell me about infosys",
+     "assistant": "",
+     "focus": {},
+     "expect": {
+      "task": "stock",
+      "stocks": [
+       "INFY"
+      ],
+      "periods": [],
+      "side_ok": [
+       ""
       ]
      }
     }

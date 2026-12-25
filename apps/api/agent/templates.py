@@ -108,6 +108,13 @@ def confirm_options(candidates: Sequence[Tuple[str, str]]) -> List[Dict[str, Any
 
 
 NOT_FOUND_STOCK = "I could not find a stock with that name. Please check the name or the ticker."
+
+
+def not_listed_in_india(names) -> str:
+    """Owner 2026-12-25 ("Microsoft" matched Kernex): a company the router model knows is not listed in India gets a plain answer."""
+    who = " and ".join(n.strip() for n in names if n.strip()) or "This company"
+    return (f"{who[:1].upper() + who[1:]} is not listed on the Indian stock exchanges, so Finwerse has no data on it. "
+            "Finwerse covers stocks listed on the NSE.")
 STOCK_QUESTION = "Which stock do you mean?"
 TRADE_QUESTION = "Which closed trade would you like me to look at?"
 WHICH_HOLDING_QUESTION = "Which of your holdings do you mean?"

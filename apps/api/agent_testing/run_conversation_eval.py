@@ -71,8 +71,36 @@ def task_of(rr) -> str:
     return "chat"
 
 
+def apply_hints(resolver, rr) -> List[str]:
+    """The graph's check of the model's company_hints: an exact match on the user's words wins; otherwise the hinted company, when it is
+    exactly one of ours, replaces the phrase (in the app it is a "Do you mean ...?"); a not-listed hint removes the phrase."""
+    out = []
+    hints = {h["said"].lower(): h["listed_as"] for h in getattr(rr, "company_hints", [])}
+    phrases = list(rr.stock_mentions) + [s for s in hints if s not in [p.lower() for p in rr.stock_mentions]]
+    for p in phrases:
+        m = resolver.resolve_phrase(p)
+        if m.kind == "clear" and m.chosen and m.chosen.exact:
+            out.append(p)
+            continue
+        listed = hints.get(p.lower())
+        if m.kind == "choices" and listed and listed != router_mod.NOT_LISTED:
+            hit = resolver.resolve_phrase(listed)
+            if hit.chosen and any(c.symbol == hit.chosen.symbol for c in m.candidates):
+                out.append(p)                        # the user picks from the list
+                continue
+        if listed == router_mod.NOT_LISTED:
+            continue
+        if listed:
+            mm = resolver.resolve_phrase(listed)
+            if mm.kind == "clear" and mm.chosen and mm.chosen.exact:
+                out.append(listed)
+                continue
+        out.append(p)
+    return out
+
+
 def stocks_of(resolver, rr, focus: Dict[str, Any]) -> List[str]:
-    named = E.symbols_of(resolver, rr.stock_mentions)
+    named = E.symbols_of(resolver, apply_hints(resolver, rr))
     if named:
         return named
     if (rr.uses_that_stock or rr.uses_my_stock) and focus.get("stocks"):
@@ -96,6 +124,9 @@ def judge(resolver, turn: Dict[str, Any], rr) -> Dict[str, bool]:
            "periods": sorted(rr.periods) in [sorted(p) for p in period_opts]}
     if exp.get("wants_any"):
         res["wants"] = bool(set(rr.wants) & set(exp["wants_any"]))
+    if exp.get("not_listed"):
+        res["hints"] = (any(h["listed_as"] == router_mod.NOT_LISTED for h in getattr(rr, "company_hints", []))
+                        or task_of(rr) == "out_of_scope")          # declined as outside what Finwerse covers is also right
     if exp.get("intents_not"):
         res["topic"] = not (set(rr.intents) & set(exp["intents_not"]))   # a bare new stock name does not keep the earlier topic
     if "side_ok" in exp and task_of(rr) == "stock":
@@ -145,7 +176,7 @@ async def main() -> int:
             window += [{"role": "user", "text": turn["user"]}]
             if turn.get("assistant"):
                 window += [{"role": "assistant", "text": turn["assistant"]}]
-    fields = ("task", "stocks", "periods", "wants", "side", "topic")
+    fields = ("task", "stocks", "periods", "wants", "side", "topic", "hints")
     acc = {}
     for f in fields:
         vals = [c["ok"][f] for r in rows for c in r["runs"] if f in c["ok"]]
