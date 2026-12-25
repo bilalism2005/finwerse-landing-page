@@ -15,6 +15,9 @@ Rules: a stock in the bottom `cut` share of the day shows the fall row unless it
 points or more; everyone else shows the rise row. Settings are chosen on 2016-2021 only and then checked once on 2022-2026.
 
     python -m training.row_choice_study <pilot dir> --out row_choice.json
+
+Also tested (owner 2026-12-25): "if either side's accuracy is at least B, show the side with the higher accuracy whatever the
+rank", for B = 55, 58, 60, 62, 65, and with no bar at all.
 """
 import argparse
 import json
@@ -78,6 +81,16 @@ def apply(d: pd.DataFrame, cut: float, gap) -> np.ndarray:
     return low & ~override
 
 
+def apply_accuracy(d: pd.DataFrame, bar: float) -> np.ndarray:
+    """Owner 2026-12-25: when either side's accuracy is at least `bar`, show the side with the higher accuracy whatever the rank;
+    otherwise (and on a tie) today's rule."""
+    fall = apply(d, 0.5, 7)
+    up, dn = d["up_chance"].to_numpy(), d["dn_chance"].to_numpy()
+    strong = (np.maximum(up, dn) >= bar) & (up != dn)
+    fall[strong] = dn[strong] > up[strong]
+    return fall
+
+
 def score(d: pd.DataFrame, fall: np.ndarray) -> dict:
     bigger = np.where(fall, 1 - d["rise_bigger"], d["rise_bigger"])
     claim = np.where(fall, d["dn_hit"], d["up_hit"])
@@ -119,6 +132,10 @@ def main(argv=None) -> int:
             "best_gap_half_cut": {"cut": 0.5, "gap": best_gap["gap"], "dev": best_gap["dev"],
                                   "hold": score(hold, apply(hold, 0.5, best_gap["gap"]))},
             "best_any": {"cut": best["cut"], "gap": best["gap"], "dev": best["dev"], "hold": score(hold, apply(hold, best["cut"], best["gap"]))},
+            "accuracy_rule": {str(bar): {"dev": score(dev, apply_accuracy(dev, bar)), "hold": score(hold, apply_accuracy(hold, bar)),
+                                         "switched_pct_hold": round(100 * float((apply_accuracy(hold, bar) != apply(hold, 0.5, 7)).mean()), 1)}
+                              for bar in (55, 58, 60, 62, 65)},
+            "higher_accuracy_always": {"dev": score(dev, apply_accuracy(dev, 0)), "hold": score(hold, apply_accuracy(hold, 0))},
             "grid_dev": grid,
         }
         print(label, json.dumps({k: v for k, v in res[str(hz)].items() if k != "grid_dev"}), flush=True)

@@ -50,3 +50,23 @@ Two ways a shown row is judged:
 - If fewer fall rows is wanted for weak stocks, the one change with support is "bottom 30% shows the fall row" for 2 weeks
   and 1.5 months. It needs the live trial to confirm before it ships.
 - Keep the fall row's wording plain about what it is: the risk side, with its own accuracy shown.
+
+## Owner's rule: "if either side's accuracy is 60%+, show the side with the higher accuracy" (2026-12-25)
+
+Same data and split. Otherwise (and on a tie) today's rule. Bars tried: 55, 58, 60, 62, 65, and no bar at all.
+Numbers on 2022-2026 (bigger move right / claim came true / fall row shown / share of stock-days that change row):
+
+| Period | Today's rule | Bar 60 | Bar 65 | Always the higher accuracy |
+|---|---|---|---|---|
+| 2 weeks | 50.7 / 60.0 / 42% | 49.4 / 60.5 / 54% / 15% change | 50.6 / 60.2 / 44% / 2% change | 50.1 / 59.9 / 22% |
+| 1.5 months | 50.8 / 58.8 / 29% | 49.2 / 59.5 / 31% / 19% change | 49.6 / 59.1 / 35% / 7% change | 48.5 / 57.9 / 21% |
+| 6 months | 52.3 / 58.4 / 24% | 50.0 / 60.0 / 29% / 20% change | 50.4 / 59.4 / 29% / 6% change | 48.4 / 60.1 / 34% |
+
+What it means:
+- The shown number comes true slightly more often (+0.5 to +1.6 points at bar 60), but the side shown is the bigger move
+  less often (-1.3 to -2.3 points). The two measures pull apart.
+- Why: the accuracy is measured per size of move, and a smaller claimed move is easier to reach. Choosing the side with
+  the higher accuracy mostly chooses the smaller, safer claim (Reliance 1.5 months: fall 4.6% at 65% against rise 5.7% at
+  58%), not the side that tells more about the stock.
+- At 6 months the rule is unstable: on 2016-2021 its worst year was right only 24 times in 100 (today's rule: 44).
+- Recommendation: do not adopt. Bar 65 is nearly today's rule (2-7% of stock-days change) and adds nothing measurable.
