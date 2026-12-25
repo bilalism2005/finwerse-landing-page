@@ -1472,6 +1472,24 @@ check("the lookup lists prefixes, aliases and typos and skips filler and numbers
       [p for p, _ in _r2.lookup_words("what is the price of pw and ril for 30 days")] == ["pw", "ril"]
       and [p for p, _ in _r2.lookup_words("relaince news")] == ["relaince"])
 
+print("--- what is not built yet is never the whole answer (owner 2026-12-25: 'Cairn oil' / 'Pnb' after a pattern question)")
+
+
+def _pattern_router(req):
+    out = _json.loads(keyword_router_json(req))
+    if req.meta.get("message", "") == "What's the pattern":
+        out.update({"intents": ["pattern"], "stock_mentions": [], "uses_that_stock": True})
+    return _json.dumps(out)
+
+
+_agQ, _dpQ, _ = make_agent(router_models=[ScriptedModel("fake-router", _pattern_router)])
+run(collect(_agQ, user_id="u_none", message="Tell me about Reliance", thread_id="pt", client_message_id="pt1"))
+_eQ = run(collect(_agQ, user_id="u_none", message="What's the pattern", thread_id="pt", client_message_id="pt2"))
+_tQ = text_of(_eQ)
+check("a pattern-only question gets the stock's normal analysis with one line saying patterns are not built yet",
+      _tQ.count("Chart patterns are not built yet, so here is the normal analysis.") == 1 and "Scores card" in [b["title"] for b in last_rec(_dpQ)["payload"]["blocks"]]
+      and "Chart patterns are not available yet." not in _tQ)
+
 print("--- company numbers: the report date once, placeholders hidden (design review 2026-12-23)")
 _ff = lambda fld, v, d="2026-11-30": {"id": f"fundamentals.X.{fld}", "tool": "fundamentals", "field": fld, "value": v, "as_of": d, "source": "t", "status": "fresh",  # noqa: E731
                                      "label": fld, "unit": "", "symbol": "X", "qualifier": None, "display": str(v), "external": False}

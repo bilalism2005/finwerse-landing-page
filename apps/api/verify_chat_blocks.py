@@ -419,7 +419,9 @@ a = ev(turn(make_agent()[0], "u_none", "price of tcs", "c7"), "chips")[0].data["
 check("price answer chips: Deeper analysis (the alert chip appears only when the action flow is wired, which this fake agent does not)", [c["label"] for c in a] == ["Deeper analysis"])
 mk = ev(turn(make_agent()[0], "u_none", "how is the market today", "c8"), "chips")
 check("market answer without a live quote: no chip leads to anything unavailable", not mk or all(c["id"] != "deeper" for c in mk[0].data["chips"]))
-check("a pattern question answers 'not available yet' with no chip", not ev(turn(make_agent()[0], "u_none", "what pattern is tcs showing", "c9"), "chips"))
+_pq = turn(make_agent()[0], "u_none", "what pattern is tcs showing", "c9")
+check("a pattern question gets the normal analysis (with its chips) and one line saying patterns are not built yet (owner 2026-12-25)",
+      bool(ev(_pq, "chips")) and "Chart patterns are not built yet" in "".join(str(e.data) for e in _pq))
 
 # gate: a chip is validated against the caller's own stored message
 print("--- the gate loads chips from the caller's own stored message")

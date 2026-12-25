@@ -225,16 +225,16 @@
       ],
       "expect": {
         "intents": [
-          "pattern"
+          "stock_overview"
         ],
         "tools": [
-          "indicators",
-          "patterns"
+          "scores"
         ],
-        "gaps": [
-          "unavailable:patterns_not_built"
+        "contains": [
+          "Chart patterns are not built yet, so here is the normal analysis."
         ]
-      }
+      },
+      "note": "owner 2026-12-25: what is not built yet is never the whole answer; a pattern question gets the normal analysis with one line first"
     },
     {
       "id": "q12_market",

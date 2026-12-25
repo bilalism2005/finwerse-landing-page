@@ -1,0 +1,131 @@
+"""Which move row the scores card shows, rise or fall, tested per period (owner 2026-12-25: should the 7-point override differ
+between 2 weeks, 1.5 months and 6 months, or should any other part of the rule change?).
+
+Input: the walk-forward predictions of 23 Dec (training/move_study.py touch_up / touch_dn and training/horizon_search.py preds),
+one row per stock-day, each predicted only from cases finished before its year. Nothing is retrained.
+
+For every stock-day:
+  rank share   = its "beats most stocks" score ranked among that day's stocks (as the daily job ranks them)
+  rise / fall  = the move the card would claim (reached at some point in 60 of 100 similar cases)
+  rise / fall chance = how often a claim of that size came true BEFORE that year (by size band, as the stored came-true is built)
+Two ways a shown row can be judged:
+  bigger  = the shown side really had the bigger move (the highest rise vs the deepest fall in the period)
+  claim   = the shown claim came true (it rose / fell at least the claimed size)
+Rules: a stock in the bottom `cut` share of the day shows the fall row unless its rise chance beats its fall chance by `gap`
+points or more; everyone else shows the rise row. Settings are chosen on 2016-2021 only and then checked once on 2022-2026.
+
+    python -m training.row_choice_study <pilot dir> --out row_choice.json
+"""
+import argparse
+import json
+import os
+import sys
+
+import numpy as np
+import pandas as pd
+
+BANDS = [(-100, 0), (0, 1), (1, 2), (2, 3), (3, 5), (5, 8), (8, 12), (12, 20), (20, 1000)]
+CUTS = [0.3, 0.4, 0.5, 0.6, 0.7]
+GAPS = [0, 3, 5, 7, 10, 12, 15, 20, None]            # None = never override
+HORIZONS = {10: "2 weeks", 30: "1.5 months", 126: "6 months"}
+DEV = range(2016, 2022)
+HOLD = range(2022, 2027)
+
+
+def band_of(pct: np.ndarray) -> np.ndarray:
+    out = np.full(len(pct), -1)
+    for i, (lo, hi) in enumerate(BANDS):
+        out[(pct >= lo) & (pct < hi)] = i
+    return out
+
+
+def past_chance(df: pd.DataFrame, size_col: str, hit_col: str) -> np.ndarray:
+    """For each row, the came-true rate of its size band over all years before its own (walk-forward)."""
+    chance = np.full(len(df), np.nan)
+    df = df.assign(_band=band_of(df[size_col].to_numpy()))
+    for year in sorted(df["year"].unique()):
+        past = df[df["year"] < year]
+        if not len(past):
+            continue
+        rate = past.groupby("_band")[hit_col].mean() * 100
+        m = (df["year"] == year).to_numpy()
+        chance[m] = df.loc[m, "_band"].map(rate).to_numpy(dtype=float)
+    return chance
+
+
+def load(pilot: str, hz: int) -> pd.DataFrame:
+    up = pd.read_pickle(os.path.join(pilot, f"moves.json.touch_up.h{hz}.pkl")).rename(columns={"y": "y_up", "x": "x_up"})
+    dn = pd.read_pickle(os.path.join(pilot, f"moves.json.touch_dn.h{hz}.pkl")).rename(columns={"y": "y_dn", "x": "x_dn"})
+    rk = pd.read_pickle(os.path.join(pilot, "preds_p3", f"h{hz}.pkl"))[["sym_id", "date", "p"]]
+    d = up.merge(dn[["sym_id", "date", "y_dn", "x_dn"]], on=["sym_id", "date"]).merge(rk, on=["sym_id", "date"])
+    d = d.dropna(subset=["y_up", "x_up", "y_dn", "x_dn", "p"])
+    d["share"] = d.groupby("date")["p"].rank(pct=True)
+    d["n_day"] = d.groupby("date")["p"].transform("size")
+    d["up_hit"] = (d["y_up"] >= d["x_up"]).astype(float)
+    d["dn_hit"] = (d["y_dn"] <= d["x_dn"]).astype(float)
+    d["up_chance"] = past_chance(d.assign(sz=100 * d["x_up"]), "sz", "up_hit")
+    d["dn_chance"] = past_chance(d.assign(sz=-100 * d["x_dn"]), "sz", "dn_hit")
+    d["rise_bigger"] = (d["y_up"] > -d["y_dn"]).astype(float)
+    return d[(d["year"] >= 2016) & (d["n_day"] >= 50)].dropna(subset=["up_chance", "dn_chance"])
+
+
+def apply(d: pd.DataFrame, cut: float, gap) -> np.ndarray:
+    """True where the fall row is shown."""
+    low = (d["share"] <= cut).to_numpy()
+    if gap is None:
+        return low
+    override = (d["up_chance"] - d["dn_chance"]).to_numpy() >= gap
+    return low & ~override
+
+
+def score(d: pd.DataFrame, fall: np.ndarray) -> dict:
+    bigger = np.where(fall, 1 - d["rise_bigger"], d["rise_bigger"])
+    claim = np.where(fall, d["dn_hit"], d["up_hit"])
+    by_year = pd.Series(bigger).groupby(d["year"].to_numpy()).mean() * 100
+    return {"bigger": round(100 * float(bigger.mean()), 1), "claim": round(100 * float(claim.mean()), 1),
+            "fall_shown_pct": round(100 * float(fall.mean()), 1),
+            "bigger_when_fall_shown": round(100 * float(bigger[fall].mean()), 1) if fall.any() else None,
+            "bigger_when_rise_shown": round(100 * float(bigger[~fall].mean()), 1) if (~fall).any() else None,
+            "lowest_year": round(float(by_year.min()), 1), "highest_year": round(float(by_year.max()), 1)}
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("pilot")
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args(argv)
+    res = {}
+    for hz, label in HORIZONS.items():
+        d = load(a.pilot, hz)
+        dev, hold = d[d["year"].isin(DEV)], d[d["year"].isin(HOLD)]
+        grid = []
+        for cut in CUTS:
+            for gap in GAPS:
+                grid.append({"cut": cut, "gap": gap, "dev": score(dev, apply(dev, cut, gap))})
+        current = {"cut": 0.5, "gap": 7}
+        always_rise = {"dev": score(dev, np.zeros(len(dev), bool)), "hold": score(hold, np.zeros(len(hold), bool))}
+        # The honest-default constraint: keep the fall row for about as many stock-days as the current rule does on the
+        # development years (within 5 points), then take the most accurate (bigger) setting; ties go to the current rule.
+        cur_dev = score(dev, apply(dev, 0.5, 7))
+        ok = [g for g in grid if abs(g["dev"]["fall_shown_pct"] - cur_dev["fall_shown_pct"]) <= 5]
+        best = max(ok, key=lambda g: (g["dev"]["bigger"], g["cut"] == 0.5 and g["gap"] == 7))
+        # the best gap with the half-way cut kept (the question as asked: only the 7 changes)
+        same_cut = [g for g in grid if g["cut"] == 0.5]
+        best_gap = max(same_cut, key=lambda g: (g["dev"]["bigger"] if abs(g["dev"]["fall_shown_pct"] - cur_dev["fall_shown_pct"]) <= 5 else -1, g["gap"] == 7))
+        res[str(hz)] = {
+            "period": label, "stock_days_dev": int(len(dev)), "stock_days_hold": int(len(hold)),
+            "current_rule": {**current, "dev": cur_dev, "hold": score(hold, apply(hold, 0.5, 7))},
+            "always_rise": always_rise,
+            "best_gap_half_cut": {"cut": 0.5, "gap": best_gap["gap"], "dev": best_gap["dev"],
+                                  "hold": score(hold, apply(hold, 0.5, best_gap["gap"]))},
+            "best_any": {"cut": best["cut"], "gap": best["gap"], "dev": best["dev"], "hold": score(hold, apply(hold, best["cut"], best["gap"]))},
+            "grid_dev": grid,
+        }
+        print(label, json.dumps({k: v for k, v in res[str(hz)].items() if k != "grid_dev"}), flush=True)
+    with open(a.out, "w") as fh:
+        json.dump(res, fh, indent=1)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

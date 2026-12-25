@@ -1,0 +1,2036 @@
+{
+ "10": {
+  "period": "2 weeks",
+  "stock_days_dev": 184938,
+  "stock_days_hold": 270136,
+  "current_rule": {
+   "cut": 0.5,
+   "gap": 7,
+   "dev": {
+    "bigger": 52.8,
+    "claim": 59.7,
+    "fall_shown_pct": 21.7,
+    "bigger_when_fall_shown": 45.1,
+    "bigger_when_rise_shown": 54.9,
+    "lowest_year": 46.2,
+    "highest_year": 60.4
+   },
+   "hold": {
+    "bigger": 50.7,
+    "claim": 60.0,
+    "fall_shown_pct": 41.6,
+    "bigger_when_fall_shown": 49.1,
+    "bigger_when_rise_shown": 51.9,
+    "lowest_year": 49.1,
+    "highest_year": 51.7
+   }
+  },
+  "always_rise": {
+   "dev": {
+    "bigger": 54.9,
+    "claim": 59.1,
+    "fall_shown_pct": 0.0,
+    "bigger_when_fall_shown": null,
+    "bigger_when_rise_shown": 54.9,
+    "lowest_year": 44.2,
+    "highest_year": 60.5
+   },
+   "hold": {
+    "bigger": 51.5,
+    "claim": 58.3,
+    "fall_shown_pct": 0.0,
+    "bigger_when_fall_shown": null,
+    "bigger_when_rise_shown": 51.5,
+    "lowest_year": 47.6,
+    "highest_year": 59.4
+   }
+  },
+  "best_gap_half_cut": {
+   "cut": 0.5,
+   "gap": 7,
+   "dev": {
+    "bigger": 52.8,
+    "claim": 59.7,
+    "fall_shown_pct": 21.7,
+    "bigger_when_fall_shown": 45.1,
+    "bigger_when_rise_shown": 54.9,
+    "lowest_year": 46.2,
+    "highest_year": 60.4
+   },
+   "hold": {
+    "bigger": 50.7,
+    "claim": 60.0,
+    "fall_shown_pct": 41.6,
+    "bigger_when_fall_shown": 49.1,
+    "bigger_when_rise_shown": 51.9,
+    "lowest_year": 49.1,
+    "highest_year": 51.7
+   }
+  },
+  "best_any": {
+   "cut": 0.3,
+   "gap": 12,
+   "dev": {
+    "bigger": 53.2,
+    "claim": 58.9,
+    "fall_shown_pct": 17.1,
+    "bigger_when_fall_shown": 45.2,
+    "bigger_when_rise_shown": 54.9,
+    "lowest_year": 45.4,
+    "highest_year": 57.3
+   },
+   "hold": {
+    "bigger": 51.8,
+    "claim": 59.7,
+    "fall_shown_pct": 28.6,
+    "bigger_when_fall_shown": 50.6,
+    "bigger_when_rise_shown": 52.3,
+    "lowest_year": 49.9,
+    "highest_year": 55.5
+   }
+  },
+  "grid_dev": [
+   {
+    "cut": 0.3,
+    "gap": 0,
+    "dev": {
+     "bigger": 54.6,
+     "claim": 59.1,
+     "fall_shown_pct": 1.2,
+     "bigger_when_fall_shown": 37.5,
+     "bigger_when_rise_shown": 54.8,
+     "lowest_year": 44.3,
+     "highest_year": 60.5
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 3,
+    "dev": {
+     "bigger": 53.5,
+     "claim": 58.7,
+     "fall_shown_pct": 6.8,
+     "bigger_when_fall_shown": 39.6,
+     "bigger_when_rise_shown": 54.5,
+     "lowest_year": 44.3,
+     "highest_year": 60.4
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 5,
+    "dev": {
+     "bigger": 53.9,
+     "claim": 59.5,
+     "fall_shown_pct": 11.8,
+     "bigger_when_fall_shown": 45.8,
+     "bigger_when_rise_shown": 55.0,
+     "lowest_year": 45.3,
+     "highest_year": 60.4
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 7,
+    "dev": {
+     "bigger": 53.9,
+     "claim": 59.5,
+     "fall_shown_pct": 11.9,
+     "bigger_when_fall_shown": 45.8,
+     "bigger_when_rise_shown": 55.0,
+     "lowest_year": 45.3,
+     "highest_year": 60.4
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 10,
+    "dev": {
+     "bigger": 53.4,
+     "claim": 59.0,
+     "fall_shown_pct": 14.6,
+     "bigger_when_fall_shown": 44.9,
+     "bigger_when_rise_shown": 54.8,
+     "lowest_year": 45.3,
+     "highest_year": 58.0
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 12,
+    "dev": {
+     "bigger": 53.2,
+     "claim": 58.9,
+     "fall_shown_pct": 17.1,
+     "bigger_when_fall_shown": 45.2,
+     "bigger_when_rise_shown": 54.9,
+     "lowest_year": 45.4,
+     "highest_year": 57.3
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 15,
+    "dev": {
+     "bigger": 52.9,
+     "claim": 58.1,
+     "fall_shown_pct": 22.0,
+     "bigger_when_fall_shown": 45.5,
+     "bigger_when_rise_shown": 55.0,
+     "lowest_year": 45.4,
+     "highest_year": 55.8
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 20,
+    "dev": {
+     "bigger": 53.3,
+     "claim": 58.3,
+     "fall_shown_pct": 28.6,
+     "bigger_when_fall_shown": 47.2,
+     "bigger_when_rise_shown": 55.7,
+     "lowest_year": 49.2,
+     "highest_year": 55.1
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": null,
+    "dev": {
+     "bigger": 53.4,
+     "claim": 58.1,
+     "fall_shown_pct": 30.1,
+     "bigger_when_fall_shown": 47.5,
+     "bigger_when_rise_shown": 55.9,
+     "lowest_year": 49.7,
+     "highest_year": 55.1
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 0,
+    "dev": {
+     "bigger": 54.4,
+     "claim": 59.2,
+     "fall_shown_pct": 1.9,
+     "bigger_when_fall_shown": 38.6,
+     "bigger_when_rise_shown": 54.7,
+     "lowest_year": 44.2,
+     "highest_year": 60.5
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 3,
+    "dev": {
+     "bigger": 52.9,
+     "claim": 58.6,
+     "fall_shown_pct": 9.6,
+     "bigger_when_fall_shown": 39.7,
+     "bigger_when_rise_shown": 54.3,
+     "lowest_year": 44.3,
+     "highest_year": 60.4
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 5,
+    "dev": {
+     "bigger": 53.4,
+     "claim": 59.6,
+     "fall_shown_pct": 16.6,
+     "bigger_when_fall_shown": 45.5,
+     "bigger_when_rise_shown": 55.0,
+     "lowest_year": 45.7,
+     "highest_year": 60.4
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 7,
+    "dev": {
+     "bigger": 53.4,
+     "claim": 59.7,
+     "fall_shown_pct": 16.6,
+     "bigger_when_fall_shown": 45.5,
+     "bigger_when_rise_shown": 55.0,
+     "lowest_year": 45.7,
+     "highest_year": 60.4
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 10,
+    "dev": {
+     "bigger": 52.7,
+     "claim": 58.9,
+     "fall_shown_pct": 20.5,
+     "bigger_when_fall_shown": 44.6,
+     "bigger_when_rise_shown": 54.7,
+     "lowest_year": 45.7,
+     "highest_year": 56.8
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 12,
+    "dev": {
+     "bigger": 52.4,
+     "claim": 58.8,
+     "fall_shown_pct": 23.6,
+     "bigger_when_fall_shown": 44.7,
+     "bigger_when_rise_shown": 54.8,
+     "lowest_year": 45.8,
+     "highest_year": 55.9
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 15,
+    "dev": {
+     "bigger": 51.9,
+     "claim": 57.7,
+     "fall_shown_pct": 29.9,
+     "bigger_when_fall_shown": 45.0,
+     "bigger_when_rise_shown": 54.8,
+     "lowest_year": 45.8,
+     "highest_year": 54.0
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 20,
+    "dev": {
+     "bigger": 52.3,
+     "claim": 57.9,
+     "fall_shown_pct": 38.3,
+     "bigger_when_fall_shown": 46.6,
+     "bigger_when_rise_shown": 55.8,
+     "lowest_year": 50.3,
+     "highest_year": 53.3
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": null,
+    "dev": {
+     "bigger": 52.4,
+     "claim": 57.6,
+     "fall_shown_pct": 40.2,
+     "bigger_when_fall_shown": 46.9,
+     "bigger_when_rise_shown": 56.1,
+     "lowest_year": 50.7,
+     "highest_year": 53.3
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 0,
+    "dev": {
+     "bigger": 54.3,
+     "claim": 59.2,
+     "fall_shown_pct": 2.7,
+     "bigger_when_fall_shown": 39.5,
+     "bigger_when_rise_shown": 54.7,
+     "lowest_year": 44.3,
+     "highest_year": 60.5
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 3,
+    "dev": {
+     "bigger": 52.3,
+     "claim": 58.5,
+     "fall_shown_pct": 12.6,
+     "bigger_when_fall_shown": 39.9,
+     "bigger_when_rise_shown": 54.1,
+     "lowest_year": 44.3,
+     "highest_year": 60.4
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 5,
+    "dev": {
+     "bigger": 52.8,
+     "claim": 59.7,
+     "fall_shown_pct": 21.6,
+     "bigger_when_fall_shown": 45.1,
+     "bigger_when_rise_shown": 54.9,
+     "lowest_year": 46.2,
+     "highest_year": 60.4
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 7,
+    "dev": {
+     "bigger": 52.8,
+     "claim": 59.7,
+     "fall_shown_pct": 21.7,
+     "bigger_when_fall_shown": 45.1,
+     "bigger_when_rise_shown": 54.9,
+     "lowest_year": 46.2,
+     "highest_year": 60.4
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 10,
+    "dev": {
+     "bigger": 51.8,
+     "claim": 58.7,
+     "fall_shown_pct": 26.6,
+     "bigger_when_fall_shown": 44.3,
+     "bigger_when_rise_shown": 54.6,
+     "lowest_year": 46.2,
+     "highest_year": 55.6
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 12,
+    "dev": {
+     "bigger": 51.5,
+     "claim": 58.5,
+     "fall_shown_pct": 30.2,
+     "bigger_when_fall_shown": 44.4,
+     "bigger_when_rise_shown": 54.6,
+     "lowest_year": 46.3,
+     "highest_year": 54.5
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 15,
+    "dev": {
+     "bigger": 50.9,
+     "claim": 57.2,
+     "fall_shown_pct": 37.9,
+     "bigger_when_fall_shown": 44.8,
+     "bigger_when_rise_shown": 54.7,
+     "lowest_year": 46.3,
+     "highest_year": 52.9
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 20,
+    "dev": {
+     "bigger": 51.4,
+     "claim": 57.4,
+     "fall_shown_pct": 47.9,
+     "bigger_when_fall_shown": 46.4,
+     "bigger_when_rise_shown": 56.0,
+     "lowest_year": 50.5,
+     "highest_year": 52.8
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": null,
+    "dev": {
+     "bigger": 51.5,
+     "claim": 57.0,
+     "fall_shown_pct": 50.2,
+     "bigger_when_fall_shown": 46.6,
+     "bigger_when_rise_shown": 56.4,
+     "lowest_year": 50.6,
+     "highest_year": 52.9
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 0,
+    "dev": {
+     "bigger": 54.2,
+     "claim": 59.3,
+     "fall_shown_pct": 3.8,
+     "bigger_when_fall_shown": 40.5,
+     "bigger_when_rise_shown": 54.7,
+     "lowest_year": 44.4,
+     "highest_year": 60.5
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 3,
+    "dev": {
+     "bigger": 51.7,
+     "claim": 58.4,
+     "fall_shown_pct": 15.9,
+     "bigger_when_fall_shown": 40.1,
+     "bigger_when_rise_shown": 53.9,
+     "lowest_year": 44.4,
+     "highest_year": 60.3
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 5,
+    "dev": {
+     "bigger": 52.2,
+     "claim": 59.7,
+     "fall_shown_pct": 26.7,
+     "bigger_when_fall_shown": 45.0,
+     "bigger_when_rise_shown": 54.8,
+     "lowest_year": 46.6,
+     "highest_year": 60.3
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 7,
+    "dev": {
+     "bigger": 52.2,
+     "claim": 59.7,
+     "fall_shown_pct": 26.8,
+     "bigger_when_fall_shown": 44.9,
+     "bigger_when_rise_shown": 54.8,
+     "lowest_year": 46.6,
+     "highest_year": 60.3
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 10,
+    "dev": {
+     "bigger": 51.0,
+     "claim": 58.5,
+     "fall_shown_pct": 32.9,
+     "bigger_when_fall_shown": 44.1,
+     "bigger_when_rise_shown": 54.4,
+     "lowest_year": 46.6,
+     "highest_year": 54.4
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 12,
+    "dev": {
+     "bigger": 50.6,
+     "claim": 58.3,
+     "fall_shown_pct": 37.1,
+     "bigger_when_fall_shown": 44.2,
+     "bigger_when_rise_shown": 54.3,
+     "lowest_year": 46.7,
+     "highest_year": 53.1
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 15,
+    "dev": {
+     "bigger": 49.9,
+     "claim": 56.8,
+     "fall_shown_pct": 45.9,
+     "bigger_when_fall_shown": 44.6,
+     "bigger_when_rise_shown": 54.5,
+     "lowest_year": 46.7,
+     "highest_year": 52.9
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 20,
+    "dev": {
+     "bigger": 50.4,
+     "claim": 57.0,
+     "fall_shown_pct": 57.5,
+     "bigger_when_fall_shown": 46.2,
+     "bigger_when_rise_shown": 56.3,
+     "lowest_year": 48.6,
+     "highest_year": 53.0
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": null,
+    "dev": {
+     "bigger": 50.5,
+     "claim": 56.5,
+     "fall_shown_pct": 60.2,
+     "bigger_when_fall_shown": 46.3,
+     "bigger_when_rise_shown": 56.7,
+     "lowest_year": 48.5,
+     "highest_year": 53.2
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 0,
+    "dev": {
+     "bigger": 54.0,
+     "claim": 59.4,
+     "fall_shown_pct": 5.0,
+     "bigger_when_fall_shown": 40.9,
+     "bigger_when_rise_shown": 54.7,
+     "lowest_year": 44.4,
+     "highest_year": 60.5
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 3,
+    "dev": {
+     "bigger": 51.0,
+     "claim": 58.2,
+     "fall_shown_pct": 19.5,
+     "bigger_when_fall_shown": 40.2,
+     "bigger_when_rise_shown": 53.7,
+     "lowest_year": 44.4,
+     "highest_year": 60.2
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 5,
+    "dev": {
+     "bigger": 51.5,
+     "claim": 59.8,
+     "fall_shown_pct": 32.0,
+     "bigger_when_fall_shown": 44.7,
+     "bigger_when_rise_shown": 54.7,
+     "lowest_year": 47.2,
+     "highest_year": 60.2
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 7,
+    "dev": {
+     "bigger": 51.5,
+     "claim": 59.7,
+     "fall_shown_pct": 32.2,
+     "bigger_when_fall_shown": 44.7,
+     "bigger_when_rise_shown": 54.7,
+     "lowest_year": 47.2,
+     "highest_year": 60.2
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 10,
+    "dev": {
+     "bigger": 50.1,
+     "claim": 58.3,
+     "fall_shown_pct": 39.4,
+     "bigger_when_fall_shown": 43.9,
+     "bigger_when_rise_shown": 54.1,
+     "lowest_year": 47.2,
+     "highest_year": 53.2
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 12,
+    "dev": {
+     "bigger": 49.6,
+     "claim": 58.0,
+     "fall_shown_pct": 44.1,
+     "bigger_when_fall_shown": 44.0,
+     "bigger_when_rise_shown": 54.0,
+     "lowest_year": 47.2,
+     "highest_year": 52.0
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 15,
+    "dev": {
+     "bigger": 48.8,
+     "claim": 56.3,
+     "fall_shown_pct": 54.0,
+     "bigger_when_fall_shown": 44.4,
+     "bigger_when_rise_shown": 54.0,
+     "lowest_year": 47.2,
+     "highest_year": 52.6
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 20,
+    "dev": {
+     "bigger": 49.3,
+     "claim": 56.5,
+     "fall_shown_pct": 67.1,
+     "bigger_when_fall_shown": 45.9,
+     "bigger_when_rise_shown": 56.4,
+     "lowest_year": 46.5,
+     "highest_year": 54.2
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": null,
+    "dev": {
+     "bigger": 49.3,
+     "claim": 55.8,
+     "fall_shown_pct": 70.2,
+     "bigger_when_fall_shown": 46.0,
+     "bigger_when_rise_shown": 57.0,
+     "lowest_year": 46.3,
+     "highest_year": 54.4
+    }
+   }
+  ]
+ },
+ "30": {
+  "period": "1.5 months",
+  "stock_days_dev": 186602,
+  "stock_days_hold": 264889,
+  "current_rule": {
+   "cut": 0.5,
+   "gap": 7,
+   "dev": {
+    "bigger": 53.2,
+    "claim": 59.7,
+    "fall_shown_pct": 25.7,
+    "bigger_when_fall_shown": 41.0,
+    "bigger_when_rise_shown": 57.4,
+    "lowest_year": 41.6,
+    "highest_year": 60.5
+   },
+   "hold": {
+    "bigger": 50.8,
+    "claim": 58.8,
+    "fall_shown_pct": 28.8,
+    "bigger_when_fall_shown": 45.9,
+    "bigger_when_rise_shown": 52.8,
+    "lowest_year": 47.4,
+    "highest_year": 57.1
+   }
+  },
+  "always_rise": {
+   "dev": {
+    "bigger": 57.8,
+    "claim": 59.4,
+    "fall_shown_pct": 0.0,
+    "bigger_when_fall_shown": null,
+    "bigger_when_rise_shown": 57.8,
+    "lowest_year": 40.1,
+    "highest_year": 65.7
+   },
+   "hold": {
+    "bigger": 53.2,
+    "claim": 57.4,
+    "fall_shown_pct": 0.0,
+    "bigger_when_fall_shown": null,
+    "bigger_when_rise_shown": 53.2,
+    "lowest_year": 47.1,
+    "highest_year": 66.6
+   }
+  },
+  "best_gap_half_cut": {
+   "cut": 0.5,
+   "gap": 3,
+   "dev": {
+    "bigger": 54.6,
+    "claim": 60.9,
+    "fall_shown_pct": 20.8,
+    "bigger_when_fall_shown": 42.3,
+    "bigger_when_rise_shown": 57.8,
+    "lowest_year": 41.6,
+    "highest_year": 63.8
+   },
+   "hold": {
+    "bigger": 50.2,
+    "claim": 57.7,
+    "fall_shown_pct": 20.2,
+    "bigger_when_fall_shown": 42.5,
+    "bigger_when_rise_shown": 52.1,
+    "lowest_year": 46.4,
+    "highest_year": 57.2
+   }
+  },
+  "best_any": {
+   "cut": 0.3,
+   "gap": 12,
+   "dev": {
+    "bigger": 55.0,
+    "claim": 59.4,
+    "fall_shown_pct": 21.0,
+    "bigger_when_fall_shown": 43.2,
+    "bigger_when_rise_shown": 58.1,
+    "lowest_year": 43.4,
+    "highest_year": 61.8
+   },
+   "hold": {
+    "bigger": 52.7,
+    "claim": 58.7,
+    "fall_shown_pct": 27.1,
+    "bigger_when_fall_shown": 49.2,
+    "bigger_when_rise_shown": 54.1,
+    "lowest_year": 49.4,
+    "highest_year": 58.3
+   }
+  },
+  "grid_dev": [
+   {
+    "cut": 0.3,
+    "gap": 0,
+    "dev": {
+     "bigger": 56.5,
+     "claim": 60.5,
+     "fall_shown_pct": 8.1,
+     "bigger_when_fall_shown": 41.8,
+     "bigger_when_rise_shown": 57.8,
+     "lowest_year": 40.3,
+     "highest_year": 64.8
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 3,
+    "dev": {
+     "bigger": 56.2,
+     "claim": 60.3,
+     "fall_shown_pct": 10.8,
+     "bigger_when_fall_shown": 42.7,
+     "bigger_when_rise_shown": 57.9,
+     "lowest_year": 40.7,
+     "highest_year": 64.8
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 5,
+    "dev": {
+     "bigger": 56.2,
+     "claim": 60.3,
+     "fall_shown_pct": 11.1,
+     "bigger_when_fall_shown": 42.6,
+     "bigger_when_rise_shown": 57.9,
+     "lowest_year": 40.7,
+     "highest_year": 64.8
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 7,
+    "dev": {
+     "bigger": 55.3,
+     "claim": 59.6,
+     "fall_shown_pct": 14.0,
+     "bigger_when_fall_shown": 41.1,
+     "bigger_when_rise_shown": 57.6,
+     "lowest_year": 40.7,
+     "highest_year": 62.8
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 10,
+    "dev": {
+     "bigger": 55.0,
+     "claim": 59.5,
+     "fall_shown_pct": 20.1,
+     "bigger_when_fall_shown": 43.1,
+     "bigger_when_rise_shown": 58.0,
+     "lowest_year": 43.4,
+     "highest_year": 61.8
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 12,
+    "dev": {
+     "bigger": 55.0,
+     "claim": 59.4,
+     "fall_shown_pct": 21.0,
+     "bigger_when_fall_shown": 43.2,
+     "bigger_when_rise_shown": 58.1,
+     "lowest_year": 43.4,
+     "highest_year": 61.8
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 15,
+    "dev": {
+     "bigger": 53.7,
+     "claim": 57.7,
+     "fall_shown_pct": 24.6,
+     "bigger_when_fall_shown": 41.7,
+     "bigger_when_rise_shown": 57.6,
+     "lowest_year": 43.4,
+     "highest_year": 58.2
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 20,
+    "dev": {
+     "bigger": 54.4,
+     "claim": 58.1,
+     "fall_shown_pct": 28.1,
+     "bigger_when_fall_shown": 44.0,
+     "bigger_when_rise_shown": 58.5,
+     "lowest_year": 47.1,
+     "highest_year": 58.1
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": null,
+    "dev": {
+     "bigger": 54.5,
+     "claim": 57.7,
+     "fall_shown_pct": 29.9,
+     "bigger_when_fall_shown": 44.5,
+     "bigger_when_rise_shown": 58.8,
+     "lowest_year": 48.1,
+     "highest_year": 57.2
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 0,
+    "dev": {
+     "bigger": 55.8,
+     "claim": 60.9,
+     "fall_shown_pct": 11.5,
+     "bigger_when_fall_shown": 41.5,
+     "bigger_when_rise_shown": 57.7,
+     "lowest_year": 40.5,
+     "highest_year": 64.4
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 3,
+    "dev": {
+     "bigger": 55.5,
+     "claim": 60.6,
+     "fall_shown_pct": 15.6,
+     "bigger_when_fall_shown": 42.5,
+     "bigger_when_rise_shown": 57.9,
+     "lowest_year": 41.2,
+     "highest_year": 64.4
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 5,
+    "dev": {
+     "bigger": 55.4,
+     "claim": 60.6,
+     "fall_shown_pct": 15.9,
+     "bigger_when_fall_shown": 42.5,
+     "bigger_when_rise_shown": 57.9,
+     "lowest_year": 41.2,
+     "highest_year": 64.4
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 7,
+    "dev": {
+     "bigger": 54.3,
+     "claim": 59.6,
+     "fall_shown_pct": 19.6,
+     "bigger_when_fall_shown": 41.1,
+     "bigger_when_rise_shown": 57.5,
+     "lowest_year": 41.2,
+     "highest_year": 61.6
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 10,
+    "dev": {
+     "bigger": 53.9,
+     "claim": 59.5,
+     "fall_shown_pct": 27.4,
+     "bigger_when_fall_shown": 42.8,
+     "bigger_when_rise_shown": 58.0,
+     "lowest_year": 44.4,
+     "highest_year": 60.3
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 12,
+    "dev": {
+     "bigger": 53.8,
+     "claim": 59.3,
+     "fall_shown_pct": 28.5,
+     "bigger_when_fall_shown": 42.9,
+     "bigger_when_rise_shown": 58.1,
+     "lowest_year": 44.5,
+     "highest_year": 60.3
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 15,
+    "dev": {
+     "bigger": 52.2,
+     "claim": 57.2,
+     "fall_shown_pct": 33.3,
+     "bigger_when_fall_shown": 41.5,
+     "bigger_when_rise_shown": 57.5,
+     "lowest_year": 44.5,
+     "highest_year": 55.7
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 20,
+    "dev": {
+     "bigger": 53.0,
+     "claim": 57.6,
+     "fall_shown_pct": 37.7,
+     "bigger_when_fall_shown": 43.7,
+     "bigger_when_rise_shown": 58.7,
+     "lowest_year": 49.4,
+     "highest_year": 55.6
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": null,
+    "dev": {
+     "bigger": 53.1,
+     "claim": 57.1,
+     "fall_shown_pct": 40.0,
+     "bigger_when_fall_shown": 44.1,
+     "bigger_when_rise_shown": 59.1,
+     "lowest_year": 50.5,
+     "highest_year": 54.2
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 0,
+    "dev": {
+     "bigger": 55.1,
+     "claim": 61.2,
+     "fall_shown_pct": 15.1,
+     "bigger_when_fall_shown": 40.9,
+     "bigger_when_rise_shown": 57.6,
+     "lowest_year": 40.5,
+     "highest_year": 63.8
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 3,
+    "dev": {
+     "bigger": 54.6,
+     "claim": 60.9,
+     "fall_shown_pct": 20.8,
+     "bigger_when_fall_shown": 42.3,
+     "bigger_when_rise_shown": 57.8,
+     "lowest_year": 41.6,
+     "highest_year": 63.8
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 5,
+    "dev": {
+     "bigger": 54.5,
+     "claim": 60.9,
+     "fall_shown_pct": 21.2,
+     "bigger_when_fall_shown": 42.3,
+     "bigger_when_rise_shown": 57.8,
+     "lowest_year": 41.6,
+     "highest_year": 63.9
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 7,
+    "dev": {
+     "bigger": 53.2,
+     "claim": 59.7,
+     "fall_shown_pct": 25.7,
+     "bigger_when_fall_shown": 41.0,
+     "bigger_when_rise_shown": 57.4,
+     "lowest_year": 41.6,
+     "highest_year": 60.5
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 10,
+    "dev": {
+     "bigger": 52.5,
+     "claim": 59.4,
+     "fall_shown_pct": 35.0,
+     "bigger_when_fall_shown": 42.5,
+     "bigger_when_rise_shown": 58.0,
+     "lowest_year": 45.5,
+     "highest_year": 58.5
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 12,
+    "dev": {
+     "bigger": 52.5,
+     "claim": 59.2,
+     "fall_shown_pct": 36.2,
+     "bigger_when_fall_shown": 42.6,
+     "bigger_when_rise_shown": 58.0,
+     "lowest_year": 45.6,
+     "highest_year": 58.5
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 15,
+    "dev": {
+     "bigger": 50.5,
+     "claim": 56.6,
+     "fall_shown_pct": 42.1,
+     "bigger_when_fall_shown": 41.3,
+     "bigger_when_rise_shown": 57.2,
+     "lowest_year": 45.6,
+     "highest_year": 53.0
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 20,
+    "dev": {
+     "bigger": 51.5,
+     "claim": 57.1,
+     "fall_shown_pct": 47.4,
+     "bigger_when_fall_shown": 43.4,
+     "bigger_when_rise_shown": 58.9,
+     "lowest_year": 50.6,
+     "highest_year": 52.7
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": null,
+    "dev": {
+     "bigger": 51.6,
+     "claim": 56.5,
+     "fall_shown_pct": 50.0,
+     "bigger_when_fall_shown": 43.8,
+     "bigger_when_rise_shown": 59.4,
+     "lowest_year": 50.6,
+     "highest_year": 53.2
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 0,
+    "dev": {
+     "bigger": 54.2,
+     "claim": 61.5,
+     "fall_shown_pct": 19.0,
+     "bigger_when_fall_shown": 40.6,
+     "bigger_when_rise_shown": 57.4,
+     "lowest_year": 40.1,
+     "highest_year": 63.3
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 3,
+    "dev": {
+     "bigger": 53.6,
+     "claim": 61.2,
+     "fall_shown_pct": 26.4,
+     "bigger_when_fall_shown": 42.1,
+     "bigger_when_rise_shown": 57.8,
+     "lowest_year": 41.6,
+     "highest_year": 63.3
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 5,
+    "dev": {
+     "bigger": 53.5,
+     "claim": 61.1,
+     "fall_shown_pct": 26.9,
+     "bigger_when_fall_shown": 42.0,
+     "bigger_when_rise_shown": 57.7,
+     "lowest_year": 41.6,
+     "highest_year": 63.3
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 7,
+    "dev": {
+     "bigger": 52.0,
+     "claim": 59.8,
+     "fall_shown_pct": 31.9,
+     "bigger_when_fall_shown": 40.8,
+     "bigger_when_rise_shown": 57.2,
+     "lowest_year": 41.6,
+     "highest_year": 59.4
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 10,
+    "dev": {
+     "bigger": 51.2,
+     "claim": 59.4,
+     "fall_shown_pct": 42.7,
+     "bigger_when_fall_shown": 42.3,
+     "bigger_when_rise_shown": 57.9,
+     "lowest_year": 46.2,
+     "highest_year": 56.7
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 12,
+    "dev": {
+     "bigger": 51.1,
+     "claim": 59.2,
+     "fall_shown_pct": 44.0,
+     "bigger_when_fall_shown": 42.4,
+     "bigger_when_rise_shown": 57.9,
+     "lowest_year": 46.3,
+     "highest_year": 56.7
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 15,
+    "dev": {
+     "bigger": 48.8,
+     "claim": 56.2,
+     "fall_shown_pct": 51.0,
+     "bigger_when_fall_shown": 41.2,
+     "bigger_when_rise_shown": 56.8,
+     "lowest_year": 46.3,
+     "highest_year": 50.5
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 20,
+    "dev": {
+     "bigger": 50.0,
+     "claim": 56.8,
+     "fall_shown_pct": 57.1,
+     "bigger_when_fall_shown": 43.2,
+     "bigger_when_rise_shown": 59.1,
+     "lowest_year": 48.0,
+     "highest_year": 53.3
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": null,
+    "dev": {
+     "bigger": 50.0,
+     "claim": 56.1,
+     "fall_shown_pct": 60.0,
+     "bigger_when_fall_shown": 43.5,
+     "bigger_when_rise_shown": 59.8,
+     "lowest_year": 47.7,
+     "highest_year": 54.7
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 0,
+    "dev": {
+     "bigger": 53.4,
+     "claim": 61.9,
+     "fall_shown_pct": 23.1,
+     "bigger_when_fall_shown": 40.4,
+     "bigger_when_rise_shown": 57.3,
+     "lowest_year": 40.0,
+     "highest_year": 62.8
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 3,
+    "dev": {
+     "bigger": 52.5,
+     "claim": 61.3,
+     "fall_shown_pct": 32.2,
+     "bigger_when_fall_shown": 41.8,
+     "bigger_when_rise_shown": 57.6,
+     "lowest_year": 41.9,
+     "highest_year": 62.8
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 5,
+    "dev": {
+     "bigger": 52.4,
+     "claim": 61.3,
+     "fall_shown_pct": 32.7,
+     "bigger_when_fall_shown": 41.7,
+     "bigger_when_rise_shown": 57.6,
+     "lowest_year": 41.9,
+     "highest_year": 62.7
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 7,
+    "dev": {
+     "bigger": 50.6,
+     "claim": 59.7,
+     "fall_shown_pct": 38.4,
+     "bigger_when_fall_shown": 40.7,
+     "bigger_when_rise_shown": 56.9,
+     "lowest_year": 41.9,
+     "highest_year": 58.3
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 10,
+    "dev": {
+     "bigger": 49.7,
+     "claim": 59.3,
+     "fall_shown_pct": 50.7,
+     "bigger_when_fall_shown": 42.0,
+     "bigger_when_rise_shown": 57.6,
+     "lowest_year": 45.8,
+     "highest_year": 54.8
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 12,
+    "dev": {
+     "bigger": 49.6,
+     "claim": 59.0,
+     "fall_shown_pct": 52.1,
+     "bigger_when_fall_shown": 42.1,
+     "bigger_when_rise_shown": 57.7,
+     "lowest_year": 45.6,
+     "highest_year": 54.8
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 15,
+    "dev": {
+     "bigger": 47.1,
+     "claim": 55.6,
+     "fall_shown_pct": 60.0,
+     "bigger_when_fall_shown": 41.1,
+     "bigger_when_rise_shown": 56.1,
+     "lowest_year": 45.8,
+     "highest_year": 48.7
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 20,
+    "dev": {
+     "bigger": 48.4,
+     "claim": 56.3,
+     "fall_shown_pct": 66.8,
+     "bigger_when_fall_shown": 42.9,
+     "bigger_when_rise_shown": 59.3,
+     "lowest_year": 45.1,
+     "highest_year": 55.0
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": null,
+    "dev": {
+     "bigger": 48.3,
+     "claim": 55.6,
+     "fall_shown_pct": 69.9,
+     "bigger_when_fall_shown": 43.2,
+     "bigger_when_rise_shown": 60.2,
+     "lowest_year": 44.6,
+     "highest_year": 56.4
+    }
+   }
+  ]
+ },
+ "126": {
+  "period": "6 months",
+  "stock_days_dev": 186601,
+  "stock_days_hold": 240333,
+  "current_rule": {
+   "cut": 0.5,
+   "gap": 7,
+   "dev": {
+    "bigger": 51.8,
+    "claim": 58.3,
+    "fall_shown_pct": 36.5,
+    "bigger_when_fall_shown": 38.5,
+    "bigger_when_rise_shown": 59.4,
+    "lowest_year": 43.5,
+    "highest_year": 67.6
+   },
+   "hold": {
+    "bigger": 52.3,
+    "claim": 58.4,
+    "fall_shown_pct": 23.5,
+    "bigger_when_fall_shown": 36.4,
+    "bigger_when_rise_shown": 57.3,
+    "lowest_year": 46.1,
+    "highest_year": 60.6
+   }
+  },
+  "always_rise": {
+   "dev": {
+    "bigger": 60.2,
+    "claim": 60.0,
+    "fall_shown_pct": 0.0,
+    "bigger_when_fall_shown": null,
+    "bigger_when_rise_shown": 60.2,
+    "lowest_year": 32.7,
+    "highest_year": 78.0
+   },
+   "hold": {
+    "bigger": 58.7,
+    "claim": 59.6,
+    "fall_shown_pct": 0.0,
+    "bigger_when_fall_shown": null,
+    "bigger_when_rise_shown": 58.7,
+    "lowest_year": 48.3,
+    "highest_year": 82.1
+   }
+  },
+  "best_gap_half_cut": {
+   "cut": 0.5,
+   "gap": 7,
+   "dev": {
+    "bigger": 51.8,
+    "claim": 58.3,
+    "fall_shown_pct": 36.5,
+    "bigger_when_fall_shown": 38.5,
+    "bigger_when_rise_shown": 59.4,
+    "lowest_year": 43.5,
+    "highest_year": 67.6
+   },
+   "hold": {
+    "bigger": 52.3,
+    "claim": 58.4,
+    "fall_shown_pct": 23.5,
+    "bigger_when_fall_shown": 36.4,
+    "bigger_when_rise_shown": 57.3,
+    "lowest_year": 46.1,
+    "highest_year": 60.6
+   }
+  },
+  "best_any": {
+   "cut": 0.4,
+   "gap": null,
+   "dev": {
+    "bigger": 53.0,
+    "claim": 56.6,
+    "fall_shown_pct": 39.9,
+    "bigger_when_fall_shown": 41.1,
+    "bigger_when_rise_shown": 61.0,
+    "lowest_year": 48.1,
+    "highest_year": 55.9
+   },
+   "hold": {
+    "bigger": 54.0,
+    "claim": 57.9,
+    "fall_shown_pct": 40.0,
+    "bigger_when_fall_shown": 44.1,
+    "bigger_when_rise_shown": 60.6,
+    "lowest_year": 52.1,
+    "highest_year": 59.0
+   }
+  },
+  "grid_dev": [
+   {
+    "cut": 0.3,
+    "gap": 0,
+    "dev": {
+     "bigger": 55.5,
+     "claim": 58.5,
+     "fall_shown_pct": 15.3,
+     "bigger_when_fall_shown": 34.7,
+     "bigger_when_rise_shown": 59.2,
+     "lowest_year": 38.1,
+     "highest_year": 69.3
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 3,
+    "dev": {
+     "bigger": 55.5,
+     "claim": 58.5,
+     "fall_shown_pct": 15.3,
+     "bigger_when_fall_shown": 34.7,
+     "bigger_when_rise_shown": 59.2,
+     "lowest_year": 38.1,
+     "highest_year": 69.2
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 5,
+    "dev": {
+     "bigger": 54.3,
+     "claim": 57.6,
+     "fall_shown_pct": 19.2,
+     "bigger_when_fall_shown": 34.7,
+     "bigger_when_rise_shown": 58.9,
+     "lowest_year": 38.1,
+     "highest_year": 69.2
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 7,
+    "dev": {
+     "bigger": 55.1,
+     "claim": 58.3,
+     "fall_shown_pct": 20.9,
+     "bigger_when_fall_shown": 37.9,
+     "bigger_when_rise_shown": 59.6,
+     "lowest_year": 38.1,
+     "highest_year": 69.2
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 10,
+    "dev": {
+     "bigger": 55.1,
+     "claim": 58.2,
+     "fall_shown_pct": 21.3,
+     "bigger_when_fall_shown": 38.1,
+     "bigger_when_rise_shown": 59.7,
+     "lowest_year": 38.1,
+     "highest_year": 69.2
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 12,
+    "dev": {
+     "bigger": 54.4,
+     "claim": 57.5,
+     "fall_shown_pct": 23.0,
+     "bigger_when_fall_shown": 37.6,
+     "bigger_when_rise_shown": 59.5,
+     "lowest_year": 38.1,
+     "highest_year": 66.8
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 15,
+    "dev": {
+     "bigger": 54.2,
+     "claim": 57.1,
+     "fall_shown_pct": 25.9,
+     "bigger_when_fall_shown": 38.4,
+     "bigger_when_rise_shown": 59.7,
+     "lowest_year": 39.7,
+     "highest_year": 63.1
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": 20,
+    "dev": {
+     "bigger": 54.2,
+     "claim": 57.0,
+     "fall_shown_pct": 26.9,
+     "bigger_when_fall_shown": 39.0,
+     "bigger_when_rise_shown": 59.8,
+     "lowest_year": 39.7,
+     "highest_year": 62.0
+    }
+   },
+   {
+    "cut": 0.3,
+    "gap": null,
+    "dev": {
+     "bigger": 54.9,
+     "claim": 57.0,
+     "fall_shown_pct": 29.9,
+     "bigger_when_fall_shown": 41.2,
+     "bigger_when_rise_shown": 60.7,
+     "lowest_year": 43.9,
+     "highest_year": 60.1
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 0,
+    "dev": {
+     "bigger": 53.9,
+     "claim": 58.5,
+     "fall_shown_pct": 21.2,
+     "bigger_when_fall_shown": 35.4,
+     "bigger_when_rise_shown": 58.9,
+     "lowest_year": 40.7,
+     "highest_year": 68.8
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 3,
+    "dev": {
+     "bigger": 53.9,
+     "claim": 58.5,
+     "fall_shown_pct": 21.3,
+     "bigger_when_fall_shown": 35.3,
+     "bigger_when_rise_shown": 58.9,
+     "lowest_year": 40.7,
+     "highest_year": 68.5
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 5,
+    "dev": {
+     "bigger": 52.3,
+     "claim": 57.3,
+     "fall_shown_pct": 26.3,
+     "bigger_when_fall_shown": 35.1,
+     "bigger_when_rise_shown": 58.4,
+     "lowest_year": 40.7,
+     "highest_year": 68.5
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 7,
+    "dev": {
+     "bigger": 53.4,
+     "claim": 58.1,
+     "fall_shown_pct": 28.6,
+     "bigger_when_fall_shown": 38.1,
+     "bigger_when_rise_shown": 59.5,
+     "lowest_year": 40.7,
+     "highest_year": 68.5
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 10,
+    "dev": {
+     "bigger": 53.3,
+     "claim": 58.1,
+     "fall_shown_pct": 29.1,
+     "bigger_when_fall_shown": 38.3,
+     "bigger_when_rise_shown": 59.5,
+     "lowest_year": 40.7,
+     "highest_year": 68.4
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 12,
+    "dev": {
+     "bigger": 52.4,
+     "claim": 57.1,
+     "fall_shown_pct": 31.4,
+     "bigger_when_fall_shown": 37.7,
+     "bigger_when_rise_shown": 59.2,
+     "lowest_year": 40.7,
+     "highest_year": 64.3
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 15,
+    "dev": {
+     "bigger": 52.2,
+     "claim": 56.7,
+     "fall_shown_pct": 35.1,
+     "bigger_when_fall_shown": 38.7,
+     "bigger_when_rise_shown": 59.5,
+     "lowest_year": 43.0,
+     "highest_year": 60.0
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": 20,
+    "dev": {
+     "bigger": 52.2,
+     "claim": 56.5,
+     "fall_shown_pct": 36.4,
+     "bigger_when_fall_shown": 39.0,
+     "bigger_when_rise_shown": 59.7,
+     "lowest_year": 43.0,
+     "highest_year": 58.1
+    }
+   },
+   {
+    "cut": 0.4,
+    "gap": null,
+    "dev": {
+     "bigger": 53.0,
+     "claim": 56.6,
+     "fall_shown_pct": 39.9,
+     "bigger_when_fall_shown": 41.1,
+     "bigger_when_rise_shown": 61.0,
+     "lowest_year": 48.1,
+     "highest_year": 55.9
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 0,
+    "dev": {
+     "bigger": 52.5,
+     "claim": 58.7,
+     "fall_shown_pct": 27.6,
+     "bigger_when_fall_shown": 36.1,
+     "bigger_when_rise_shown": 58.7,
+     "lowest_year": 43.1,
+     "highest_year": 68.1
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 3,
+    "dev": {
+     "bigger": 52.4,
+     "claim": 58.6,
+     "fall_shown_pct": 27.8,
+     "bigger_when_fall_shown": 36.0,
+     "bigger_when_rise_shown": 58.7,
+     "lowest_year": 43.1,
+     "highest_year": 67.6
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 5,
+    "dev": {
+     "bigger": 50.5,
+     "claim": 57.2,
+     "fall_shown_pct": 33.8,
+     "bigger_when_fall_shown": 35.7,
+     "bigger_when_rise_shown": 58.0,
+     "lowest_year": 43.2,
+     "highest_year": 67.6
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 7,
+    "dev": {
+     "bigger": 51.8,
+     "claim": 58.3,
+     "fall_shown_pct": 36.5,
+     "bigger_when_fall_shown": 38.5,
+     "bigger_when_rise_shown": 59.4,
+     "lowest_year": 43.5,
+     "highest_year": 67.6
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 10,
+    "dev": {
+     "bigger": 51.7,
+     "claim": 58.2,
+     "fall_shown_pct": 37.1,
+     "bigger_when_fall_shown": 38.6,
+     "bigger_when_rise_shown": 59.4,
+     "lowest_year": 43.5,
+     "highest_year": 67.3
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 12,
+    "dev": {
+     "bigger": 50.5,
+     "claim": 56.9,
+     "fall_shown_pct": 40.1,
+     "bigger_when_fall_shown": 38.0,
+     "bigger_when_rise_shown": 58.9,
+     "lowest_year": 43.5,
+     "highest_year": 61.3
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 15,
+    "dev": {
+     "bigger": 50.4,
+     "claim": 56.6,
+     "fall_shown_pct": 44.4,
+     "bigger_when_fall_shown": 39.0,
+     "bigger_when_rise_shown": 59.5,
+     "lowest_year": 46.5,
+     "highest_year": 56.5
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": 20,
+    "dev": {
+     "bigger": 50.2,
+     "claim": 56.2,
+     "fall_shown_pct": 46.0,
+     "bigger_when_fall_shown": 39.2,
+     "bigger_when_rise_shown": 59.6,
+     "lowest_year": 46.5,
+     "highest_year": 54.3
+    }
+   },
+   {
+    "cut": 0.5,
+    "gap": null,
+    "dev": {
+     "bigger": 51.3,
+     "claim": 56.5,
+     "fall_shown_pct": 50.0,
+     "bigger_when_fall_shown": 41.1,
+     "bigger_when_rise_shown": 61.4,
+     "lowest_year": 48.9,
+     "highest_year": 55.2
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 0,
+    "dev": {
+     "bigger": 51.0,
+     "claim": 59.0,
+     "fall_shown_pct": 34.3,
+     "bigger_when_fall_shown": 36.6,
+     "bigger_when_rise_shown": 58.5,
+     "lowest_year": 41.2,
+     "highest_year": 67.3
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 3,
+    "dev": {
+     "bigger": 50.8,
+     "claim": 58.9,
+     "fall_shown_pct": 34.7,
+     "bigger_when_fall_shown": 36.6,
+     "bigger_when_rise_shown": 58.4,
+     "lowest_year": 41.2,
+     "highest_year": 66.5
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 5,
+    "dev": {
+     "bigger": 48.8,
+     "claim": 57.4,
+     "fall_shown_pct": 41.4,
+     "bigger_when_fall_shown": 36.3,
+     "bigger_when_rise_shown": 57.6,
+     "lowest_year": 41.2,
+     "highest_year": 66.5
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 7,
+    "dev": {
+     "bigger": 50.2,
+     "claim": 58.5,
+     "fall_shown_pct": 44.6,
+     "bigger_when_fall_shown": 38.8,
+     "bigger_when_rise_shown": 59.3,
+     "lowest_year": 41.2,
+     "highest_year": 66.5
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 10,
+    "dev": {
+     "bigger": 50.1,
+     "claim": 58.4,
+     "fall_shown_pct": 45.3,
+     "bigger_when_fall_shown": 38.9,
+     "bigger_when_rise_shown": 59.4,
+     "lowest_year": 41.2,
+     "highest_year": 66.1
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 12,
+    "dev": {
+     "bigger": 48.6,
+     "claim": 56.9,
+     "fall_shown_pct": 49.0,
+     "bigger_when_fall_shown": 38.2,
+     "bigger_when_rise_shown": 58.6,
+     "lowest_year": 41.2,
+     "highest_year": 58.2
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 15,
+    "dev": {
+     "bigger": 48.6,
+     "claim": 56.7,
+     "fall_shown_pct": 53.8,
+     "bigger_when_fall_shown": 39.2,
+     "bigger_when_rise_shown": 59.4,
+     "lowest_year": 42.1,
+     "highest_year": 55.1
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": 20,
+    "dev": {
+     "bigger": 48.4,
+     "claim": 56.2,
+     "fall_shown_pct": 55.7,
+     "bigger_when_fall_shown": 39.5,
+     "bigger_when_rise_shown": 59.7,
+     "lowest_year": 42.1,
+     "highest_year": 57.2
+    }
+   },
+   {
+    "cut": 0.6,
+    "gap": null,
+    "dev": {
+     "bigger": 49.5,
+     "claim": 56.6,
+     "fall_shown_pct": 59.9,
+     "bigger_when_fall_shown": 41.1,
+     "bigger_when_rise_shown": 62.1,
+     "lowest_year": 43.5,
+     "highest_year": 58.3
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 0,
+    "dev": {
+     "bigger": 49.3,
+     "claim": 59.3,
+     "fall_shown_pct": 41.4,
+     "bigger_when_fall_shown": 36.9,
+     "bigger_when_rise_shown": 58.1,
+     "lowest_year": 35.5,
+     "highest_year": 66.5
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 3,
+    "dev": {
+     "bigger": 49.1,
+     "claim": 59.2,
+     "fall_shown_pct": 41.9,
+     "bigger_when_fall_shown": 36.9,
+     "bigger_when_rise_shown": 58.0,
+     "lowest_year": 35.5,
+     "highest_year": 65.3
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 5,
+    "dev": {
+     "bigger": 46.9,
+     "claim": 57.6,
+     "fall_shown_pct": 49.4,
+     "bigger_when_fall_shown": 36.6,
+     "bigger_when_rise_shown": 57.0,
+     "lowest_year": 35.5,
+     "highest_year": 65.3
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 7,
+    "dev": {
+     "bigger": 48.4,
+     "claim": 58.8,
+     "fall_shown_pct": 52.9,
+     "bigger_when_fall_shown": 38.9,
+     "bigger_when_rise_shown": 59.0,
+     "lowest_year": 35.5,
+     "highest_year": 65.3
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 10,
+    "dev": {
+     "bigger": 48.3,
+     "claim": 58.6,
+     "fall_shown_pct": 53.6,
+     "bigger_when_fall_shown": 38.9,
+     "bigger_when_rise_shown": 59.1,
+     "lowest_year": 35.5,
+     "highest_year": 64.7
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 12,
+    "dev": {
+     "bigger": 46.5,
+     "claim": 56.8,
+     "fall_shown_pct": 58.1,
+     "bigger_when_fall_shown": 38.2,
+     "bigger_when_rise_shown": 57.9,
+     "lowest_year": 35.5,
+     "highest_year": 57.3
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 15,
+    "dev": {
+     "bigger": 46.6,
+     "claim": 56.8,
+     "fall_shown_pct": 63.3,
+     "bigger_when_fall_shown": 39.3,
+     "bigger_when_rise_shown": 59.1,
+     "lowest_year": 36.7,
+     "highest_year": 57.3
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": 20,
+    "dev": {
+     "bigger": 46.3,
+     "claim": 56.2,
+     "fall_shown_pct": 65.4,
+     "bigger_when_fall_shown": 39.4,
+     "bigger_when_rise_shown": 59.4,
+     "lowest_year": 36.7,
+     "highest_year": 59.5
+    }
+   },
+   {
+    "cut": 0.7,
+    "gap": null,
+    "dev": {
+     "bigger": 47.6,
+     "claim": 56.6,
+     "fall_shown_pct": 69.9,
+     "bigger_when_fall_shown": 41.0,
+     "bigger_when_rise_shown": 62.9,
+     "lowest_year": 38.2,
+     "highest_year": 60.7
+    }
+   }
+  ]
+ }
+}

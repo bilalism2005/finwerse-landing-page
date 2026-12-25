@@ -1237,6 +1237,77 @@
      }
     }
    ]
+  },
+  {
+   "id": "c16",
+   "turns": [
+    {
+     "user": "What's the pattern",
+     "assistant": "Chart patterns are not built yet, so here is the normal analysis.",
+     "focus": {
+      "stocks": [
+       "PWL"
+      ]
+     },
+     "expect": {
+      "task": "stock",
+      "stocks": [
+       "PWL"
+      ],
+      "periods": [],
+      "side_ok": [
+       ""
+      ]
+     }
+    },
+    {
+     "user": "Cairn oil",
+     "assistant": "I could not find a stock with that name. Please check the name or the ticker.",
+     "focus": {
+      "stocks": [
+       "PWL"
+      ]
+     },
+     "expect": {
+      "task": "stock",
+      "stocks_ok": [
+       [],
+       [
+        "VEDL"
+       ]
+      ],
+      "periods": [],
+      "side_ok": [
+       ""
+      ],
+      "intents_not": [
+       "pattern"
+      ]
+     }
+    },
+    {
+     "user": "Pnb",
+     "assistant": "",
+     "focus": {
+      "stocks": [
+       "PWL"
+      ]
+     },
+     "expect": {
+      "task": "stock",
+      "stocks": [
+       "PNB"
+      ],
+      "periods": [],
+      "side_ok": [
+       ""
+      ],
+      "intents_not": [
+       "pattern"
+      ]
+     }
+    }
+   ]
   }
  ]
 }

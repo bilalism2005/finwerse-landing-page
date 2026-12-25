@@ -456,6 +456,12 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             mentions = [m for m in mentions if m.kind != "confirm"]     # a loose typo is never a stock the user named here
         if discovery:
             intents = ["ranked_list"]
+        # Owner 2026-12-25 ("Cairn oil" / "Pnb" after a pattern question got only "Chart patterns are not available yet." twice): what is
+        # not built yet is never the whole answer. A stock question that asks only for chart patterns gets the stock's normal analysis,
+        # with one line first saying patterns are not built yet.
+        pattern_missing = bool(intents) and set(intents) <= {"pattern"} and bool(solid or my_or_that or in_focus or focus_syms)
+        if pattern_missing:
+            intents = ["stock_overview"]
         # D3 / M4: "my <stock> trace / trade / trades" (the model's refers_to_own_trade, or the typed pattern as the fallback) is a trade review. A stock
         # without a saved closed trade then reaches the D9 flow (slot_check): "no such trade is saved" with "Add this trade" / "Record the sale".
         own_trade = rr.refers_to_own_trade or bool(router_mod.MY_TRADE_RE.search(message))
@@ -501,7 +507,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                  # Owner 2026-12-25: the side shown is the stock page's own choice unless THIS message asks about one side. The router model
                  # judges that from the conversation (`side`); the word list is only the fallback when the model is down. Never carried over.
                  "card_side": (rr.side or None) if rr.source == "model" else router_mod.card_side(message),
-                 "carried_period": carried_period,
+                 "carried_period": carried_period, "pattern_missing": pattern_missing,
                  # what this stock question asks for (owner 2026-12-23): the model's reading, else the words; empty = a general question
                  "wants": (["card"] if router_mod.beat_cue(message) and "compare" not in intents else []) or list(rr.wants) or router_mod.wants_from_words(message)}
         if flags["card_side"] and flags["wants"] and "card" not in flags["wants"]:
@@ -1398,6 +1404,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         flags = state.get("flags", {})
         if state.get("workflow") in ("stock_decision", "my_stock") or flags.get("asks_to_act"):
             text = templates.with_decision_line(text)
+        if flags.get("pattern_missing"):
+            text = templates.PATTERN_NOT_BUILT_LINE + "\n\n" + text
         if flags.get("asks_forecast"):
             text = templates.with_forecast_sentence(text)
         return _with_prefix(state, text)

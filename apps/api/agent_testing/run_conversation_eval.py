@@ -96,6 +96,8 @@ def judge(resolver, turn: Dict[str, Any], rr) -> Dict[str, bool]:
            "periods": sorted(rr.periods) in [sorted(p) for p in period_opts]}
     if exp.get("wants_any"):
         res["wants"] = bool(set(rr.wants) & set(exp["wants_any"]))
+    if exp.get("intents_not"):
+        res["topic"] = not (set(rr.intents) & set(exp["intents_not"]))   # a bare new stock name does not keep the earlier topic
     if "side_ok" in exp and task_of(rr) == "stock":
         res["side"] = rr.side in exp["side_ok"]      # the scores-card side THIS message asks about ("" = the stock page's own choice)
     return res
@@ -143,7 +145,7 @@ async def main() -> int:
             window += [{"role": "user", "text": turn["user"]}]
             if turn.get("assistant"):
                 window += [{"role": "assistant", "text": turn["assistant"]}]
-    fields = ("task", "stocks", "periods", "wants", "side")
+    fields = ("task", "stocks", "periods", "wants", "side", "topic")
     acc = {}
     for f in fields:
         vals = [c["ok"][f] for r in rows for c in r["runs"] if f in c["ok"]]

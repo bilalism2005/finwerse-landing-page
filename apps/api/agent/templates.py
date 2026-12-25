@@ -57,6 +57,7 @@ def news_reason_words(code: Optional[str]) -> str:
 OUT_OF_SCOPE = "That is outside what Finwerse covers. It looks only at Indian stocks in the cash market. It does not cover futures and options, crypto, foreign stocks or other assets."
 TAX_LEGAL = "Please ask a tax expert or a lawyer about tax and legal questions. Finwerse cannot give tax or legal advice."
 UNDER_7_DAYS = "Finwerse looks at periods of 7 days or more. A trade this short is outside what it covers."
+PATTERN_NOT_BUILT_LINE = "Chart patterns are not built yet, so here is the normal analysis."
 BEYOND_12_MONTHS = "Finwerse looks at 12 months at most. So this is read as Long."
 GUARANTEE = "No one can know what a stock will do next. So nothing here is a promise. Here is what the data shows."
 NON_ENGLISH = "I answer in English for now."

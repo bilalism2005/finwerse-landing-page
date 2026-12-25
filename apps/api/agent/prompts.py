@@ -33,6 +33,7 @@ A question about the chance, likelihood or direction of a stock's price is a sto
 Use an empty intents list only for a greeting, thanks, or a message with no request about stocks, markets, trades or terms.
 
 stock_mentions: the company names or tickers the user wrote, exactly as written. Only a company the user actually names: never a common word, a finance term (beta, alpha, small cap, large cap, blue chip, penny stock), a number, a period of time or a description of a kind of company. A message that is only a short code or short name ("RIL", "PW", "HAL") is the user naming a company: list it here, even right after another stock was discussed, and do not read it as a question about the stock in focus.
+A message that only names a stock ("Cairn oil", "PW stock", "tata motors") is a general question about that stock: intents ["stock_overview"], wants empty, side "". It does not carry the earlier question's topic (chart pattern, news, price, a rise or fall side, a comparison) to the new stock; only words that continue it do ("and for TCS?", "same for TCS", "what about TCS's news").
 uses_my_stock: true when the user says "my stock", "my share" or similar without naming it.
 uses_that_stock: true when the user points back to a stock from earlier ("that one", "it").
 horizon_words: the phrases that state a holding period ("3 months", "long term", "tomorrow"); when not in English write it in English with its number ("2 hafte" becomes "2 weeks").
