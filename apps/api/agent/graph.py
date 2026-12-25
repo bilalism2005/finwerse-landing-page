@@ -363,8 +363,12 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                      f"period in use {mem['period'].capitalize()}" if mem.get("period") in ("short", "medium", "long") else "",
                      f"side asked {mem['side']}" if mem.get("side") in ("rise", "fall") else ""]
             focus += "".join(f"; {x}" for x in extra if x)
+        prev_user = next((m_.get("text") or "" for m_ in reversed(ctx.get("messages", [])) if m_.get("role") == "user"), "")
+        found_now, found_prev = await asyncio.gather(asyncio.to_thread(resolver.lookup_words, message),
+                                                     asyncio.to_thread(resolver.lookup_words, prev_user) if prev_user else asyncio.sleep(0, []))
         rr, scan = await asyncio.gather(
-            router_mod.route(deps.models.router, message, ctx.get("messages", []), ctx.get("summary", ""), focus=focus),
+            router_mod.route(deps.models.router, message, ctx.get("messages", []), ctx.get("summary", ""), focus=focus,
+                             stock_lookup=resolver.describe_lookup(found_now), earlier_lookup=resolver.describe_lookup(found_prev or [])),
             asyncio.to_thread(resolver.scan_message, message))
         # D12 (rule 15c): the router model is the authority on whether a company was NAMED. Its phrases are resolved; the free scan of the
         # whole message adds a stock only when it is an exact ticker/name/alias hit while the model is up, and never from an ordinary word.
@@ -375,10 +379,12 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         for phrase in list(rr.stock_mentions):
             # The model must name only what the user wrote NOW ("All 3 periods" came back naming the stock of the earlier message): a phrase
             # found only in the earlier messages is dropped, and the stock in focus answers as for any message that names no stock.
-            if _norm(phrase) and _norm(phrase) not in _norm(message) and _norm(phrase) in earlier:
-                rr.stock_mentions.remove(phrase)
-                continue
             m = resolver.resolve_phrase(phrase)
+            if _norm(phrase) and _norm(phrase) not in _norm(message) and _norm(phrase) in earlier:
+                # ...but "I meant the stock" after "PW" (owner 2026-12-25) points back to a word that was NOT the stock in focus: kept.
+                if not (m.kind == "clear" and m.chosen and m.chosen.symbol not in focus_syms):
+                    rr.stock_mentions.remove(phrase)
+                    continue
             if m.kind != "none":
                 mentions.append(m)
             else:
@@ -416,7 +422,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 if mm.kind != "none":
                     mentions = [mm]
                     rr.intents = ["stock_overview"]
-        solid = [m for m in mentions if m.kind in ("clear", "choices")]
+        solid =[m for m in mentions if m.kind in ("clear", "choices")]
         my_or_that = rr.uses_my_stock or rr.uses_that_stock
         if solid:
             mentions = solid                                  # a clear mention suppresses weaker typo candidates
@@ -490,10 +496,18 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                  "beyond_12_months": bool(horizon and horizon.beyond_12_months), "topic": rr.topic,
                  "asks_forecast": bool(rr.asks_forecast) and router_mod.forecast_cue(message) and not discovery and not criteria, "router_source": rr.source,
                  "router_unavailable": rr.unavailable_reason,
-                 "card_side": router_mod.card_side(message) or (mem.get("side") if carry and mem.get("side") in ("rise", "fall") else None),
+                 # Owner 2026-12-25: "Fall scores" on Tasty Bite made every later stock (RIL, PW) show its fall side, unlike the stock page.
+                 # The side asked belongs to the stock it was asked about: a different stock named now starts from the page's own choice.
+                 # Owner 2026-12-25: the side shown is the stock page's own choice unless THIS message asks about one side. The router model
+                 # judges that from the conversation (`side`); the word list is only the fallback when the model is down. Never carried over.
+                 "card_side": (rr.side or None) if rr.source == "model" else router_mod.card_side(message),
                  "carried_period": carried_period,
                  # what this stock question asks for (owner 2026-12-23): the model's reading, else the words; empty = a general question
                  "wants": (["card"] if router_mod.beat_cue(message) and "compare" not in intents else []) or list(rr.wants) or router_mod.wants_from_words(message)}
+        if flags["card_side"] and flags["wants"] and "card" not in flags["wants"]:
+            # Owner 2026-12-25 ("Profit scores?" got the rise sentence but only the overall score card): an answer that leads with a rise or
+            # fall side is a scores-card answer, so the card is always shown with it.
+            flags["wants"] = ["card"] + list(flags["wants"])
         if discovery and rr.criteria_text.strip() and router_mod.parse_horizon(rr.criteria_text, []) is None:       # 'short term' is a period, not a filter
             flags["criteria_note"] = templates.criteria_sentence(rr.criteria_text)        # M1: the picks are shown, and the extra wish is named as not filterable
         # D8 (rule 21e): the router MODEL judged this a past-tense trade statement; code reads its details and decides what happens next.
@@ -1460,6 +1474,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             points = lead_mod.code_points(slots, period, band_word)
         if not answer:
             return None
+        if flags.get("card_side"):
+            note = lead_mod.page_side_note(ctx, sym, name, [period] if period else lead_mod.general_periods(slots))
+            if note:
+                answer = answer.rstrip() + " " + note
         return {"draft": _decorate_summary(state, answer), "writer_raw": "", "compose_failed": False, "lead_verified": True, "lead_points": points or [],
                 "budget": budget, "models_used": models_used,
                 "verifier": {"passed": True, "repaired": False, "repairs": [], "issue_codes": reasons}}

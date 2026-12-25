@@ -127,6 +127,30 @@ def general_periods(slots: Dict[str, Slot]) -> List[str]:
     return [p for p in PERIODS if f"move_{p}" in slots]
 
 
+PAGE_WHY = {1: "it ranks in the top half of today's stocks",
+            2: "its rise reading came true clearly more often than its fall reading",
+            3: "it ranks in the bottom half of today's stocks"}
+
+
+def page_side_note(ctx: BlockContext, symbol: str, name: str, periods: Sequence[str] = PERIODS) -> Optional[str]:
+    """Owner 2026-12-25: when the user asks for the other side than the stock page shows (fall when the page shows the rise, or the
+    reverse), one plain sentence says which side the page shows and why. Built from stored facts only; None when the sides agree."""
+    groups: Dict[Tuple[str, int], List[str]] = {}
+    for p in periods:
+        f = ctx.ix.get("probability", f"page_side_why_{p}", symbol)
+        if f is None or not is_num(f.get("value")) or int(f["value"]) not in PAGE_WHY:
+            continue
+        why = int(f["value"])
+        groups.setdefault(("fall" if why == 3 else "rise", why), []).append(DURATION[p])
+    if not groups:
+        return None
+    parts = []
+    for (side, why), durs in groups.items():
+        when = durs[0] if len(durs) == 1 else ", ".join(durs[:-1]) + " and " + durs[-1]
+        parts.append(f"For {when}, the stock page shows the {side} side, because {PAGE_WHY[why]}.")
+    return " ".join(parts)
+
+
 # ------------------------------------------------------------------------------------------------ code-built answer and points
 def code_answer(name: str, slots: Dict[str, Slot], period: Optional[str]) -> Optional[str]:
     """The short answer from the facts: how the stock did before in times like now, for one period, or (no period) for every period."""

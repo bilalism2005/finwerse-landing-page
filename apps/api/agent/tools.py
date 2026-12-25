@@ -218,10 +218,16 @@ def move_side(row: Dict[str, Any]) -> Optional[str]:
 def card_row(row: Dict[str, Any], side: Optional[str] = None) -> Dict[str, Any]:
     """One stored timeframe row reduced to what the scores card shows (a selection of stored numbers, nothing computed). `side` ('rise' or
     'fall') is set when the user asked about only that side; otherwise the stock page's rule chooses (move_side)."""
+    page = move_side(row)
     if side not in ("rise", "fall") or row.get("mv_up_pct") is None or row.get("mv_dn_pct") is None:
-        side = move_side(row)
+        side = page
     pre = "mv_up" if side == "rise" else "mv_dn"
-    out = {"rank": row.get("score_rank"), "total": row.get("rank_total"), "side": side,
+    rank, total = row.get("score_rank"), row.get("rank_total")
+    lower = rank is not None and total is not None and rank > total / 2
+    # why the stock page shows its row (owner 2026-12-25: when the user asks for the other side, say why the page shows this one):
+    # 1 = top half of today's stocks, 2 = bottom half but its rise reading came true clearly more often, 3 = bottom half
+    why = None if page is None else (3 if page == "fall" else (2 if lower else 1))
+    out = {"rank": rank, "total": total, "side": side, "page_side": page, "page_why": why,
            "beat_most": row.get("beats_most"), "beat_most_avg": row.get("beats_most_avg"),
            "beat_nifty": row.get("beat_nifty"), "beat_nifty_avg": row.get("beat_nifty_avg")}
     if side:

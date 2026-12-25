@@ -36,6 +36,7 @@ class RouterResult:
     criteria_text: str = ""           # any property of the wanted stocks the user stated (also when the request is mainly picks)
     refers_to_own_trade: bool = False  # the user talks about a trade or position of their own (model-judged, any wording; M4)
     wants: List[str] = field(default_factory=list)   # data the user asks for about a stock (owner 2026-12-23: show only what is needed)
+    side: str = ""                     # "rise" | "fall" when THIS message asks about one side of the scores card (model-judged, owner 2026-12-25)
     asks_to_act: bool = False         # the user asks whether to act (do something with money, shares or a position), about a stock or not (rule 10g; model-judged)
     unavailable_reason: str = ""      # "rate_limited" | "error" when the model could not be used (keyword fallback)
     source: str = "keyword"        # "model" | "keyword"
@@ -254,6 +255,7 @@ def normalise_router_data(data: Dict[str, Any]) -> Dict[str, Any]:
         "trade_statement": trades.clean_statement(data.get("trade_statement")),
         "refers_to_own_trade": _bool(data.get("refers_to_own_trade")),
         "wants": [w for w in dict.fromkeys(data.get("wants") or []) if w in WANTS] if isinstance(data.get("wants"), list) else [],
+        "side": data.get("side") if data.get("side") in ("rise", "fall") else "",
     }
 
 
@@ -266,7 +268,8 @@ def _count(key: str) -> None:
 
 
 async def route(models: ModelChain, message: str, window: Sequence[Dict[str, str]], summary: str = "",
-                pending_prompt: Optional[str] = None, profile_line: str = "", focus: str = "") -> RouterResult:
+                pending_prompt: Optional[str] = None, profile_line: str = "", focus: str = "", stock_lookup: str = "",
+                earlier_lookup: str = "") -> RouterResult:
     """Model first (JSON object, validated and normalised in code), a retry of the whole model chain on a 400 or an unusable answer
     (never on a rate limit), keyword router when every model failed. The deterministic flags (out of scope, guarantee, non-English)
     are merged in either way so a model slip cannot skip a safety rule."""
@@ -285,6 +288,17 @@ async def route(models: ModelChain, message: str, window: Sequence[Dict[str, str
                          "and the matching intent (stock_overview when unsure). A follow-up that names none of the stock, period or side "
                          "continues them; anything the user names now replaces the earlier one. The period in use is a hint for `periods`, never a "
                          "default: a new stock or a general question without a stated period gets an empty `periods`.")
+    if stock_lookup or earlier_lookup:
+        # Owner 2026-12-25 ("PW" got Reliance's price, then "I meant the stock" got Reliance again): the app's own stock search is run on
+        # the user's words and its hits are given to the model, which judges from the conversation whether a company was meant.
+        line = "What the app's stock search finds in the user's words (it lists anything similar, so it can be wrong; an ordinary word is usually not a company):"
+        if stock_lookup:
+            line += f" this message: {stock_lookup}."
+        if earlier_lookup:
+            line += f" The user's previous message: {earlier_lookup}."
+        line += (" If the user means one of these, put the user's word in stock_mentions exactly as they wrote it. When the user says they meant"
+                 " a stock or company from their previous message (\"I meant the stock\"), put that earlier word in stock_mentions.")
+        ctx_parts.append(line)
     system = prompts.ROUTER_SYSTEM + ("\n\n" + "\n".join(ctx_parts) if ctx_parts else "")
     msgs = [{"role": m["role"], "content": m["text"]} for m in window[-config.ROUTER_WINDOW_MESSAGES:] if m.get("text")]
     msgs.append({"role": "user", "content": message})
@@ -319,7 +333,7 @@ async def route(models: ModelChain, message: str, window: Sequence[Dict[str, str
         horizon_words=data["horizon_words"], periods=data["periods"], topic=data["topic"], answers_pending=data["answers_pending"], trade_statement=data["trade_statement"],
         wants_stock_ideas=data["wants_stock_ideas"], asks_forecast=data["asks_forecast"], criteria_request=data["criteria_request"],
         criteria_text=data["criteria_text"], refers_to_own_trade=data["refers_to_own_trade"], asks_to_act=data["asks_to_act"],
-        wants=data["wants"], source="model", model=chain.response.model, tokens_in=chain.response.tokens_in, tokens_out=chain.response.tokens_out)
+        wants=data["wants"], side=data["side"], source="model", model=chain.response.model, tokens_in=chain.response.tokens_in, tokens_out=chain.response.tokens_out)
     logger.info("router answered by model %s (attempts %s)", chain.response.model, [a.get("outcome") for a in chain.attempts])
     res.guarantee = kw.guarantee
     res.non_english = kw.non_english

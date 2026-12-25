@@ -96,6 +96,8 @@ def judge(resolver, turn: Dict[str, Any], rr) -> Dict[str, bool]:
            "periods": sorted(rr.periods) in [sorted(p) for p in period_opts]}
     if exp.get("wants_any"):
         res["wants"] = bool(set(rr.wants) & set(exp["wants_any"]))
+    if "side_ok" in exp and task_of(rr) == "stock":
+        res["side"] = rr.side in exp["side_ok"]      # the scores-card side THIS message asks about ("" = the stock page's own choice)
     return res
 
 
@@ -123,22 +125,25 @@ async def main() -> int:
             checks = []
             for _ in range(runs):
                 t0 = time.perf_counter()
+                prev = next((m["text"] for m in reversed(window) if m["role"] == "user"), "")
                 rr = await router_mod.route(models, turn["user"], window, pending_prompt=turn.get("pending"),
-                                            focus=focus_line(resolver, focus))
+                                            focus=focus_line(resolver, focus),
+                                            stock_lookup=resolver.describe_lookup(resolver.lookup_words(turn["user"])),
+                                            earlier_lookup=resolver.describe_lookup(resolver.lookup_words(prev)) if prev else "")
                 times.append(time.perf_counter() - t0)
                 if rr.source != "model":
                     if rr.unavailable_reason == "rate_limited":
                         print(f"not run: rate limited at {conv['id']} turn {i + 1}")
                         return 2
                 checks.append({"source": rr.source, "model": rr.model, "ok": judge(resolver, turn, rr), "task": task_of(rr),
-                               "stocks": sorted(stocks_of(resolver, rr, focus)), "periods": rr.periods, "wants": rr.wants,
+                               "stocks": sorted(stocks_of(resolver, rr, focus)), "periods": rr.periods, "wants": rr.wants, "side": rr.side,
                                "mentions": rr.stock_mentions, "intents": rr.intents})
             rows.append({"id": f"{conv['id']}.{i + 1}", "user": turn["user"], "review": bool(turn.get("review")),
                          "expect": turn["expect"], "runs": checks})
             window += [{"role": "user", "text": turn["user"]}]
             if turn.get("assistant"):
                 window += [{"role": "assistant", "text": turn["assistant"]}]
-    fields = ("task", "stocks", "periods", "wants")
+    fields = ("task", "stocks", "periods", "wants", "side")
     acc = {}
     for f in fields:
         vals = [c["ok"][f] for r in rows for c in r["runs"] if f in c["ok"]]

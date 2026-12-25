@@ -550,6 +550,56 @@ class EntityResolver:
         found.sort(key=lambda p: p[0])
         return [m for _, m in found]
 
+    def lookup_words(self, message: str, max_phrases: int = 4, per_phrase: int = 2) -> List[Tuple[str, List[Match]]]:
+        """What the app's stock search would show for the user's words (owner 2026-12-25: "PW" finds Physicswallah in stock search, so the
+        chat must see it too). Lenient on purpose: prefixes, aliases and typos are all listed, and the router MODEL decides whether the
+        user meant one. Nothing here becomes a stock by itself. Longest phrases first, each word used once, numbers and filler skipped."""
+        toks = _tokens(message)
+        used = [False] * len(toks)
+        out: List[Tuple[int, str, List[Match]]] = []
+        for n in (3, 2, 1):
+            for i in range(0, len(toks) - n + 1):
+                if any(used[i:i + n]) or len(out) >= max_phrases * 3:
+                    continue
+                words = toks[i:i + n]
+                low = [w.lower() for w in words]
+                if any(w in STOPWORDS for w in (low[0], low[-1])) or all(w.isdigit() for w in words):
+                    continue
+                phrase = " ".join(words)
+                if len(phrase.replace(" ", "")) < 2:
+                    continue
+                everyday = all(is_plain_word(w) for w in words)
+                m = self.resolve_phrase(phrase)
+                if m.kind == "none":
+                    continue
+                pool = ([m.chosen] if m.kind == "clear" and m.chosen else []) or m.candidates
+                pool = [c for c in pool if c][:per_phrase]
+                if not pool:
+                    continue
+                if everyday and not any(c.exact for c in pool):
+                    continue                     # "fall" -> GALLANTT, "another" -> MOTHERSON: look-alikes of everyday words mislead the model
+                if n > 1 and m.kind != "clear" and not any(c.exact or c.match_tier <= 4 for c in pool):
+                    continue                     # a phrase counts when it matches as a phrase ("lumex tech" -> LUMAXTECH), not as loose pieces
+                if everyday:
+                    pool = [c for c in pool if c.exact]
+                    phrase = phrase + " (also an everyday word)"
+                for k in range(i, i + n):
+                    used[k] = True
+                out.append((i, phrase, pool))
+        out.sort(key=lambda p: p[0])
+        return [(p, c) for _, p, c in out[:max_phrases]]
+
+    @staticmethod
+    def describe_lookup(found: List[Tuple[str, List[Match]]]) -> str:
+        parts = []
+        for phrase, pool in found:
+            how = lambda c: "exact" if c.exact else ("close spelling" if c.match_tier == 7 else "starts like it")  # noqa: E731
+            opts = " or ".join(f"{display_name(c.name) if c.name else c.symbol} ({c.symbol}, {how(c)})" for c in pool)
+            mark = " (also an everyday word)"
+            word, note = (phrase[:-len(mark)], mark) if phrase.endswith(mark) else (phrase, "")
+            parts.append(f'"{word}"{note} could be {opts}')
+        return "; ".join(parts)
+
     @staticmethod
     def _scan_ok(words: Sequence[str], mention: Mention) -> bool:
         pool = [mention.chosen] if mention.chosen else mention.candidates

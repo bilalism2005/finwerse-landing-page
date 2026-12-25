@@ -1304,7 +1304,28 @@ _t = text_of(_e)
 check("'Tell me about the fall scores' after Reliance (router: no intents): Reliance's scores card with the FALL rows, not 'What would you like to know?'",
       "Scores card for Reliance Industries Limited" in _t and "\u25bc Short \u00b7 2 weeks: -5.2%" in _t and "What would you like to know" not in _t
       and last_rec(_dp)["stock_symbols"] == ["RELIANCE"])
+check("asking the fall side of a top-half stock says why the stock page shows the rise side",
+      "the stock page shows the rise side, because it ranks in the top half of today's stocks" in _t)
 check("... and the router model is told which stock is in focus", any("Stock in focus (the last stock discussed): Reliance Industries Limited (RELIANCE)" in r.system for r in _fr.requests))
+_eT = run(collect(_ag, user_id="u_none", message="Tell me about TCS", thread_id="focus1", client_message_id="fo2b"))
+check("the fall side asked about Reliance does not carry to a new stock: TCS shows the stock page's own row (rise, +3.9%), not its fall row",
+      "+3.9%" in text_of(_eT) and "-4.0%" not in text_of(_eT) and last_rec(_dp)["stock_symbols"] == ["TCS"])
+
+
+def _scores_router(req):
+    """The live reading of 'Profit scores?' (2026-12-25): wants the Finwerse scores, not the card."""
+    out = _json.loads(keyword_router_json(req))
+    if req.meta.get("message", "") == "Profit scores?":
+        out.update({"intents": ["stock_overview"], "stock_mentions": [], "uses_that_stock": True, "wants": ["scores"]})
+    return _json.dumps(out)
+
+
+_agS, _dpS, _ = make_agent(router_models=[ScriptedModel("fake-router", _scores_router)])
+run(collect(_agS, user_id="u_none", message="Tell me about Reliance", thread_id="pf", client_message_id="pf1"))
+run(collect(_agS, user_id="u_none", message="Profit scores?", thread_id="pf", client_message_id="pf2"))
+_tS = [b["title"] for b in last_rec(_dpS)["payload"]["blocks"]]
+check("'Profit scores?' (router: wants scores) still shows the scores card first, since the answer leads with the rise side", _tS[:1] == ["Scores card"])
+check("... and asking the side the page already shows adds no 'stock page shows' line", "stock page shows" not in str(last_rec(_dpS)["payload"]))
 _ag2, _dp2, _ = make_agent(router_models=[ScriptedModel("fake-router", _empty_router_for({"Tell me about the fall scores"}))])
 _e2 = run(collect(_ag2, user_id="u_none", message="Tell me about the fall scores", thread_id="focus2", client_message_id="fo3"))
 check("... with no stock discussed yet, the same message still gets the plain 'which stock' help (nothing is invented)", "Scores card" not in text_of(_e2))
@@ -1417,6 +1438,39 @@ _eH = run(collect(_agH, user_id="u_none", message="Tell me about half", thread_i
 _ch = [e for e in _eH if e.event in ("choices", "confirm")]
 check("'Tell me about half' (router: nothing) asks 'Do you mean Hindustan Aeronautics Limited?' instead of the general help text",
       "What would you like to know" not in text_of(_eH) and bool(_ch) and "Hindustan Aeronautics" in str(_ch[0].data))
+
+print("--- the app's stock search feeds the router model (owner 2026-12-25: 'PW' got Reliance's price, then 'I meant the stock' got Reliance again)")
+_seen = {}
+
+
+def _pw_router(req):
+    """The live reading: 'PW' named no stock; on 'I meant the stock' the model, now shown the earlier lookup, names 'PW'."""
+    msg = req.meta.get("message", "")
+    _seen[msg] = req.system
+    out = _json.loads(keyword_router_json(req))
+    if msg == "PW":
+        out.update({"intents": [], "stock_mentions": [], "uses_that_stock": False})
+    if msg == "I meant the stock":
+        out.update({"intents": ["stock_overview"], "stock_mentions": ["PW"], "uses_that_stock": False})
+    return _json.dumps(out)
+
+
+_pwRows = [("PWL", "Physicswallah Limited", None, 2)]
+_agP, _dpP, _ = make_agent(extra_rows=_pwRows, router_models=[ScriptedModel("fake-router", _pw_router)])
+run(collect(_agP, user_id="u_none", message="Tell me about Reliance", thread_id="pw", client_message_id="pw1"))
+run(collect(_agP, user_id="u_none", message="PW", thread_id="pw", client_message_id="pw2"))
+check("the router model is told what stock search finds for 'PW': Physicswallah Limited (PWL)",
+      '"PW" could be Physicswallah Limited (PWL' in _seen.get("PW", ""))
+_eM = run(collect(_agP, user_id="u_none", message="I meant the stock", thread_id="pw", client_message_id="pw3"))
+check("'I meant the stock' carries the previous message's lookup to the model",
+      "previous message" in _seen.get("I meant the stock", "") and "Physicswallah" in _seen.get("I meant the stock", ""))
+check("the model pointing back to 'PW' (not the stock in focus) is kept: the answer is about PWL, not Reliance",
+      last_rec(_dpP)["stock_symbols"] == ["PWL"])
+from agent.resolver import EntityResolver as _ER2, index_from_rows as _ifr2  # noqa: E402
+_r2 = _ER2(_ifr2([("PWL", "Physicswallah Limited", None, 2), ("RELIANCE", "Reliance Industries Limited", '["ril"]', 1)]))
+check("the lookup lists prefixes, aliases and typos and skips filler and numbers",
+      [p for p, _ in _r2.lookup_words("what is the price of pw and ril for 30 days")] == ["pw", "ril"]
+      and [p for p, _ in _r2.lookup_words("relaince news")] == ["relaince"])
 
 print("--- company numbers: the report date once, placeholders hidden (design review 2026-12-23)")
 _ff = lambda fld, v, d="2026-11-30": {"id": f"fundamentals.X.{fld}", "tool": "fundamentals", "field": fld, "value": v, "as_of": d, "source": "t", "status": "fresh",  # noqa: E731

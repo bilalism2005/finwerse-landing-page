@@ -452,7 +452,12 @@ def keyword_router_json(req: LLMRequest) -> str:
     continues = _router.follow_up_form(msg) and (not named or re.match(r"\s*(?:and|compare|what about|vs)\b", msg, re.I))
     if not periods and in_use and continues:
         periods = [in_use.group(1).lower()]
-    return json.dumps({"intents": kw["intents"], "stock_mentions": named, "uses_my_stock": kw["uses_my_stock"], "uses_that_stock": kw["uses_that_stock"],
+    # side, as a model would judge it: asked in this message, or a direct follow-up of a side question about the same stock
+    side = _router.card_side(msg) or ""
+    side_in_use = re.search(r"side asked (rise|fall)", req.system or "")
+    if not side and side_in_use and continues and not named:
+        side = side_in_use.group(1)
+    return json.dumps({"side": side, "intents": kw["intents"], "stock_mentions": named, "uses_my_stock": kw["uses_my_stock"], "uses_that_stock": kw["uses_that_stock"],
                        "horizon_words": [], "periods": periods, "topic": kw["topic"], "answers_pending": False,
                        "wants_stock_ideas": "ranked_list" in kw["intents"], "asks_forecast": False, "criteria_request": "none", "criteria_text": ""})
 

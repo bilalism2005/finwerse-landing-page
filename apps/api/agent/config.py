@@ -87,7 +87,7 @@ ROUTER_MAX_TOKENS = 900
 ROUTER_REASONING_EFFORT = _env("ASK_AI_ROUTER_REASONING_EFFORT", "low")
 ROUTER_RETRIES = 1                       # one more try of the whole chain on a 400 / parse failure (never on a rate limit)
 
-PROMPT_VERSION = "2026-12-24.1"
+PROMPT_VERSION = "2026-12-25.1"
 # Writer calls (D6b, D6c, D7): low reasoning effort and a token cap sized for the 60-120 word answer shape. On
 # gpt-oss the reasoning tokens count against max_tokens, so the cap leaves room for a short reasoning pass.
 WRITER_REASONING_EFFORT = _env("ASK_AI_WRITER_REASONING_EFFORT", "low")

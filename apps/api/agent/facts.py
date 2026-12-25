@@ -157,6 +157,9 @@ def facts_for(res: ToolResult) -> List[Fact]:
             H = h.capitalize()
             out.append(_mk(res, f"rank_{h}", r.get("rank"), f"Rank among all stocks today ({H}); 1 is the highest", "", H))
             out.append(_mk(res, f"rank_total_{h}", r.get("total"), f"Number of stocks ranked today ({H})", "", H))
+            if r.get("page_side") and r.get("side") and r["page_side"] != r["side"]:
+                # the user asked for the other side than the stock page shows: why the page shows its own (1 top half, 2 stronger rise reading, 3 bottom half)
+                out.append(_mk(res, f"page_side_why_{h}", r.get("page_why"), f"Why the stock page shows the {r['page_side']} side instead ({H})", "", H))
             if r.get("side") and r.get("move_pct") is not None:
                 rise = r["side"] == "rise"
                 pct = float(r["move_pct"])
