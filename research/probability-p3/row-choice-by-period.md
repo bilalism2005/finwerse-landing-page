@@ -70,3 +70,23 @@ What it means:
   58%), not the side that tells more about the stock.
 - At 6 months the rule is unstable: on 2016-2021 its worst year was right only 24 times in 100 (today's rule: 44).
 - Recommendation: do not adopt. Bar 65 is nearly today's rule (2-7% of stock-days change) and adds nothing measurable.
+
+## Judged only by "came true" (owner 2026-12-25: if the card says "at least 3.4%, 58 in 100", how often did it really happen?)
+
+"Card said" = the accuracy the card would show for the row picked (built from earlier years only); "came true" = how often
+the shown claim really happened. Today's rule vs "60%+: show the side with the higher accuracy".
+
+| Period | Years | Today: said / came true / worst year | Bar 60: said / came true / worst year |
+|---|---|---|---|
+| 2 weeks | 2016-21 | 60.0 / 59.7 / 53.3 | 60.7 / 59.1 / 49.9 |
+| 2 weeks | 2022-26 | 58.4 / 60.0 / 54.4 | 58.8 / 60.5 / 52.9 |
+| 1.5 months | 2016-21 | 59.7 / 59.7 / 49.7 | 61.4 / 61.6 / 53.7 |
+| 1.5 months | 2022-26 | 59.4 / 58.8 / 57.8 | 60.4 / 59.5 / 57.7 |
+| 6 months | 2016-21 | 54.9 / 58.3 / 47.0 | 63.2 / 59.2 / 48.3 |
+| 6 months | 2022-26 | 60.1 / 58.4 / 51.4 | 61.6 / 60.0 / 51.2 |
+
+- 1.5 months: better on both sets of years (+1.9 and +0.7), the card's number stays honest (within 1 point), the worst year
+  is better or the same. Supported.
+- 6 months: better on both (+0.9 and +1.6), but on 2016-21 the card would say 63 while 59 came true (4 points too high).
+  Supported with that caveat.
+- 2 weeks: worse on 2016-21 (-0.6, worst year 50 vs 53), slightly better on 2022-26 (+0.5). Not supported: keep today's rule.
