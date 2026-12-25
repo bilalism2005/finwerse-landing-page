@@ -106,7 +106,15 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("pilot")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--grid", action="store_true", help="the full split x bottom-switch x top-switch grid, judged by came true")
     a = ap.parse_args(argv)
+    if a.grid:
+        res = grid_came_true(a.pilot)
+        with open(a.out, "w") as fh:
+            json.dump(res, fh, indent=1)
+        for v in res.values():
+            print(v["period"], json.dumps({k: v[k] for k in ("today", "best")}), flush=True)
+        return 0
     res = {}
     for hz, label in HORIZONS.items():
         d = load(a.pilot, hz)
@@ -142,6 +150,60 @@ def main(argv=None) -> int:
     with open(a.out, "w") as fh:
         json.dump(res, fh, indent=1)
     return 0
+
+
+# ---------------------------------------------------------------------------------------------- full grid, judged by "came true"
+# Owner 2026-12-25: judge only by whether the shown claim came true; try every split, a bottom switch (fall -> rise) and a top
+# switch (rise -> fall), each at several gaps. Chosen on 2016-2021, checked once on 2022-2026.
+SPLITS = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
+SWITCH_GAPS = [0, 3, 5, 7, 10, 12, 15, 20, None]
+
+
+def apply_two_sided(d: pd.DataFrame, split: float, gap_bottom, gap_top) -> np.ndarray:
+    low = (d["share"] <= split).to_numpy()
+    diff = (d["up_chance"] - d["dn_chance"]).to_numpy()
+    fall = low.copy()
+    if gap_bottom is not None:
+        fall[low & (diff >= gap_bottom)] = False          # a bottom stock whose rise reading is clearly stronger shows the rise
+    if gap_top is not None:
+        fall[~low & (-diff >= gap_top)] = True            # a top stock whose fall reading is clearly stronger shows the fall
+    return fall
+
+
+def came_true(d: pd.DataFrame, fall: np.ndarray) -> dict:
+    said = np.where(fall, d["dn_chance"], d["up_chance"])
+    real = np.where(fall, d["dn_hit"], d["up_hit"]) * 100
+    by = pd.Series(real).groupby(d["year"].to_numpy()).mean()
+    return {"came_true": round(float(real.mean()), 2), "card_said": round(float(said.mean()), 2),
+            "worst_year": round(float(by.min()), 1), "fall_shown_pct": round(100 * float(fall.mean()), 1)}
+
+
+def grid_came_true(pilot: str) -> dict:
+    out = {}
+    for hz, label in HORIZONS.items():
+        d = load(pilot, hz)
+        dev, hold = d[d["year"].isin(DEV)], d[d["year"].isin(HOLD)]
+        rows = []
+        for sp in SPLITS:
+            for gb in SWITCH_GAPS:
+                for gt in SWITCH_GAPS:
+                    rows.append({"split": sp, "gap_bottom": gb, "gap_top": gt, "dev": came_true(dev, apply_two_sided(dev, sp, gb, gt))})
+        today = {"split": 0.5, "gap_bottom": 7, "gap_top": None}
+        # pick on 2016-2021 only: highest came-true, with the card honest (said within 2 points of real) and no worse worst year
+        t_dev = came_true(dev, apply_two_sided(dev, 0.5, 7, None))
+        ok = [r for r in rows if abs(r["dev"]["card_said"] - r["dev"]["came_true"]) <= 2 and r["dev"]["worst_year"] >= t_dev["worst_year"] - 1]
+        best = max(ok or rows, key=lambda r: r["dev"]["came_true"])
+        top5 = sorted(ok or rows, key=lambda r: -r["dev"]["came_true"])[:5]
+        out[str(hz)] = {"period": label,
+                        "today": {**today, "dev": t_dev, "hold": came_true(hold, apply_two_sided(hold, 0.5, 7, None))},
+                        "best": {**{k: best[k] for k in ("split", "gap_bottom", "gap_top")}, "dev": best["dev"],
+                                 "hold": came_true(hold, apply_two_sided(hold, best["split"], best["gap_bottom"], best["gap_top"])),
+                                 "changed_pct_hold": round(100 * float((apply_two_sided(hold, best["split"], best["gap_bottom"], best["gap_top"])
+                                                                         != apply_two_sided(hold, 0.5, 7, None)).mean()), 1)},
+                        "next_best": [{**{k: r[k] for k in ("split", "gap_bottom", "gap_top")}, "dev": r["dev"],
+                                       "hold": came_true(hold, apply_two_sided(hold, r["split"], r["gap_bottom"], r["gap_top"]))} for r in top5],
+                        "grid_dev": rows}
+    return out
 
 
 if __name__ == "__main__":

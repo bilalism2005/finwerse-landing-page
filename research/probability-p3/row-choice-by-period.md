@@ -90,3 +90,26 @@ the shown claim really happened. Today's rule vs "60%+: show the side with the h
 - 6 months: better on both (+0.9 and +1.6), but on 2016-21 the card would say 63 while 59 came true (4 points too high).
   Supported with that caveat.
 - 2 weeks: worse on 2016-21 (-0.6, worst year 50 vs 53), slightly better on 2022-26 (+0.5). Not supported: keep today's rule.
+
+## Full grid, judged by "came true" (owner 2026-12-25)
+
+Tried every split (bottom 20% to 80% shows the fall row), every bottom switch (fall -> rise when the rise accuracy is higher
+by 0, 3, 5, 7, 10, 12, 15, 20 points, or never) and every top switch (rise -> fall, same gaps). 567 settings per period,
+chosen on 2016-2021 (the card's number had to stay within 2 points of what came true, and the worst year could not drop by
+more than 1 point), then checked once on 2022-2026. Full numbers: `row-choice-grid.json`.
+
+| Period | Rule | 2016-21 came true | 2022-26 came true | Days that change |
+|---|---|---|---|---|
+| 2 weeks | today (split 50%, bottom switch 7, no top switch) | 59.7 | 60.0 | |
+| 2 weeks | best: split 40%, bottom switch 7, top switch at any gap | 60.0 | 60.7 | 22% |
+| 1.5 months | today | 59.7 | 58.8 | |
+| 1.5 months | grid best: split 80%, bottom switch 0, top switch 10 | 62.6 | 57.8 (worse) | 29% |
+| 1.5 months | earlier "60%+: higher accuracy" rule | 61.6 | 59.5 | 19% |
+| 6 months | today | 58.3 | 58.4 | |
+| 6 months | best: split 80%, show rise only when its accuracy is at least the fall's, no top switch | 59.6 | 60.2 | 21% |
+
+- 2 weeks: a small gain on both sets of years (+0.4, +0.8).
+- 1.5 months: the grid's best did worse on the new years, so it was luck on the old years. The earlier "60%+" rule held up.
+- 6 months: a gain on both (+1.4, +1.8), and the card's number stays within about 1 point of what came true.
+- All gains are 2 points or less, and 567 settings were tried per period, so some of the gain may be luck even after the
+  2022-2026 check. The live trial should confirm before anything ships.
