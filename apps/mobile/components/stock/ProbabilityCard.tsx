@@ -69,6 +69,7 @@ export function ProbabilityCard({ symbol, initialTimeframe, tokens }: { symbol: 
       {!v ? <Text style={s.empty}>No numbers for this period yet.</Text> : (
         <Animated.View key={timeframe} entering={FadeIn.duration(150).reduceMotion(ReduceMotion.System)} style={s.body}>
           {move ? <MoveTile st={move} s={s} t={tokens} /> : null}
+          {move?.caption ? <Text style={s.rankLine}>{move.caption}</Text> : null}
 
           {pair.length ? (
             <View style={s.pairRow}>

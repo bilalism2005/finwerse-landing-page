@@ -138,8 +138,8 @@ test('rule 71: the biggest rise / fall reached in 60 of 100 cases replaces the t
   assert.ok(!BANNED.test(all), all);
 });
 
-test('owner 2026-12-23: one move row by rank, with a one-sided 7-point profit override for bottom-half stocks', () => {
-  const b = { ...grouped, timeframe: 'medium' as const, rank_total: 2014, mv_conf: 60, mv_up_pct: 7.7, mv_dn_pct: 8.8,
+test('owner 2026-12-23: one move row by rank, with a one-sided 7-point profit override for bottom-half stocks (the 2-week rule)', () => {
+  const b = { ...grouped, timeframe: 'short' as const, rank_total: 2014, mv_conf: 60, mv_up_pct: 7.7, mv_dn_pct: 8.8,
     mv_up_lowest_year: 38, mv_up_highest_year: 72, mv_dn_lowest_year: 31, mv_dn_highest_year: 83 };
   const shown = (r: Partial<ProbabilityRow>) => visualFor({ ...b, ...r }).stats.filter((s) => s.key.startsWith('move')).map((s) => s.key);
   assert.deepEqual(shown({ score_rank: 100, mv_up_came_true: 64, mv_dn_came_true: 58 }), ['move_up']);    // top half: rise
@@ -147,6 +147,30 @@ test('owner 2026-12-23: one move row by rank, with a one-sided 7-point profit ov
   assert.deepEqual(shown({ score_rank: 1769, mv_up_came_true: 58, mv_dn_came_true: 53 }), ['move_dn']);   // SYNCOMF: gap 5 < 7, the fall
   assert.deepEqual(shown({ score_rank: 1769, mv_up_came_true: 60, mv_dn_came_true: 53 }), ['move_up']);   // gap 7: the rise
   assert.deepEqual(shown({ score_rank: 1900, mv_up_came_true: 52, mv_dn_came_true: 58 }), ['move_dn']);
+});
+
+test('owner 2026-12-25: the side rule per period (2 weeks as before, 1.5 months 60%+ higher accuracy, 6 months top 20% rise)', () => {
+  const b = { ...grouped, rank_total: 2014, mv_conf: 60, mv_up_pct: 5.7, mv_dn_pct: 4.6,
+    mv_up_lowest_year: 38, mv_up_highest_year: 72, mv_dn_lowest_year: 31, mv_dn_highest_year: 83 };
+  const card = (r: Partial<ProbabilityRow>) => visualFor({ ...b, ...r } as ProbabilityRow).stats.find((s) => s.key.startsWith('move'))!;
+  // Reliance on 24 Dec: 2 weeks #121 rise 58 / fall 62 -> rise (top half, no top switch)
+  assert.equal(card({ timeframe: 'short', score_rank: 121, mv_up_came_true: 58, mv_dn_came_true: 62 }).key, 'move_up');
+  // 1.5 months #246 rise 58 / fall 65 -> fall (65 is 60%+ and higher), with the reason line
+  const m = card({ timeframe: 'medium', score_rank: 246, mv_up_came_true: 58, mv_dn_came_true: 65 });
+  assert.deepEqual([m.key, m.caption], ['move_dn', 'Shown because the fall reading has come true more often.']);
+  // 1.5 months, neither side 60%+: the 2-week rule (top half -> rise, no line)
+  const m2 = card({ timeframe: 'medium', score_rank: 246, mv_up_came_true: 55, mv_dn_came_true: 59 });
+  assert.deepEqual([m2.key, m2.caption], ['move_up', undefined]);
+  // 1.5 months bottom half, rise 61 / fall 57 -> rise with the reason line
+  assert.equal(card({ timeframe: 'medium', score_rank: 1800, mv_up_came_true: 61, mv_dn_came_true: 57 }).caption, 'Shown because the rise reading has come true more often.');
+  // 6 months #603 (not top 20%) rise 66 / fall 53 -> rise; #300 (top 20%) rise 50 / fall 60 -> rise
+  assert.equal(card({ timeframe: 'long', score_rank: 603, mv_up_came_true: 66, mv_dn_came_true: 53 }).key, 'move_up');
+  assert.equal(card({ timeframe: 'long', score_rank: 300, mv_up_came_true: 50, mv_dn_came_true: 60 }).key, 'move_up');
+  // 6 months #603 rise 53 / fall 60 -> fall, even though in the top half (with the reason line)
+  const l = card({ timeframe: 'long', score_rank: 603, mv_up_came_true: 53, mv_dn_came_true: 60 });
+  assert.deepEqual([l.key, l.caption], ['move_dn', 'Shown because the fall reading has come true more often.']);
+  // 6 months bottom half, a tie -> rise, "as often"
+  assert.equal(card({ timeframe: 'long', score_rank: 1800, mv_up_came_true: 55, mv_dn_came_true: 55 }).caption, 'Shown because the rise reading has come true as often.');
 });
 
 test('owner 2026-12-23: beat-most and beat-Nifty show the more telling side against the average stock', () => {

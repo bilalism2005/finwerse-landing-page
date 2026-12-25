@@ -168,6 +168,35 @@ export interface VisualCard {
 // A bottom-half stock shows the rise row only when its rise chance beats its fall chance by at least this many points
 // (owner 2026-12-23; chosen from every stock-day 2016-2026, research/probability-p3/row-choice.md).
 export const PROFIT_OVERRIDE_PTS = 7;
+// 1.5 months: when either side's accuracy is at least this, the side with the higher accuracy is shown (owner 2026-12-25).
+export const MEDIUM_ACCURACY_BAR = 60;
+// 6 months: only the top fifth of the day's stocks always show the rise (owner 2026-12-25).
+export const LONG_RISE_SHARE = 0.2;
+
+/** Which move row the card shows, per period (owner 2026-12-25, research/probability-p3/row-choice-by-period.md, judged by how
+ *  often the shown claim came true; must match apps/api/agent/tools.py move_side):
+ *  2 weeks: top half rise; bottom half fall unless the rise accuracy is 7+ points higher.
+ *  1.5 months: if either accuracy is 60%+, the side with the higher accuracy; otherwise the 2-week rule.
+ *  6 months: top 20% rise; everyone else fall unless the rise accuracy is equal or higher.
+ *  `byRank` is the side the rank alone points to (top half: rise), so the card can say why when the two differ. */
+export function moveSide(row: Pick<ProbabilityRow, 'timeframe' | 'score_rank' | 'rank_total' | 'mv_up_came_true' | 'mv_dn_came_true'>):
+  { side: 'rise' | 'fall'; byRank: 'rise' | 'fall' } {
+  const upC = row.mv_up_came_true, dnC = row.mv_dn_came_true;
+  const has = row.score_rank != null && row.rank_total != null && row.rank_total > 0;
+  const share = has ? row.score_rank! / row.rank_total! : 0;           // 0 = the very top
+  const byRank = has && share > 0.5 ? 'fall' : 'rise';
+  const halfRule = (): 'rise' | 'fall' =>
+    byRank === 'fall' && !(upC != null && dnC != null && upC - dnC >= PROFIT_OVERRIDE_PTS) ? 'fall' : 'rise';
+  if (row.timeframe === 'medium') {
+    if (upC != null && dnC != null && upC !== dnC && Math.max(upC, dnC) >= MEDIUM_ACCURACY_BAR) return { side: dnC > upC ? 'fall' : 'rise', byRank };
+    return { side: halfRule(), byRank };
+  }
+  if (row.timeframe === 'long') {
+    if (!has || share <= LONG_RISE_SHARE) return { side: 'rise', byRank };
+    return { side: upC != null && dnC != null && upC >= dnC ? 'rise' : 'fall', byRank };
+  }
+  return { side: halfRule(), byRank };
+}
 
 const SHORT_PERIOD: Record<ProbabilityRow['timeframe'], string> = { short: 'Next 2 weeks', medium: 'Next 1.5 months', long: 'Next 6 months' };
 
@@ -196,15 +225,16 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
       avg: null, higherIsBetter: false,
       accuracy: acc(row.mv_dn_came_true, row.mv_dn_lowest_year, row.mv_dn_highest_year),
       a11y: sentence('fell', row.mv_dn_pct, row.mv_dn_came_true) });
-    // Owner 2026-12-23: show only ONE of the two rows. The rank decides (top half of the day's stocks: rise; bottom half:
-    // fall), with ONE override, chosen from every stock-day 2016-2026: a bottom-half stock whose rise chance (past
-    // accuracy) is at least PROFIT_OVERRIDE_PTS above its fall chance shows the rise (right 54-58 in 100). The reverse
-    // override was wrong 52-67 times in 100 at every gap, so a top-half stock always shows the rise.
+    // Owner 2026-12-23 / 2026-12-25: show only ONE of the two rows, chosen per period by moveSide. When the side shown is not
+    // the one the rank alone points to, one short line says why, so a top-ranked stock showing the fall does not look wrong.
     const up = stats[stats.length - 2], dn = stats[stats.length - 1];
-    const upC = up.accuracy?.cameTrue, dnC = dn.accuracy?.cameTrue;
-    const lowerHalf = row.score_rank != null && row.rank_total != null && row.score_rank > row.rank_total / 2;
-    const lossMoreLikely = lowerHalf && !(upC != null && dnC != null && upC - dnC >= PROFIT_OVERRIDE_PTS);
-    stats.splice(stats.length - 2, 2, lossMoreLikely ? dn : up);
+    const pick = moveSide(row);
+    const shown = pick.side === 'fall' ? dn : up;
+    if (pick.side !== pick.byRank) {
+      const same = up.accuracy?.cameTrue != null && up.accuracy.cameTrue === dn.accuracy?.cameTrue;
+      shown.caption = `Shown because the ${pick.side} reading has come true ${same ? 'as often' : 'more often'}.`;
+    }
+    stats.splice(stats.length - 2, 2, shown);
   } else if (row.tup_n != null && row.tdn_n != null && row.touch_pct) {
     const x = `${Math.round(row.touch_pct * 100)}%`;
     const acc = (c: number | null | undefined, lo: number | null | undefined, hi: number | null | undefined) =>
