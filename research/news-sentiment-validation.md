@@ -77,3 +77,16 @@ Relevance agreement is 75 of 100.
 - **Where the misses come from:** 21 of the 28 "neutral → positive" rows are list or "mentioned" articles. For those, the person labelled the effect on that one stock, while the model labelled the mood of the whole article.
 
 **Decision:** `SENTIMENT_AI_ENABLED` stays off until the owner chooses among A, B and C (open item O-N6 in `spec/capabilities/sentiment-feed.md`).
+
+## Option A check (2026-12-27)
+The owner chose A: labels shown and counted only on stories mainly about the stock. In use, the **model's** relevance call decides which rows get a label, so the gate is judged on the rows the model marked `subject` (same dry-run answers, no new model calls):
+
+| Measure | Result |
+|---|---|
+| Rows the model marked `subject` | 47 (42 the person also marked `subject`, 5 the person marked `mentioned`) |
+| Label agreement on those 47 | 35 of 47 = **74%** (gate 75%) |
+| Clearly negative stories labelled positive | 0 |
+| Opposite-direction misses (positive vs negative) | 0 |
+| Person-`subject` rows the model did not mark `subject` | 1 of 43 |
+
+All 12 misses: the person said neutral, the model said mildly positive (10) or mildly negative (2): Laser Power, Hexaware, Genus Power, Coal India, Advance Agrolife, Godrej Industries, Titan, Cyient, Aastha Spintex, Poonawalla (positive); Berger Paints, Man Infra (negative). The switch stays off until the owner accepts 74% or asks for option B.

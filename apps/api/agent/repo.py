@@ -209,10 +209,12 @@ class SqlRepository:
         def run(db):
             # sentiment-feed.md N3/N18: the tone is sentiment_label (NULL = unknown); not_relevant rows are hidden.
             from sqlalchemy import or_
-            rows = (db.query(N.article_date, N.headline, N.sentiment_label, N.source_url)
+            # Option A: a label only on subject rows at the current version (shown_label).
+            from services.news_sentiment import shown_label
+            rows = (db.query(N.article_date, N.headline, N.sentiment_label, N.source_url, N.relevance, N.sentiment_version)
                     .filter(N.stock_symbol == symbol, or_(N.relevance.is_(None), N.relevance != "not_relevant"))
                     .order_by(N.article_date.desc()).limit(n).all())
-            return [{"date": r[0], "headline": r[1], "label": r[2], "url": r[3]} for r in rows]
+            return [{"date": r[0], "headline": r[1], "label": shown_label(r[4], r[5], r[2]), "url": r[3]} for r in rows]
         return self._q(run)
 
     def filings(self, symbol, n=2):

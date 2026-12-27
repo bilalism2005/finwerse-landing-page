@@ -183,6 +183,20 @@ check("the batch's sentiment read filters relevance = 'subject' and the current 
       and "art.polarity" not in src and "news_sentiment.counted_articles(" in src)
 
 # ====================================================================================== Part B: the answer check (N6, N7)
+print("--- Option A: a label only on subject rows at the current version (owner 2026-12-27)")
+V_ = ns.SENTIMENT_VERSION
+check("shown_label: a subject row at the current version keeps its label", ns.shown_label("subject", V_, "negative") == "negative")
+check("shown_label: a mentioned row shows no label", ns.shown_label("mentioned", V_, "positive") is None)
+check("shown_label: not_relevant / not re-scored / older version show no label",
+      ns.shown_label("not_relevant", V_, "neutral") is None and ns.shown_label(None, None, None) is None
+      and ns.shown_label("subject", "ai-0", "positive") is None)
+check("shown_label: an unknown label value shows nothing", ns.shown_label("subject", V_, "great") is None)
+for _path in ("routers/sentiment.py", "agent/repo.py", "services/tools.py"):
+    _src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), _path), encoding="utf-8").read()
+    check(f"{_path} passes every label through shown_label", "shown_label(" in _src)
+_rs = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "routers/sentiment.py"), encoding="utf-8").read()
+check("routers/sentiment.py never returns a raw sentiment_label", ": a.sentiment_label," not in _rs and ": article.sentiment_label," not in _rs)
+
 print("--- Part B: the answer check")
 V = ns.validate_answer
 check("a valid answer passes", V(ans("subject", -60, "negative")) == {"relevance": "subject", "score": -60, "label": "negative"})
@@ -505,7 +519,7 @@ import routers.sentiment as feed  # noqa: E402
 
 def art(i, sym, url, rel=None, label=None, days=0):
     return SimpleNamespace(id=i, stock_symbol=sym, article_date=NOW - timedelta(days=days), polarity=0.9, source_url=url, headline=f"h{i}",
-                           sentiment_label=label, relevance=rel, full_text="FULL", summary="SUM")
+                           sentiment_label=label, relevance=rel, sentiment_version=(ns.SENTIMENT_VERSION if rel else None), full_text="FULL", summary="SUM")
 
 
 ROWS = [art(1, "SBIN", "u1", "subject", "negative"), art(2, "PNB", "u1", "subject", "negative"), art(3, "TCS", "u2", None, None, 1)]
@@ -534,6 +548,13 @@ check("market: other_symbols lists other subject stocks of the story, at most 2,
 check("list items carry sentiment_label and relevance, keep polarity, and never full_text or summary",
       set(items[0]) == {"id", "stock_symbol", "article_date", "polarity", "source_url", "headline", "sentiment_label", "relevance", "other_symbols"}
       and items[1]["sentiment_label"] is None)
+
+_m = feed._item(art(90, "SBIN", "u90", rel="mentioned", label="positive"))
+_s = feed._item(art(91, "SBIN", "u91", rel="subject", label="positive"))
+_o = art(92, "SBIN", "u92", rel="subject", label="positive"); _o.sentiment_version = "ai-0"
+check("Option A: a mentioned row is sent with no label; a subject row at the current version keeps it; an older version has none",
+      _m["sentiment_label"] is None and _m["relevance"] == "mentioned" and _s["sentiment_label"] == "positive"
+      and feed._item(_o)["sentiment_label"] is None)
 
 feed.resolve_symbol_with_candidates = lambda db, q: {"status": "EXACT", "symbol": "SBIN"} if q.upper() in ("SBI", "SBIN") else {"status": "NOT_FOUND"}
 sess = RSession(feed_responder)

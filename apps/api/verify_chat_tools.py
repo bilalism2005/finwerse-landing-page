@@ -1173,7 +1173,8 @@ _tools_diff = [ln for ln in os.popen(f'git -C "{_GIT_ROOT}" diff HEAD -U0 -- app
 _TOOLS_OK = ("rsi_crossover_days", "cci_crossover_days", "macd_crossover_days", "rsi_minus_average", "cci_minus_average", "macd_line_minus_signal",
              "crossover freshness", "gap to their averages", "gap to its own average", "Technical Indicators")
 # Sentiment fix 2026-12-27 (sentiment-feed.md N3, N18): the old chatbot's news tool reads sentiment_label and hides not_relevant rows.
-_SENTIMENT_FIX_OK = ("from sqlalchemy import desc", "sentiment-feed.md N3", "models.StockNews.stock_symbol == symbol", "not_relevant", "polarity_label")
+_SENTIMENT_FIX_OK = ("from sqlalchemy import desc", "sentiment-feed.md N3", "models.StockNews.stock_symbol == symbol", "not_relevant", "polarity_label",
+                     "from services.news_sentiment import shown_label")  # option A, 2026-12-27: label only on subject rows
 check("services/tools.py (the old /chatbot/ask tools) differs from HEAD only in the intentional crossover key renames, description wording and the sentiment-label fix (no other changed line)",
       all(any(k in ln for k in _TOOLS_OK + _SENTIMENT_FIX_OK) for ln in _tools_diff) and not any(("freshness" in ln.lower() or "in days" in ln.lower() or "_days" in ln) for ln in _tools_diff if ln.startswith("+")))
 

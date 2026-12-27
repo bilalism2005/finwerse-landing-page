@@ -6,6 +6,7 @@ import logging
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, or_
 import models
+from services.news_sentiment import shown_label
 
 logger = logging.getLogger(__name__)
 
@@ -404,7 +405,7 @@ async def tool_news_sentiment(db: Session, stock_symbol: str):
 
     articles = []
     for n in news:
-        polarity_label = {"positive": "Positive", "neutral": "Neutral", "negative": "Negative"}.get(n.sentiment_label or "", "Not rated")
+        polarity_label = {"positive": "Positive", "neutral": "Neutral", "negative": "Negative"}.get(shown_label(n.relevance, n.sentiment_version, n.sentiment_label) or "", "Not rated")
         articles.append({
             "date": str(n.article_date)[:10],
             "headline": n.headline,

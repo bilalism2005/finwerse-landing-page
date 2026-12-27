@@ -8,6 +8,7 @@ import models
 from database import get_db
 import auth
 from services.tools import resolve_symbol_with_candidates
+from services.news_sentiment import shown_label
 
 router = APIRouter(prefix="/sentiment-feed", tags=["sentiment_feed"])
 
@@ -31,7 +32,7 @@ def _item(a, other_symbols=None):
         "polarity": a.polarity,
         "source_url": a.source_url,
         "headline": a.headline,
-        "sentiment_label": a.sentiment_label,
+        "sentiment_label": shown_label(a.relevance, a.sentiment_version, a.sentiment_label),
         "relevance": a.relevance,
     }
     if other_symbols is not None:
@@ -189,7 +190,7 @@ def get_article_detail(
         "headline": article.headline,
         "full_text": article.full_text,
         "summary": article.summary,
-        "sentiment_label": article.sentiment_label,
+        "sentiment_label": shown_label(article.relevance, article.sentiment_version, article.sentiment_label),
         "relevance": article.relevance,
         "also_mentioned": also_mentioned,
         "other_symbols": other_symbols,

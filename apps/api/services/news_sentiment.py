@@ -90,6 +90,15 @@ def is_counted(relevance: Optional[str], version: Optional[str], score: Any) -> 
     return relevance == "subject" and version == SENTIMENT_VERSION and score is not None
 
 
+def shown_label(relevance: Optional[str], version: Optional[str], label: Optional[str]) -> Optional[str]:
+    """Option A (owner 2026-12-27): a tone label is shown only on a story mainly about the stock (relevance 'subject')
+    scored at the current SENTIMENT_VERSION -- the same rows that count (N1). "Mentioned" rows and older-version
+    rows carry no label anywhere (feed, article page, Ask AI)."""
+    if relevance != "subject" or version != SENTIMENT_VERSION:
+        return None
+    return label if label in LABEL_VALUES else None
+
+
 def counted_articles(rows) -> List[Dict[str, Any]]:
     """rows: objects or dicts with article_date, relevance, sentiment_version, sentiment_score. Returns the article
     dicts compute_timeframe_sentiment expects (polarity in -1..1 = sentiment_score / 100). The old `polarity` column
