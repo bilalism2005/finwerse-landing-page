@@ -90,3 +90,5 @@ The owner chose A: labels shown and counted only on stories mainly about the sto
 | Person-`subject` rows the model did not mark `subject` | 1 of 43 |
 
 All 12 misses: the person said neutral, the model said mildly positive (10) or mildly negative (2): Laser Power, Hexaware, Genus Power, Coal India, Advance Agrolife, Godrej Industries, Titan, Cyient, Aastha Spintex, Poonawalla (positive); Berger Paints, Man Infra (negative). The switch stays off until the owner accepts 74% or asks for option B.
+
+**Owner decision (2026-12-27):** 74% accepted. `SENTIMENT_AI_ENABLED` switched on for the staging batch; all 3,466 stored rows re-scored at `ai-1` (0 failed). `subject` rows after the re-score: 1,394 positive (73%), 112 neutral (6%), 394 negative (21%), against 91% positive under the old scores.
