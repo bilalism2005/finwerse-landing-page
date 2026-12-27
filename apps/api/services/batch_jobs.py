@@ -121,6 +121,24 @@ def drain_ask_ai_queue(processor):
         return None
 
 
+def retry_unscored_news(processor):
+    """sentiment-feed.md N10: Job B's retry of stored rows the AI scorer has not labelled yet (only with
+    SENTIMENT_AI_ENABLED on; Groq calls only). Never delays or fails the scoring that follows; a processor without the
+    method (a fake) is skipped."""
+    retry = getattr(processor, "retry_unscored_news", None)
+    if retry is None:
+        return None
+    try:
+        return retry()
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"sentiment retry failed, scoring continues: {type(e).__name__}")
+        try:
+            processor.db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+
 def run_news_safety_job(processor, store, post_steps, gc_step=None, now=None, sleep=None,
                         news_budget=None, max_wait=None, poll_seconds=None, adjustment_factory=None,
                         snapshot_stage=None, batch_run_id=None):
@@ -153,6 +171,7 @@ def run_news_safety_job(processor, store, post_steps, gc_step=None, now=None, sl
 
         _attach_adjustment(processor, adjustment_factory)  # read-only: Safety consumes the applied groups
         drain_ask_ai_queue(processor)  # C17: apply the chat's write-back queue before any stock is scored
+        retry_unscored_news(processor)  # N10: label stored rows before the stocks' Sentiment is read
         tracker.heartbeat(force=True)
         result = processor.run(job=JOB_NEWS, time_budget=budget, budget_started_at=started,
                                heartbeat=tracker.heartbeat)

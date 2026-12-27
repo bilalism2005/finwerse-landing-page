@@ -162,6 +162,22 @@ venv/Scripts/python.exe verify_chat_trades.py
 
 Exit code 1 on any failure; prints `ALL CHECKS PASSED`. Scripted router model, fake repository, in-memory fake session with real savepoint/rollback semantics, no network, no database. It cannot prove PostgreSQL row locks or CHECK constraints; the owner runs the live smoke test.
 
+### 2026-12-27 audit fixes: news sentiment, Impulse Analyzer, account deletion
+
+Apply `migrations_manual/2026-12-27_news_sentiment_fix.sql` (additive) before deploying this code. `..._phase2.sql` waits until production no longer inserts news with `ON CONFLICT (source_url)`.
+
+```bash
+# working directory: apps/api
+venv/Scripts/python.exe verify_news_sentiment_fix.py   # sentiment-feed.md N1-N19 (fake Groq, recording session)
+venv/Scripts/python.exe verify_impulse_clarity.py      # impulse-analyzer.md I1-I4, golden values against HEAD
+venv/Scripts/python.exe verify_account_deletion.py     # DELETE /account (two fake users, fake admin API)
+# One-off re-score of stored news (by hand only). Dry run by default: writes a CSV, no database write.
+venv/Scripts/python.exe -m scripts.rescore_news_sentiment --compare-csv ../../research/news-sentiment-validation/sample.csv
+venv/Scripts/python.exe -m scripts.rescore_news_sentiment --apply      # only after the validation gate passes
+```
+
+Each verify script exits 1 on any failure and prints `ALL CHECKS PASSED`; none uses the network or a database. The re-score script exits 2 with "Rate limited, run again later" when both Groq models answer 429; run it again to continue.
+
 ## Notes
 - The app's `startup_event` starts the background scheduler. In production use the cron trigger; locally the batch only runs once at 10:15 UTC unless you call `seed_and_run.py`.
 - `scratch/` and the `test_*.py` / `verify_*.py` scripts are developer probes — safe to ignore for normal operation.

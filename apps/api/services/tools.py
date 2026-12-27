@@ -4,7 +4,7 @@ import difflib
 import httpx
 import logging
 from sqlalchemy.orm import Session
-from sqlalchemy import desc
+from sqlalchemy import desc, or_
 import models
 
 logger = logging.getLogger(__name__)
@@ -389,8 +389,10 @@ async def tool_news_sentiment(db: Session, stock_symbol: str):
     """
     queried_as = stock_symbol
     symbol = resolve_symbol(db, stock_symbol)
+    # sentiment-feed.md N3/N18: tone from sentiment_label only; not_relevant rows are hidden.
     news = db.query(models.StockNews).filter(
-        models.StockNews.stock_symbol == symbol
+        models.StockNews.stock_symbol == symbol,
+        or_(models.StockNews.relevance.is_(None), models.StockNews.relevance != "not_relevant")
     ).order_by(desc(models.StockNews.article_date)).limit(3).all()
 
     if not news:
@@ -402,7 +404,7 @@ async def tool_news_sentiment(db: Session, stock_symbol: str):
 
     articles = []
     for n in news:
-        polarity_label = "Positive" if n.polarity and n.polarity > 0.15 else ("Negative" if n.polarity and n.polarity < -0.15 else "Neutral")
+        polarity_label = {"positive": "Positive", "neutral": "Neutral", "negative": "Negative"}.get(n.sentiment_label or "", "Not rated")
         articles.append({
             "date": str(n.article_date)[:10],
             "headline": n.headline,

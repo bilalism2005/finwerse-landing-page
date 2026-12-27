@@ -83,6 +83,7 @@ def get_groq_client():
 # Ask AI live news client apply exactly the same definition (names kept here for existing callers).
 from services.news_rules import MARKET_WRAP_PREFIXES, is_generic_market_wrap as _is_generic_market_wrap  # noqa: E402,F401
 from services.news_rules import resolve_article_url  # noqa: E402
+from services import news_sentiment  # noqa: E402
 
 def parse_date(date_str):
     try:
@@ -1183,6 +1184,58 @@ class BatchProcessor:
             self._note_groq_sentiment_failure(mapping_symbol)
             return combined
 
+    def _get_news_scorer(self):
+        """One AI news scorer per processor (shared rate limiter across worker threads, N11)."""
+        scorer = getattr(self, "_news_scorer", None)
+        if scorer is None:
+            with self._state_lock:
+                scorer = getattr(self, "_news_scorer", None)
+                if scorer is None:
+                    scorer = news_sentiment.NewsSentimentScorer()
+                    self._news_scorer = scorer
+        return scorer
+
+    def retry_unscored_news(self, max_rows: int = None, now: datetime = None) -> dict:
+        """N10: with SENTIMENT_AI_ENABLED on, score up to SENTIMENT_RETRY_PER_RUN stored rows of the last 30 days whose
+        sentiment_version is NULL, oldest first, through the N11 limiter. Groq calls only (no IndianAPI request).
+        A failed or invalid row stays NULL and is retried next run; a rate-limit stop ends the pass. Commits per row.
+        Logs counts only."""
+        stats = {"examined": 0, "scored": 0, "not_relevant": 0, "unscored": 0, "rate_limited": 0}
+        if not news_sentiment.ai_enabled():
+            return stats
+        limit = news_sentiment.retry_per_run() if max_rows is None else max_rows
+        if limit <= 0:
+            return stats
+        now = now or datetime.now(timezone.utc)
+        N, M = models.StockNews, models.SymbolMapping
+        rows = (self.db.query(N.id, N.stock_symbol, N.headline, N.full_text, N.summary, M.company_name)
+                .outerjoin(M, M.stock_symbol == N.stock_symbol)
+                .filter(N.sentiment_version.is_(None), N.article_date >= now - timedelta(days=30))
+                .order_by(N.article_date.asc(), N.id.asc()).limit(limit).all())
+        scorer = self._get_news_scorer()
+        for row_id, symbol, headline, full_text, summary, company_name in rows:
+            stats["examined"] += 1
+            res = scorer.score(symbol, company_name or symbol, headline or "",
+                               news_sentiment.choose_body(full_text, summary), ref=str(row_id))
+            if res.status == "rate_limited":
+                stats["rate_limited"] = 1
+                break
+            if res.status != "ok":
+                stats["unscored"] += 1
+                continue
+            try:
+                self.db.query(N).filter(N.id == row_id, N.sentiment_version.is_(None)).update(
+                    news_sentiment.columns_for(res, datetime.now(timezone.utc)), synchronize_session=False)
+                self.db.commit()
+            except Exception as e:  # noqa: BLE001
+                logger.error(f"sentiment retry: row {row_id} write failed: {type(e).__name__}")
+                self.db.rollback()
+                stats["unscored"] += 1
+                continue
+            stats["not_relevant" if res.relevance == "not_relevant" else "scored"] += 1
+        logger.info("SENTIMENT_RETRY " + " ".join(f"{k}={v}" for k, v in stats.items()))
+        return stats
+
     def process_stock(self, mapping: models.SymbolMapping, action: "StockAction" = None):
         """Process one stock with per-stage timing. Emits one STOCK_TIMING line
         (also when the stock raises, with status=FAILED), records the timer on
@@ -1765,7 +1818,7 @@ class BatchProcessor:
                     item = {"headline": payload.get("headline"), "url": payload.get("url") or key, "summary": payload.get("summary") or "",
                             "date": payload.get("date") or ""}
                     code = self._ingest_news_item(symbol, (payload.get("company_name") or mapping[1] or ""), item, now)
-                    if code == "inserted":
+                    if code in ("inserted", "inserted_unscored"):
                         status, reason = "done", None
                     elif code == "sentiment_failed":
                         status, reason = ("failed" if attempts + 1 >= QUEUE_DRAIN_MAX_ATTEMPTS else "pending"), "sentiment_failed"
@@ -1811,8 +1864,13 @@ class BatchProcessor:
         # investigation resolved against Livemint.
         url = resolve_article_url(rel_url)
 
-        existing = self.db.query(models.StockNews.id).filter(models.StockNews.source_url == url).first()
-        if existing:
+        # Dedup key (sentiment-feed.md, data.md): (source_url, stock_symbol) once the phase-2 index is in place
+        # (NEWS_ROW_PER_STOCK on); until then source_url alone, because the unique index on source_url (which the
+        # production code on `main` relies on) would silently drop a second stock's row anyway.
+        dedup = self.db.query(models.StockNews.id).filter(models.StockNews.source_url == url)
+        if news_sentiment.row_per_stock():
+            dedup = dedup.filter(models.StockNews.stock_symbol == symbol)
+        if dedup.first():
             return "duplicate"
 
         if _is_generic_market_wrap(headline):
@@ -1845,18 +1903,37 @@ class BatchProcessor:
         # extraction success, whenever IndianAPI supplied one.
         summary_to_persist = (item.get("summary") or "").strip() or None
 
-        try:
-            polarity = self.score_sentiment(symbol, company_name, text_for_scoring)
-        except Exception as e:
-            logger.error(f"Sentiment scoring failed for {symbol} ({url}): {e}")
-            return "sentiment_failed"
+        # The five sentiment columns (sentiment-feed.md N8, N9): NULL unless the AI scorer answered.
+        new_cols = dict(news_sentiment.EMPTY_COLUMNS)
+        outcome = "inserted"
+        if news_sentiment.ai_enabled():
+            # N4-N8: the AI reads company, symbol, headline and the first 1,200 body characters.
+            res = self._get_news_scorer().score(
+                symbol, company_name, headline,
+                news_sentiment.choose_body(full_text_to_persist, summary_to_persist), ref="new")
+            if res.status == "ok" and res.relevance == "not_relevant":
+                logger.info(f"Article skipped (AI: not relevant) symbol={symbol}")
+                return "ai_not_relevant"
+            if res.status == "ok":
+                new_cols = news_sentiment.columns_for(res, datetime.now(timezone.utc))
+                polarity = res.score / 100.0   # N3: keeps the old column filled; nothing reads it
+            else:
+                # Both models failed / rate limited: stored with no label, not counted, retried later (N8, N10).
+                polarity = 0.0
+                outcome = "inserted_unscored"
+        else:
+            try:
+                polarity = self.score_sentiment(symbol, company_name, text_for_scoring)
+            except Exception as e:
+                logger.error(f"Sentiment scoring failed for {symbol} ({url}): {e}")
+                return "sentiment_failed"
 
-        if polarity is None:
-            # Groq's own relevance check caught something our
-            # pre-filter didn't -- skip storing this article entirely
-            # rather than counting it as a neutral 0.
-            logger.info(f"Article skipped (Groq flagged not relevant): {headline} | url: {url}")
-            return "groq_not_relevant"
+            if polarity is None:
+                # Groq's own relevance check caught something our
+                # pre-filter didn't -- skip storing this article entirely
+                # rather than counting it as a neutral 0.
+                logger.info(f"Article skipped (Groq flagged not relevant): {headline} | url: {url}")
+                return "groq_not_relevant"
 
         date_str = item.get("date", "")
         try:
@@ -1873,9 +1950,10 @@ class BatchProcessor:
             headline=headline,
             full_text=full_text_to_persist,
             summary=summary_to_persist,
-        ).on_conflict_do_nothing(index_elements=['source_url'])
+            **new_cols,
+        ).on_conflict_do_nothing()   # no target: works with the source_url index now and the (url, symbol) one later
         self.db.execute(stmt)
-        return "inserted"
+        return outcome
 
     def _stage_news_safety(self, mapping, action: "StockAction", timer: "StockTimer"):
         """IndianAPI fundamentals/news (Part 1 plan), sentiment, Safety
@@ -2016,21 +2094,21 @@ class BatchProcessor:
         # Read cached articles for this stock from DB for the rolling 30-day window
         try:
             thirty_days_ago = now - timedelta(days=30)
-            db_articles = self.db.query(models.StockNews).filter(
-                models.StockNews.stock_symbol == mapping.stock_symbol,
-                models.StockNews.article_date >= thirty_days_ago
+            # N1 (sentiment-feed.md): only 'subject' rows at the current SENTIMENT_VERSION count, as
+            # sentiment_score / 100; the old polarity column is never read for scoring.
+            N = models.StockNews
+            db_articles = self.db.query(N.article_date, N.relevance, N.sentiment_version, N.sentiment_score).filter(
+                N.stock_symbol == mapping.stock_symbol,
+                N.article_date >= thirty_days_ago,
+                N.relevance == "subject",
+                N.sentiment_version == news_sentiment.SENTIMENT_VERSION,
+                N.sentiment_score.isnot(None),
             ).all()
 
-            if db_articles:
-                # Convert DB model items to dict list for deduplication and scoring
-                raw_articles = []
-                for art in db_articles:
-                    raw_articles.append({
-                        "title": "", # Title deduplication is not needed as source_url has unique DB constraint
-                        "date": art.article_date.isoformat(),
-                        "sentiment": {"polarity": art.polarity}
-                    })
-
+            raw_articles = news_sentiment.counted_articles(
+                [{"article_date": r[0], "relevance": r[1], "sentiment_version": r[2], "sentiment_score": r[3]}
+                 for r in db_articles])
+            if raw_articles:
                 # Calculate timeframe weighted sentiment (3/15/30-day windows),
                 # including the short->medium fallback (applied in this one place).
                 sentiment_scores = assemble_sentiment_scores(raw_articles, now)

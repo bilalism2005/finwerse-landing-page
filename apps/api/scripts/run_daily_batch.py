@@ -49,8 +49,9 @@ def run():
         adjustment = prepare_run(db)
         processor.adjustment = adjustment
         # Ask AI write-back queue (C17): apply the chat's queued news before any stock is scored.
-        from services.batch_jobs import drain_ask_ai_queue
+        from services.batch_jobs import drain_ask_ai_queue, retry_unscored_news
         drain_ask_ai_queue(processor)
+        retry_unscored_news(processor)  # sentiment-feed.md N10 (only with SENTIMENT_AI_ENABLED on)
         # Data Foundations stages (spec/capabilities/data-foundations-for-models.md). Neither ever raises.
         from services.nifty_index import ist_today, run_nifty_sync_stage
         from services.score_snapshot import new_batch_run_id, run_score_snapshot_stage

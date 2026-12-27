@@ -25,6 +25,8 @@ services:
         sync: false
       - key: SUPABASE_JWT_SECRET
         sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY  # DELETE /account only (spec/capabilities/account-deletion.md); set in the dashboard, never in the repo
+        sync: false
       - key: GROQ_API_KEY
         sync: false
       - key: TWITTER_API_KEY
@@ -58,6 +60,8 @@ services:
       - key: ANGEL_ONE_API_KEY
         sync: false
       - key: SUPABASE_JWT_SECRET
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY  # DELETE /account only (spec/capabilities/account-deletion.md); set in the dashboard, never in the repo
         sync: false
       - key: GROQ_API_KEY
         sync: false

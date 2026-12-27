@@ -317,6 +317,15 @@ def polarity_label(p: Optional[float]) -> str:
     return "Positive" if p > NEWS_POSITIVE else "Negative" if p < NEWS_NEGATIVE else "Neutral"
 
 
+_LABEL_WORDS = {"positive": "Positive", "neutral": "Neutral", "negative": "Negative"}
+
+
+def sentiment_label_word(label: Optional[str]) -> str:
+    """sentiment-feed.md N3: a stored row's tone is its AI sentiment_label; no label (not yet re-scored, or scoring
+    failed) is "Unscored", which the news_list chip shows as "unknown". The old polarity is never read."""
+    return _LABEL_WORDS.get((label or "").strip().lower(), "Unscored")
+
+
 async def tool_news(env: ToolEnv, symbol: str, **_: Any) -> ToolResult:
     """Stored news with a coverage note: 'no news stored for this stock' is not 'none exists'."""
     t0 = time.perf_counter()
@@ -324,7 +333,7 @@ async def tool_news(env: ToolEnv, symbol: str, **_: Any) -> ToolResult:
     if not rows:
         coverage = "not_collected_for_this_stock" if tier == 3 else "none_stored_for_this_stock"
         return _result("news", symbol, {"coverage": coverage}, "missing", None, "stock_news", t0, 2, reason=coverage)
-    articles = [{"date": ist_date(r["date"]), "headline": r["headline"], "sentiment": polarity_label(r.get("polarity")), "url": r.get("url")} for r in rows]
+    articles = [{"date": ist_date(r["date"]), "headline": r["headline"], "sentiment": sentiment_label_word(r.get("label")), "url": r.get("url")} for r in rows]
     as_of = articles[0]["date"]
     data = {"articles": articles, "count": len(articles), "coverage": "stored"}
     return _result("news", symbol, data, freshness(env, as_of, NEWS_STALE_DAYS), as_of, "stock_news", t0, 2)

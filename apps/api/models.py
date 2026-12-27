@@ -142,6 +142,16 @@ class StockNews(Base):
     # extraction success -- the mobile in-app reader's fallback when full_text
     # is NULL. Must never appear in /sentiment-feed/market|portfolio|search.
     summary = Column(Text, nullable=True)
+    # News sentiment fix (2026-12-27, spec/capabilities/sentiment-feed.md N1-N10). Manual DDL:
+    # migrations_manual/2026-12-27_news_sentiment_fix.sql (must be applied before this code is deployed).
+    # Only rows with relevance='subject' at services.news_sentiment.SENTIMENT_VERSION count; `polarity` is
+    # no longer read for meaning. source_url stays unique on its own until the phase-2 DDL (production code
+    # on `main` still inserts with ON CONFLICT (source_url)).
+    relevance = Column(Text, nullable=True)            # subject | mentioned | not_relevant | NULL (not re-scored)
+    sentiment_score = Column(SmallInteger, nullable=True)   # -100..100
+    sentiment_label = Column(Text, nullable=True)      # positive | neutral | negative
+    sentiment_version = Column(Text, nullable=True)    # e.g. 'ai-1'
+    sentiment_scored_at = Column(DateTime(timezone=True), nullable=True)
 
 class StockHistoricalScore(Base):
     __tablename__ = "stock_historical_scores"

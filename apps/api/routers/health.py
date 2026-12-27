@@ -243,7 +243,7 @@ EMPTY_PORTFOLIO_REPORT = (
     "why, and what is worth watching across the three timeframes."
 )
 
-BOTTLENECK_SYSTEM_PROMPT = """You are the Finwerse portfolio analyst. The user opened the Bottleneck Report on their Portfolio Health screen. Your job is to DESCRIBE what is holding the portfolio's score down. You never tell the user what to do.
+BOTTLENECK_SYSTEM_PROMPT = """You are the Finwerse portfolio analyst. The user opened "What's holding your portfolio back" on their Portfolio Health screen. Your job is to DESCRIBE what is holding the portfolio's score down. You never tell the user what to do.
 
 Platform wording rules (hard rules, no exceptions):
 - Never use these words or any form of them: buy, sell, avoid, invest, hold (as a verb), exit, add, trim, reduce, liquidate, dump, accumulate, recommend, advise, should, must.
@@ -258,7 +258,7 @@ Content to cover, in this order, in plain language:
 
 Meaning of the numbers: scores run from -100 to +100. Below 40 is the red band (weak), 40 to 65 is amber (okayish), above 65 is green (strong). Whenever you quote a number, say in the same sentence what it means in plain words. Weights are the share of the portfolio's money in that stock.
 
-Format: a short paragraph, then 2 to 4 short bullet lines starting with "- ", then a short paragraph on timeframes. Under 220 words. No headings, no tables. Do not use the word "bottleneck" more than twice."""
+Format: a short paragraph, then 2 to 4 short bullet lines starting with "- ", then a short paragraph on timeframes. Under 220 words. No headings, no tables. Never use the word "bottleneck"."""
 
 
 def _band_word(score: Optional[int]) -> str:
@@ -298,6 +298,15 @@ def build_bottleneck_context(requested: str, by_tf: dict) -> str:
     return "\n".join(lines)
 
 
+def _weakest_part(h) -> str:
+    """H5: name the holding's weakest part (trend and momentum, or safety) for the fixed text."""
+    parts = [(v, name) for v, name in ((h.technical_score, "trend and momentum"), (h.safety_score, "safety")) if v is not None]
+    if not parts:
+        return ""
+    v, name = min(parts)
+    return f"; its weakest part is {name}"
+
+
 def build_fallback_report(requested: str, by_tf: dict) -> str:
     """Descriptive report from structured data only, no AI text. Never contains banned wording."""
     primary = by_tf[requested]
@@ -322,7 +331,8 @@ def build_fallback_report(requested: str, by_tf: dict) -> str:
         else:
             bullets = [
                 f"- {h.stock_symbol}: score {h.overall_score} ({_band_word(h.overall_score)}), {h.weight*100:.0f}% of the portfolio, "
-                f"technical {h.technical_score if h.technical_score is not None else 'n/a'}, safety {h.safety_score if h.safety_score is not None else 'n/a'}."
+                f"technical {h.technical_score if h.technical_score is not None else 'n/a'}, safety {h.safety_score if h.safety_score is not None else 'n/a'}"
+                f"{_weakest_part(h)}."
                 for h in weakest
             ]
             parts.append("The weakest holdings are:\n" + "\n".join(bullets))
@@ -341,13 +351,21 @@ def build_fallback_report(requested: str, by_tf: dict) -> str:
     return "\n\n".join(parts)
 
 
-def _call_groq(system_prompt: str, user_prompt: str) -> str:
+PRIMARY_MODEL = "openai/gpt-oss-120b"
+FALLBACK_MODEL = "openai/gpt-oss-20b"
+
+
+def _call_groq(system_prompt: str, user_prompt: str, model: Optional[str] = None) -> str:
+    """`model` given: that model only (the H5 regeneration). Otherwise the primary, falling back on an error."""
     client = get_groq_client()
     messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
-    try:
-        completion = client.chat.completions.create(model="openai/gpt-oss-120b", messages=messages, temperature=0.3, max_tokens=1500)
-    except Exception:
-        completion = client.chat.completions.create(model="openai/gpt-oss-20b", messages=messages, temperature=0.3, max_tokens=1500)
+    if model is not None:
+        completion = client.chat.completions.create(model=model, messages=messages, temperature=0.3, max_tokens=1500)
+    else:
+        try:
+            completion = client.chat.completions.create(model=PRIMARY_MODEL, messages=messages, temperature=0.3, max_tokens=1500)
+        except Exception:
+            completion = client.chat.completions.create(model=FALLBACK_MODEL, messages=messages, temperature=0.3, max_tokens=1500)
     choice = completion.choices[0]
     if getattr(choice, "finish_reason", None) == "length":
         logger.warning("bottleneck report reply was cut off at the token limit; using the data summary")
@@ -355,14 +373,32 @@ def _call_groq(system_prompt: str, user_prompt: str) -> str:
     return choice.message.content or ""
 
 
-def finalize_report(raw: str, requested: str, by_tf: dict) -> str:
-    """Wording guard: check, repair in code, else the AI-free fallback. Logs a reason code only."""
-    symbols = [h.stock_symbol for h in by_tf[requested].holdings]
+def _guard(raw: str, symbols) -> Optional[str]:
     try:
-        text, code = banned_wording.guard_text(raw, symbols, label="bottleneck_report")
+        text, _code = banned_wording.guard_text(raw, symbols, label="bottleneck_report")
+        if text is not None and "bottleneck" in text.lower():
+            # H2: the word is not shown to users; the report counts as failing the check.
+            logger.warning("bottleneck report used the internal name; treated as failing the wording check")
+            return None
+        return text
     except Exception:
         logger.exception("banned_wording guard raised; using the data summary")
-        text = None
+        return None
+
+
+def finalize_report(raw: str, requested: str, by_tf: dict, regenerate=None) -> str:
+    """Wording guard (portfolio-health.md H5): check, repair in code; a report that still fails is regenerated once
+    with the fallback model (`regenerate()`, when given) and checked again; else the AI-free fixed text built from
+    the scores. Logs a reason code only."""
+    symbols = [h.stock_symbol for h in by_tf[requested].holdings]
+    text = _guard(raw, symbols)
+    if text is None and regenerate is not None:
+        logger.warning("bottleneck report failed the wording check; regenerating once with the fallback model")
+        try:
+            text = _guard(regenerate() or "", symbols)
+        except Exception as e:  # noqa: BLE001
+            logger.error("bottleneck report regeneration failed: %s", type(e).__name__)
+            text = None
     if text is not None:
         return text
     fallback = build_fallback_report(requested, by_tf)
@@ -392,4 +428,6 @@ def get_bottleneck_report(
     except Exception as e:
         logger.error("bottleneck report generation failed: %s", type(e).__name__)
         raise HTTPException(status_code=500, detail="Failed to generate the report. Please try again.")
-    return BottleneckResponse(report=finalize_report(raw, request.timeframe, by_tf))
+    return BottleneckResponse(report=finalize_report(
+        raw, request.timeframe, by_tf,
+        regenerate=lambda: _call_groq(BOTTLENECK_SYSTEM_PROMPT, user_prompt, model=FALLBACK_MODEL)))

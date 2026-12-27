@@ -156,6 +156,32 @@ check(out == H.build_fallback_report("medium", by_tf), "finalize: unrepairable -
 out = H.finalize_report("", "medium", by_tf)
 check(out == H.build_fallback_report("medium", by_tf), "finalize: empty model output -> fallback")
 
+# ---- H5 (portfolio-health.md, 2026-12-27): regenerate once with the fallback model, then the fixed text
+CLEAN = ("INFY is the weakest holding with a score of -60, in the red band, and 40% of the portfolio. "
+         "Its trend and momentum part is the lowest. WIPRO follows at -40. Worth watching: the IT sector is 70% of the money.")
+regen_calls = []
+out = H.finalize_report("Sell INFY. Buy TCS. Exit.", "medium", by_tf, regenerate=lambda: regen_calls.append(1) or CLEAN)
+check(out == CLEAN and regen_calls == [1], "H5: a failing report is regenerated once with the fallback model; a clean second report is returned")
+regen_calls.clear()
+out = H.finalize_report("Sell INFY. Buy TCS. Exit.", "medium", by_tf, regenerate=lambda: regen_calls.append(1) or "Sell WIPRO. Buy ITC. Exit now.")
+check(out == H.build_fallback_report("medium", by_tf) and regen_calls == [1] and not bw.has_banned(out),
+      "H5: a second failing report -> the fixed descriptive text from the scores (one regeneration only)")
+out = H.finalize_report("Sell INFY. Buy TCS. Exit.", "medium", by_tf, regenerate=lambda: (_ for _ in ()).throw(RuntimeError("down")))
+check(out == H.build_fallback_report("medium", by_tf), "H5: a regeneration that errors -> the fixed text")
+regen_calls.clear()
+out = H.finalize_report(CLEAN, "medium", by_tf, regenerate=lambda: regen_calls.append(1) or "x")
+check(out == CLEAN and not regen_calls, "H5: a clean first report is returned without a second model call")
+out = H.finalize_report("The bottleneck is INFY at -60, in the red band, 40% of the portfolio. " + CLEAN, "medium", by_tf, regenerate=lambda: CLEAN)
+check(out == CLEAN, "H2: a report that says 'bottleneck' counts as failing and is regenerated (the word is not shown to users)")
+fb = H.build_fallback_report("medium", by_tf)
+check("weakest part is" in fb and "bottleneck" not in fb.lower(), "H5: the fixed text names each weak holding's weakest part and never says 'bottleneck'")
+check('"bottleneck"' in H.BOTTLENECK_SYSTEM_PROMPT and "Never use the word" in H.BOTTLENECK_SYSTEM_PROMPT and "Bottleneck Report" not in H.BOTTLENECK_SYSTEM_PROMPT,
+      "H2: the prompt names the feature \"What's holding your portfolio back\" and forbids the word bottleneck")
+import inspect as _inspect  # noqa: E402
+_ep = _inspect.getsource(H.get_bottleneck_report)
+check("regenerate=lambda: _call_groq(BOTTLENECK_SYSTEM_PROMPT, user_prompt, model=FALLBACK_MODEL)" in _ep and H.FALLBACK_MODEL == "openai/gpt-oss-20b",
+      "H5: the endpoint wires the regeneration to the fallback model openai/gpt-oss-20b")
+
 # ---- QA round 1 findings (crash, symbol bypass, advice phrasings, invisible characters)
 try:
     bw.find_banned("\u0130\u0130\u0130\u0130 sell", ["sell"])

@@ -302,7 +302,7 @@ class FakeDB:
             return None if first else list(self.store.hist.values())
         if e0 is models.StockIndicatorValue:
             return None if first else list(self.store.ind.values())
-        if e0 is models.StockNews:
+        if e0 is models.StockNews or getattr(e0, "class_", None) is models.StockNews:   # whole rows or columns (2026-12-27 N1 read)
             return None if first else []
         if e0 is models.StockScore:
             return self.score_row if first else [self.score_row]
@@ -1218,7 +1218,7 @@ orig_query = dbS.query
 
 
 def failing_query(*ents):
-    if ents and ents[0] is models.StockNews:
+    if ents and (ents[0] is models.StockNews or getattr(ents[0], "class_", None) is models.StockNews):
         raise RuntimeError("stock_news unreadable")
     return orig_query(*ents)
 

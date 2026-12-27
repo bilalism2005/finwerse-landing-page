@@ -103,8 +103,16 @@ class StockData:
     angel_token: Optional[str] = "1000"
 
 
+def _label(p: Optional[float]) -> Optional[str]:
+    # The real repository returns the stored AI sentiment_label (sentiment-feed.md N3); fakes derive one from the
+    # old cut-offs so existing tone expectations stay the same.
+    if p is None:
+        return None
+    return "positive" if p > 0.15 else "negative" if p < -0.15 else "neutral"
+
+
 def _news(items: Sequence[Tuple[date, str, float]]) -> List[Dict[str, Any]]:
-    return [{"date": ist_midnight_utc(d), "headline": h, "polarity": p, "url": f"https://example.invalid/{i}"} for i, (d, h, p) in enumerate(items)]
+    return [{"date": ist_midnight_utc(d), "headline": h, "polarity": p, "label": _label(p), "url": f"https://example.invalid/{i}"} for i, (d, h, p) in enumerate(items)]
 
 
 WORLD: Dict[str, StockData] = {

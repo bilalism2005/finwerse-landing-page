@@ -721,8 +721,10 @@ check("a new relevant article is stored (done); duplicate, market wrap, not rele
 check("a transient scoring failure leaves the row pending with attempts + 1 and the error recorded", st[7] == ("pending", "sentiment_failed") and QUEUE[7]["attempts"] == 1)
 check("stats add up: examined 7, done 1, skipped 5, retry 1", (stats["examined"], stats["done"], stats["skipped"], stats["retry"], stats["failed"]) == (7, 1, 5, 1, 0))
 inserts = [w for w in sess.writes if w[0] == "execute"]
-check("the stored article goes through the batch's insert: stock_news ON CONFLICT (source_url) DO NOTHING (idempotent), with the batch's url rule",
-      len(inserts) == 1 and "INSERT INTO stock_news" in inserts[0][1] and "ON CONFLICT (source_url) DO NOTHING" in inserts[0][1] and inserts[0][2]["source_url"] == "https://www.livemint.com/news/a1" and inserts[0][2]["stock_symbol"] == "TCS")
+# 2026-12-27: the conflict target was dropped (ON CONFLICT DO NOTHING) so the insert works with the source_url index now and
+# the (source_url, stock_symbol) index after the phase-2 DDL (sentiment-feed.md, migrations_manual/2026-12-27_*.sql).
+check("the stored article goes through the batch's insert: stock_news ON CONFLICT DO NOTHING (idempotent), with the batch's url rule",
+      len(inserts) == 1 and "INSERT INTO stock_news" in inserts[0][1] and "ON CONFLICT DO NOTHING" in inserts[0][1] and inserts[0][2]["source_url"] == "https://www.livemint.com/news/a1" and inserts[0][2]["stock_symbol"] == "TCS")
 check("only ingest_queue and stock_news are written; each processed row is committed on its own", sess.written_tables() == {"ingest_queue", "stock_news"} and sess.commits >= 7)
 check("the drain uses the SAME path as the per-stock news stage (_ingest_news_item), not a copy",
       "self._ingest_news_item(" in inspect.getsource(bpmod.BatchProcessor._stage_news_safety) and len(calls) == 6 and bpmod._is_generic_market_wrap is is_generic_market_wrap)
@@ -1170,8 +1172,10 @@ check("the old /chatbot/ask differs only in its two indicator-gap description st
 _tools_diff = [ln for ln in os.popen(f'git -C "{_GIT_ROOT}" diff HEAD -U0 -- apps/api/services/tools.py').read().splitlines() if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
 _TOOLS_OK = ("rsi_crossover_days", "cci_crossover_days", "macd_crossover_days", "rsi_minus_average", "cci_minus_average", "macd_line_minus_signal",
              "crossover freshness", "gap to their averages", "gap to its own average", "Technical Indicators")
-check("services/tools.py (the old /chatbot/ask tools) differs from HEAD only in the intentional crossover key renames and description wording (no other changed line)",
-      all(any(k in ln for k in _TOOLS_OK) for ln in _tools_diff) and not any(("freshness" in ln.lower() or "in days" in ln.lower() or "_days" in ln) for ln in _tools_diff if ln.startswith("+")))
+# Sentiment fix 2026-12-27 (sentiment-feed.md N3, N18): the old chatbot's news tool reads sentiment_label and hides not_relevant rows.
+_SENTIMENT_FIX_OK = ("from sqlalchemy import desc", "sentiment-feed.md N3", "models.StockNews.stock_symbol == symbol", "not_relevant", "polarity_label")
+check("services/tools.py (the old /chatbot/ask tools) differs from HEAD only in the intentional crossover key renames, description wording and the sentiment-label fix (no other changed line)",
+      all(any(k in ln for k in _TOOLS_OK + _SENTIMENT_FIX_OK) for ln in _tools_diff) and not any(("freshness" in ln.lower() or "in days" in ln.lower() or "_days" in ln) for ln in _tools_diff if ln.startswith("+")))
 
 print("--- scores freshness: RATE_LIMITED (news quota out) is not 'older than usual' (owner 2026-12-22)")
 from agent.tools import ToolEnv, tool_scores  # noqa: E402

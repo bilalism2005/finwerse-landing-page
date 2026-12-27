@@ -207,9 +207,12 @@ class SqlRepository:
         N = models.StockNews
 
         def run(db):
-            rows = (db.query(N.article_date, N.headline, N.polarity, N.source_url)
-                    .filter(N.stock_symbol == symbol).order_by(N.article_date.desc()).limit(n).all())
-            return [{"date": r[0], "headline": r[1], "polarity": r[2], "url": r[3]} for r in rows]
+            # sentiment-feed.md N3/N18: the tone is sentiment_label (NULL = unknown); not_relevant rows are hidden.
+            from sqlalchemy import or_
+            rows = (db.query(N.article_date, N.headline, N.sentiment_label, N.source_url)
+                    .filter(N.stock_symbol == symbol, or_(N.relevance.is_(None), N.relevance != "not_relevant"))
+                    .order_by(N.article_date.desc()).limit(n).all())
+            return [{"date": r[0], "headline": r[1], "label": r[2], "url": r[3]} for r in rows]
         return self._q(run)
 
     def filings(self, symbol, n=2):

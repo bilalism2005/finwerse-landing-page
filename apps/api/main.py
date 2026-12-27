@@ -10,7 +10,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 import auth
-from routers import stocks, portfolio, health, chatbot, alerts, analyzer, sentiment, chat
+from routers import stocks, portfolio, health, chatbot, alerts, analyzer, sentiment, chat, account
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -63,6 +63,7 @@ app.include_router(alerts.router)
 app.include_router(analyzer.router)
 app.include_router(sentiment.router)
 app.include_router(chat.router)   # /chat/*: 404 unless CHAT_V2_ENABLED
+app.include_router(account.router)   # DELETE /account (served whatever CHAT_V2_ENABLED says)
 
 
 @app.get("/")
