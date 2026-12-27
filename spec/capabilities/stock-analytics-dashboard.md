@@ -38,7 +38,7 @@ Lets a user search or browse any tracked NSE stock and see its four precomputed 
 - [ ] `GET /stocks/{symbol}/score` additionally returns `safety_as_of` (nullable datetime) and `sentiment_available` (bool), with all prior fields unchanged
 - [ ] ~~AI Summary icon on StockDetail correctly pre-loads chatbot context~~ **Checked 2026-12-27: no such entry exists on mobile Stock Detail.** Replaced by the "Ask AI about this" entry below.
 
-## Home and Stock Detail clarity fixes (2026-12-27; audit items 4, 7 and 9; owner approved; spec'd, not built; `apps/mobile` only, presentation only, no API change)
+## Home and Stock Detail clarity fixes (2026-12-27; audit items 4, 7 and 9; owner approved; built on staging 2026-12-27 (not on main); `apps/mobile` only, presentation only, no API change)
 Screen details and exact copy: `spec/ui.md` -> "Screen: Home" (2026-12-27 block) and "Screen: Stock Detail" ("Ask AI about this").
 - **Home context lines make no claim that changes over time** (the Medium line "Medium-term signals are strongest this week" was hard-coded and could be false on any day). All three lines become fixed, true descriptions of what the period's score leans on, from the weights in `services/scoring.py` (not restated here).
 - **Home score bar uses the score's band colour and fills from the centre** (0 = empty; positive to the right, negative to the left), replacing the always-accent bar whose `(score + 100) / 2` width made a score of 0 look half full.

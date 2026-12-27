@@ -35,7 +35,7 @@ Quantifies the rupee cost of a user's emotionally-driven ("impulse") trades by c
 ## Known Gap (found during this spec migration)
 **Closed 2026-12-25 (owner):** `/analyzer/custom-impulse` now needs a signed-in user, takes at most 100 trades a call and at most 20 calls per user in 10 minutes (`spec/api.md`). The mobile app already sends the login token on every call, so the Impulse screen is unchanged. (Before: unauthenticated, accepting arbitrary trade data from any caller.)
 
-## Clarity and wording fixes (2026-12-27; audit item 5, owner approved; spec'd, not built)
+## Clarity and wording fixes (2026-12-27; audit item 5, owner approved; built on staging 2026-12-27 (not on main))
 
 Facts checked in code 2026-12-27 (`routers/analyzer.py`): only losing trades are analysed; a "matching" purchase date is a technical score of 80 or more and a matching sale date -80 or less for the trade's bucket; the nearest matching date is searched with **no distance limit** and may lie before or after the trade date; when no better outcome comes out, `rupee_cost` is 0 with no reason given; custom trades' dates are not checked (a Sunday is accepted and the score of the day before is used); `resolve_symbol` turns ZOMATO into ETERNAL (and can also correct typos) without telling the user. The endpoint contract stays additive (`spec/api.md` -> analyzer endpoints). **The 80 / -80 rule itself is not changed in this pass** (open item O-I1).
 

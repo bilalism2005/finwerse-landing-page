@@ -90,8 +90,8 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 **Error cases:** `400` invalid timeframe. Empty portfolio returns all-zero response, not an error.
 
 ### `POST /portfolio/health/bottleneck-report` (auth required)
-**Purpose:** LLM-generated narrative report naming the worst-performing holdings. **Decided 2026-12-19: the former "one-time exception" to the no-buy/sell rule is removed; buy, sell, avoid and invest wording is not allowed anywhere. The shipped report still uses hold/sell language until it is rewritten in descriptive wording (what is weak and why, what to watch; no instruction to buy, sell, exit or add) — spec'd, not built; acceptance: a wording check finds none of the banned words in the output (`spec/capabilities/portfolio-health.md`).**
-**Status note (2026-12-27):** `routers/health.py` on `staging` already holds a descriptive `BOTTLENECK_SYSTEM_PROMPT`, a `services/banned_wording` check and `verify_bottleneck_wording.py`, so the rewrite looks partly or fully built; not yet confirmed (`qa-auditor` to confirm and run the acceptance criterion in `portfolio-health.md`). The mobile store calls `/portfolio/bottleneck-report` (missing `/health`), a dead path today because the Health screen never calls it; fixed by the 2026-12-27 Health change (`spec/ui.md`).
+**Purpose:** LLM-generated narrative report naming the worst-performing holdings. **Decided 2026-12-19: the former "one-time exception" to the no-buy/sell rule is removed; buy, sell, avoid and invest wording is not allowed anywhere. The report is rewritten in descriptive wording (what is weak and why, what to watch; no instruction to buy, sell, exit or add): built on staging 2026-12-27 (not on main); production on `main` still runs the old hold/sell prompt until the staging-to-main PR ships (`spec/capabilities/portfolio-health.md` H5).**
+**Status note (2026-12-27):** `routers/health.py` on `staging` holds the descriptive `BOTTLENECK_SYSTEM_PROMPT` and runs the `services/banned_wording` check on every report; a failing report is regenerated once with the fallback model, then replaced by a fixed descriptive text built from the scores (H5). The mobile app now calls the correct path `POST /portfolio/health/bottleneck-report` from the Health screen (`spec/ui.md`).
 **Request:** `{timeframe}`
 **Response:** `{"report": str}`
 **External call:** Groq (`openai/gpt-oss-120b`, falls back to `openai/gpt-oss-20b` on failure).
@@ -106,7 +106,7 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 **Purpose:** Same impulse analysis for arbitrary user-submitted trades — the "Custom Trade Analyzer" (not limited to the user's real portfolio).
 **Request:** `{trades: [{stock_symbol, buy_price, buy_date, sell_price, sell_date, quantity, intended_holding_period?}]}`
 **Response:** same shape as `/analyzer/impulse`, but includes non-losing trades too (`is_impulse: false, rupee_cost: 0.0` when buy+sell timing was already good).
-**Additions (2026-12-27, spec'd, not built; rules in `spec/capabilities/impulse-analyzer.md` rules I1-I6; additive for the response):**
+**Additions (2026-12-27, built on staging 2026-12-27 (not on main); rules in `spec/capabilities/impulse-analyzer.md` rules I1-I6; additive for the response):**
 - Every trade object (both endpoints) gains `input_symbol` (the symbol as entered or stored), `bucket` (`short` \| `medium` \| `long`, the one the rule used) and `zero_cost_reason` (`null` when `rupee_cost > 0`; else `"matched_rule"` \| `"no_rule_date"` \| `"rule_dates_not_better"`). `stock_symbol` stays the resolved symbol. The buy-right and sell-right case now also returns `actual` and `counterfactual` (equal to `actual`), so every trade object has the same shape.
 - **New `422` for custom trades only** (before any trade is evaluated): `{"detail": {"code": "not_trading_day", "trade": <1-based index>, "field": "buy_date" | "sell_date", "date": "YYYY-MM-DD", "previous_trading_day": "YYYY-MM-DD" | null, "next_trading_day": "YYYY-MM-DD" | null, "message": "<plain sentence>"}}` when a date is a Saturday or Sunday, has no stored NSE daily candle for that (resolved) symbol, or is after the newest stored candle; and `{"detail": {"code": "sell_before_buy", "trade": n, "message": "The sale date is before the purchase date."}}`. Messages are listed in the capability file.
 
@@ -114,12 +114,22 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 
 **All endpoints (2026-12-25):** answers of 1 KB or more are gzip-compressed when the client asks for it (`services/compression.py`, outside the ETag check); the live-streamed chat routes (`/chat`, `/chatbot`) are never compressed.
 
-### `DELETE /account` (auth required — spec'd 2026-12-27, not built)
-**Purpose:** Delete the caller's account: all their data and their login (`spec/capabilities/account-deletion.md`, the authority for every detail). Served whether or not `CHAT_V2_ENABLED` is on.
+### `DELETE /account` (auth required — built on staging 2026-12-27, not on main; needs `SUPABASE_SERVICE_ROLE_KEY` set)
+**Purpose:** Delete the caller's account: all their data and their login (`spec/capabilities/account-deletion.md`, the authority for every rule). Served whether or not `CHAT_V2_ENABLED` is on.
 **Request:** `{"confirm": "DELETE"}` (exactly; anything else, or a body with `user_id`, is `422`).
-**Response:** `204`, after the data deletion has committed and the Supabase login is deleted. Idempotent: a repeat call returns `204` and changes nothing more.
-**Error cases:** `401` no or invalid token; `409` a chat turn is running ("Ask AI is still answering. Wait for it to finish, then try again."); `500` the database step failed and nothing changed; `502` the data is deleted but the login could not be deleted (a repeat call finishes it).
-**Configuration:** `SUPABASE_SERVICE_ROLE_KEY` (**secret**, API service only, `sync: false`).
+**Response:** `204` with no body, after the data deletion has committed and the Supabase login is deleted. Idempotent: a repeat call returns `204` and changes nothing more.
+**Error cases** (as built in `apps/api/routers/account.py`):
+| Status | Body | When |
+|---|---|---|
+| `401` | FastAPI's `{"detail": ...}` from `auth.get_current_user` | no or invalid token |
+| `422` | FastAPI's validation body `{"detail": [...]}` | body is not exactly `{"confirm": "DELETE"}`, or has any other field (for example `user_id`) |
+| `503` | `{"code": "not_configured", "message": "Account deletion is not available right now. Nothing was changed. Please try again later."}` | `SUPABASE_SERVICE_ROLE_KEY` or `SUPABASE_URL` is missing; checked first, nothing is deleted |
+| `409` | `{"code": "thread_busy", "message": "Ask AI is still answering. Wait for it to finish, then try again."}` | a chat turn is running (only checked while `CHAT_V2_ENABLED` is on) |
+| `500` | `{"code": "internal", "message": "We could not delete your account. Nothing was changed. Please try again."}` | the database step (or the checkpoint removal before it, or the thread lookup or lock) failed |
+| `502` | `{"code": "login_not_deleted", "message": "Your data is deleted, but we could not close your login. Please try again."}` | the data is deleted but the login could not be deleted (a repeat call finishes it) |
+
+The `503`, `409`, `500` and `502` bodies are `{"code", "message"}`, **not** FastAPI's `{"detail": ...}` shape. The app shows the `message` sentence (it also reads a `detail` string); for the `422` list it shows its own fixed sentence instead of the raw body.
+**Configuration:** `SUPABASE_SERVICE_ROLE_KEY` (**secret**, API services only) is declared in `render.yaml` with `sync: false` and listed in `harness/rules/secret-hygiene.md`; **the owner must set its value in the Render dashboard** (until then the endpoint returns `503`). `SUPABASE_URL` is already set in `render.yaml`.
 
 ### `POST /alerts` (auth required)
 **Purpose:** Create a threshold alert.
@@ -141,13 +151,13 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 **Purpose:** Latest 50 news articles across all tracked stocks — anonymous-friendly.
 **Response:** list of `{id, stock_symbol, article_date, polarity, source_url, headline}` — deliberately lightweight. **Must NOT include `full_text` or `summary`** (added 2026-08-31, see `spec/data.md`'s `StockNews.full_text`/`summary`); a caller wanting an article's full body calls `GET /sentiment-feed/article/{id}` below instead. Implementation note: since this endpoint returns ORM rows without an explicit field projection, adding `full_text`/`summary` as model columns would otherwise leak them into this response by default — the handler must explicitly project only the lightweight field set (e.g. an explicit dict/schema), not `return` the raw query result as-is.
 
-**Sentiment fix additions (2026-12-27, spec'd, not built; rules in `spec/capabilities/sentiment-feed.md` N3, N15-N19; all additive):**
+**Sentiment fix additions (2026-12-27, built on staging 2026-12-27 (not on main); rules in `spec/capabilities/sentiment-feed.md` N3, N15-N19; all additive). Until the AI scorer is switched on and stored rows are re-scored, `sentiment_label` and `relevance` are `null` on every row (`sentiment-feed.md` O-N6):**
 - Every list item (`/market`, `/portfolio`, `/search`) gains `sentiment_label` (`"positive"` \| `"neutral"` \| `"negative"` \| `null`; `null` = show no label) and `relevance` (`"subject"` \| `"mentioned"` \| `null` for a row not yet re-scored). `polarity` stays in the payload for old app builds but has no meaning for new clients.
 - `/market` returns each story once (deduplicated by `source_url`), from `subject` rows and rows with `relevance` `null` only, and adds `other_symbols` (list, at most 2: other stocks the same story is a subject for). Still the latest 50 stories.
 - `/search` (when `q` resolves to a symbol) and `/portfolio` (per held stock) return that stock's `subject` and `null` rows, plus its `mentioned` rows with `relevance: "mentioned"`; the app puts the mentioned rows under "Also mentioned". A keyword search that resolves to no symbol matches as today and deduplicates by `source_url`.
 - `not_relevant` rows are never returned by any endpoint.
 
-### `GET /sentiment-feed/freshness` (no auth — spec'd 2026-12-27, not built)
+### `GET /sentiment-feed/freshness` (no auth — built on staging 2026-12-27, not on main)
 **Purpose:** The date of the newest story, for the News screen's "Newest story: <date>" line and its paused note (`sentiment-feed.md` N19).
 **Response:** `{"newest_article_date": ISO datetime | null}` = the latest `article_date` over rows whose `relevance` is `subject` or `null`. A plain read (one `max()`), no computation; weak ETag as the other read endpoints; may be kept in server memory for 10 minutes.
 
@@ -162,7 +172,7 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 
 ### `GET /sentiment-feed/article/{id}` (no auth — added 2026-08-31)
 **Purpose:** Fetch-on-tap full detail for a single article — backs the mobile in-app article reader (`spec/capabilities/sentiment-feed.md` → In-App Article Reading). Deliberately a separate endpoint rather than bundled into the list endpoints above, so list payloads stay lightweight.
-**Response:** `{id, stock_symbol, article_date, polarity, source_url, headline, full_text, summary}` — `full_text`/`summary` may both be null (older row, or extraction failed at scoring time and IndianAPI supplied no summary either). **Additive 2026-12-27 (spec'd, not built):** `sentiment_label`, `relevance` (as in the list items), `also_mentioned` (symbols of this story's `mentioned` rows) and `other_symbols` (other `subject` rows). A `not_relevant` row returns `404`.
+**Response:** `{id, stock_symbol, article_date, polarity, source_url, headline, full_text, summary}` — `full_text`/`summary` may both be null (older row, or extraction failed at scoring time and IndianAPI supplied no summary either). **Additive 2026-12-27 (built on staging 2026-12-27, not on main):** `sentiment_label`, `relevance` (as in the list items), `also_mentioned` (symbols of this story's `mentioned` rows) and `other_symbols` (other `subject` rows). A `not_relevant` row returns `404`.
 **Error cases:** `404` if no `StockNews` row exists with that `id`.
 
 ### `POST /chatbot/ask` (optional auth, streaming) — **SUPERSEDED 2026-12-19 by `/chat/stream` below; unchanged until the rebuild ships**
@@ -276,7 +286,7 @@ A gate check that fails after the rate-limit step (for example the notice check,
 **Purpose:** Delete-my-chat: one thread, or all of the caller's data (`ask-ai-query-log.md` rule 9; owner confirmed 2026-12-20). Removes the chats, their messages, the feedback content, summary, entity memory and checkpoints, and **redacts** the matching `chat_runs` rows: `query_text`, `answer_text`, `entities`, `interrupt` and `gaps` are nulled, `user_id` and `thread_id` are set NULL and `content_deleted_at` is set. A counts-only pseudonymous row remains (its legal status is an open question, `ask-ai-query-log.md` Q6). The user's `chat_actions` rows keep the audit row but have `params`, `summary` and `result` nulled (Stage 3a default, pending owner and legal confirmation, `ask-ai-query-log.md` Q1). The notice and consent record in `user_profiles` is **kept** (proof of consent). Takes effect immediately.
 **Failed first turns:** a turn that failed before its thread was created leaves a `chat_runs` row with `thread_id` set and no `chat_threads` row (an orphan id). Delete-all covers these rows. `DELETE /chat/threads/{id}` for such an orphan id (a run of the caller's with no thread row) redacts it and returns `204`.
 **Response:** `204`, returned only after the deletion has committed. **Error cases:** `404` (single thread not the caller's and no run of the caller's with that id); `409 thread_busy` if a turn is running on the thread (single) or on any of the caller's threads (delete-all). Idempotency: a second delete of the same thread is `404`.
-**Delete-account:** spec'd 2026-12-27, not built: `DELETE /account` above reuses this deletion and removes more (`account-deletion.md`).
+**Delete-account:** built on staging 2026-12-27 (not on main): `DELETE /account` above reuses this deletion and removes more (`account-deletion.md`).
 
 ### `POST /chat/feedback` (auth required)
 **Purpose:** Thumbs up or down on an assistant message.

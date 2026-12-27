@@ -46,5 +46,34 @@ The new scorer can be switched on only if all of these hold:
 
 If the prompt is changed after seeing results, a fresh sample of 50 must also pass.
 
-## Results
-_Not run yet. The re-score script fills this in with `--ids-file` in dry-run mode._
+## Results: version ai-1, 2026-12-27
+- **Run:** dry run with real Groq (openai/gpt-oss-120b for all 100), no database writes.
+- **Command:** `python -m scripts.rescore_news_sentiment --compare-csv ../../research/news-sentiment-validation/sample.csv`
+
+**Label confusion** (rows = person, columns = model):
+
+| person \ model | positive | neutral | negative |
+|---|---|---|---|
+| positive | 27 | 0 | 0 |
+| neutral | 28 | 26 | 3 |
+| negative | 0 | 2 | 14 |
+
+**Relevance confusion** (rows = person, columns = model). This is reported only, not a ship rule.
+
+| person \ model | subject | mentioned | not_relevant |
+|---|---|---|---|
+| subject | 42 | 1 | 0 |
+| mentioned | 5 | 27 | 13 |
+| not_relevant | 0 | 6 | 6 |
+
+Relevance agreement is 75 of 100.
+
+**Gate:**
+- Overall label agreement: **67/100, FAIL** (the rule is at least 75).
+- Clearly negative stories labelled positive: **0, PASS**.
+- **On the 43 rows the person marked "subject"** (the only rows that count toward scores): **36/43 = 84%**. All 7 misses are neutral against a mild sign:
+  - Laser Power, Advance Agrolife, Titan, Aastha Spintex, Poonawalla: neutral → positive.
+  - Berger Paints, Man Infra: neutral → negative.
+- **Where the misses come from:** 21 of the 28 "neutral → positive" rows are list or "mentioned" articles. For those, the person labelled the effect on that one stock, while the model labelled the mood of the whole article.
+
+**Decision:** `SENTIMENT_AI_ENABLED` stays off until the owner chooses among A, B and C (open item O-N6 in `spec/capabilities/sentiment-feed.md`).

@@ -71,9 +71,9 @@ News articles used for sentiment scoring and the Sentiment Feed.
 | id | Integer | yes | Autoincrement PK |
 | stock_symbol | String | yes | |
 | article_date | DateTime | yes | |
-| polarity | Float | yes | Sentiment polarity score, -1..1 (FinVADER, escalated to Groq for ambiguous/disagreement cases — see `spec/architecture.md`). **From the 2026-12-27 fix (spec'd, not built): no longer read for any meaning or score**; legacy rows keep their value, new rows store `sentiment_score / 100` (`sentiment-feed.md` N3) |
-| source_url | String | yes | Unique — used for dedup. **From the 2026-12-27 fix: unique together with `stock_symbol`**, so one story can have a row per stock it was ingested for |
-| relevance | Text | no | Added 2026-12-27 (spec'd, not built). `subject` \| `mentioned` \| `not_relevant` for this row's stock, from the AI scorer (`sentiment-feed.md` N6-N8). NULL = not yet re-scored. Only `subject` rows count toward Sentiment; `not_relevant` rows are hidden everywhere |
+| polarity | Float | yes | Sentiment polarity score, -1..1 (FinVADER, escalated to Groq for ambiguous/disagreement cases — see `spec/architecture.md`). **From the 2026-12-27 fix (built on staging 2026-12-27, not on main): no longer read for any meaning or score**; legacy rows keep their value; new rows store `sentiment_score / 100` when the AI scorer answered, `0.0` when both models failed, and the old FinVADER value while `SENTIMENT_AI_ENABLED` is off (`sentiment-feed.md` N3, N8, N9) |
+| source_url | String | yes | Used for dedup. **Phase 1 (now): still unique on its own** (unique index `ix_stock_news_source_url`), because production on `main` inserts with `ON CONFLICT (source_url)` on the shared database; so a story keeps one row, under the first stock that ingests it. **Phase 2 (not applied):** unique together with `stock_symbol`, so one story can have a row per stock it was ingested for; needs the phase-2 DDL and `NEWS_ROW_PER_STOCK` on (see "News sentiment fix (2026-12-27)" below) |
+| relevance | Text | no | Added 2026-12-27 (column applied to the shared database 2026-12-27). `subject` \| `mentioned` \| `not_relevant` for this row's stock, from the AI scorer (`sentiment-feed.md` N6-N8). NULL = not yet re-scored. Only `subject` rows count toward Sentiment; `not_relevant` rows are hidden everywhere |
 | sentiment_score | SmallInteger | no | Added 2026-12-27. -100..100, how good or bad the story is for this stock as it tells it. NULL = not scored by the AI scorer |
 | sentiment_label | Text | no | Added 2026-12-27. `positive` \| `neutral` \| `negative`; the only sentiment shown to users. NULL = no label shown |
 | sentiment_version | Text | no | Added 2026-12-27. The scorer version that set the three columns above (first value `ai-1`). Only rows at the current version count; NULL = untrusted (every row before the re-score) |
@@ -230,7 +230,7 @@ Seven new tables for the rebuilt Ask AI chatbot (`spec/agent.md`, `spec/capabili
 
 **LangGraph's own tables.** The Postgres checkpointer (`langgraph-checkpoint-postgres`) creates and migrates its own tables (checkpoints, checkpoint blobs, writes and a migrations table; the exact names are the library's and are **Unverified until the build**). They are not declared in `models.py`, are created once by a deliberate manual setup step run on staging first (not as a side effect of API startup, same discipline as the manual DDL here), get row-level security enabled and no grants to `anon`/`authenticated` after creation, and are keyed by the chat `thread_id`. **Retention:** only the latest snapshot per thread matters; checkpoint rows are deleted 7 days after the thread goes idle by the daily maintenance stage, and immediately when the user deletes the chat. Connection (as built): the checkpointer uses `CHECKPOINT_DATABASE_URL`, a session connection on port 5432, never the 6543 transaction pooler (it uses prepared statements, which the pooler does not support); it falls back to `DATABASE_URL` only if that is not a transaction pooler.
 
-**Delete-my-data (owner confirmed 2026-12-20; `spec/api.md`, `ask-ai-query-log.md` rule 9):** deleting removes `chat_threads`, `chat_messages`, feedback content and checkpoints, and redacts `chat_runs` rows: `query_text`, `answer_text`, `entities`, `interrupt`, `gaps` NULL, `user_id` and `thread_id` NULL, `content_deleted_at` set; a counts-only pseudonymous row remains (legal status: open item Q6). The user's `chat_actions` rows keep the audit row but have `params`, `summary` and `result` nulled (Stage 3a; a privacy-friendly default pending owner and legal confirmation, `ask-ai-query-log.md` Q1/Q13). `user_profiles` (notice and consent record) is kept. A failed first turn leaves a `chat_runs` row with `thread_id` set and no `chat_threads` row; delete-all covers it. **Delete-account (spec'd 2026-12-27, not built; `spec/capabilities/account-deletion.md`):** runs the same chat deletion, then also deletes the user's `chat_feedback` rows and `user_profiles` row, and the user's `portfolio_holdings`, `alerts` and `user_devices` rows, then the Supabase login itself. No table change.
+**Delete-my-data (owner confirmed 2026-12-20; `spec/api.md`, `ask-ai-query-log.md` rule 9):** deleting removes `chat_threads`, `chat_messages`, feedback content and checkpoints, and redacts `chat_runs` rows: `query_text`, `answer_text`, `entities`, `interrupt`, `gaps` NULL, `user_id` and `thread_id` NULL, `content_deleted_at` set; a counts-only pseudonymous row remains (legal status: open item Q6). The user's `chat_actions` rows keep the audit row but have `params`, `summary` and `result` nulled (Stage 3a; a privacy-friendly default pending owner and legal confirmation, `ask-ai-query-log.md` Q1/Q13). `user_profiles` (notice and consent record) is kept. A failed first turn leaves a `chat_runs` row with `thread_id` set and no `chat_threads` row; delete-all covers it. **Delete-account (built on staging 2026-12-27, not on main; `spec/capabilities/account-deletion.md`):** runs the same chat deletion, then also deletes the user's `chat_feedback` rows and `user_profiles` row, and the user's `portfolio_holdings`, `alerts` and `user_devices` rows, then the Supabase login itself. No table change.
 
 **Answer experience v3 and the playbook router (D15-D19; spec'd 2026-12-20, not built).** **`chat_messages` needs no schema change:** an assistant answer stays `kind = 'text'`; `content` holds the complete plain version of the answer (summary, blocks as text, meaning, limits) and the existing `payload` JSONB holds `{v: 3, prose, blocks, chips, workflow, depth, data_as_of}` (`spec/api.md` -> "Answer experience v3"; blocks and chips contain no secrets and are covered by the same delete-my-data removal as the message). **`chat_runs` gains nullable columns** for the router and the answer shape, applied as manual DDL (staging first, before the code that writes them; nothing here is added by startup code):
 
@@ -831,31 +831,53 @@ REVOKE ALL ON v_chat_top_stocks, v_chat_unanswered, v_chat_fallback_rate, v_chat
 
 `v_chat_cards_to_write` is ordered by `runs` descending by the reader (`ORDER BY runs DESC`), not inside the view. **Deployment order:** apply this block (staging first, then production) before deploying the code; the LangGraph checkpointer setup is a separate manual step after it. New secret configuration (names only, full list in `spec/api.md` -> Configuration): `CHAT_PSEUDO_SECRET` (also read as `ANALYTICS_PSEUDONYM_KEY`), `CHECKPOINT_DATABASE_URL`, `REDIS_URL` / `KEY_VALUE_URL`, `ANTHROPIC_API_KEY`, all `sync: false`; the owner adds them in Render and `.env`, never in chat or source (listed in `harness/rules/secret-hygiene.md`).
 
-### News sentiment fix (2026-12-27, `spec/capabilities/sentiment-feed.md` N1-N19) — manual DDL, **NOT YET APPLIED; spec only**
-Apply on staging first, then production, **before** deploying the code that reads the new columns (the Part A filter reads `sentiment_version`). All new columns are nullable, so existing rows and the current code keep working.
+### News sentiment fix (2026-12-27, `spec/capabilities/sentiment-feed.md` N1-N19) — manual DDL in two phases
+Staging and production share **one** Supabase database, and production (the code on `main`) still inserts news with `INSERT ... ON CONFLICT (source_url) DO NOTHING`, which needs a unique index on exactly `source_url`. So the change is split in two.
+
+**Phase 1 — `apps/api/migrations_manual/2026-12-27_news_sentiment_fix.sql`: APPLIED to the shared Supabase database on 2026-12-27.** Safe for the production code: five nullable columns (old code never names them), CHECK constraints that all existing rows and every production insert meet (all NULL), two partial indexes, and the unique index on `source_url` left as it is. Safe to re-run (each CHECK is added only when missing).
 ```sql
 ALTER TABLE stock_news ADD COLUMN IF NOT EXISTS relevance           text        NULL;
 ALTER TABLE stock_news ADD COLUMN IF NOT EXISTS sentiment_score     smallint    NULL;
 ALTER TABLE stock_news ADD COLUMN IF NOT EXISTS sentiment_label     text        NULL;
 ALTER TABLE stock_news ADD COLUMN IF NOT EXISTS sentiment_version   text        NULL;
 ALTER TABLE stock_news ADD COLUMN IF NOT EXISTS sentiment_scored_at timestamptz NULL;
-ALTER TABLE stock_news ADD CONSTRAINT stock_news_relevance_chk
-  CHECK (relevance IS NULL OR relevance IN ('subject','mentioned','not_relevant'));
-ALTER TABLE stock_news ADD CONSTRAINT stock_news_label_chk
-  CHECK (sentiment_label IS NULL OR sentiment_label IN ('positive','neutral','negative'));
-ALTER TABLE stock_news ADD CONSTRAINT stock_news_score_chk
-  CHECK (sentiment_score IS NULL OR sentiment_score BETWEEN -100 AND 100);
--- Unique key moves from source_url to (source_url, stock_symbol).
--- The existing unique object's name is not recorded: look it up first
--- (SELECT indexname FROM pg_indexes WHERE tablename = 'stock_news'; and pg_constraint),
--- expected to be the unique index ix_stock_news_source_url created by SQLAlchemy (unique=True, index=True).
-DROP INDEX IF EXISTS ix_stock_news_source_url;
-CREATE INDEX IF NOT EXISTS ix_stock_news_source_url ON stock_news (source_url);
-CREATE UNIQUE INDEX IF NOT EXISTS stock_news_url_symbol_uq ON stock_news (source_url, stock_symbol);
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'stock_news_relevance_chk') THEN
+    ALTER TABLE stock_news ADD CONSTRAINT stock_news_relevance_chk
+      CHECK (relevance IS NULL OR relevance IN ('subject','mentioned','not_relevant'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'stock_news_label_chk') THEN
+    ALTER TABLE stock_news ADD CONSTRAINT stock_news_label_chk
+      CHECK (sentiment_label IS NULL OR sentiment_label IN ('positive','neutral','negative'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'stock_news_score_chk') THEN
+    ALTER TABLE stock_news ADD CONSTRAINT stock_news_score_chk
+      CHECK (sentiment_score IS NULL OR sentiment_score BETWEEN -100 AND 100);
+  END IF;
+END $$;
+-- The batch's sentiment read (N1) and the retry pick (N10).
 CREATE INDEX IF NOT EXISTS stock_news_counted_idx ON stock_news (stock_symbol, article_date)
   WHERE relevance = 'subject' AND sentiment_version IS NOT NULL;
+CREATE INDEX IF NOT EXISTS stock_news_unscored_idx ON stock_news (article_date)
+  WHERE sentiment_version IS NULL;
 ```
-Constraint lines must not be re-run on a database that already has them (`ADD CONSTRAINT` has no `IF NOT EXISTS`). `models.py` changes with it: `source_url` loses `unique=True` and a `UniqueConstraint("source_url", "stock_symbol")` is added; the ingestion's `ON CONFLICT` target becomes (`source_url`, `stock_symbol`). No existing row changes value; the re-score script fills the new columns later.
+
+**Phase 2 — `apps/api/migrations_manual/2026-12-27_news_sentiment_fix_phase2.sql`: NOT APPLIED.** Makes (`source_url`, `stock_symbol`) the unique key and `source_url` a plain (non-unique) index. **Apply only after production runs code without `ON CONFLICT (source_url)`** (that is, after the staging-to-main PR carrying this fix is merged and deployed); then set `NEWS_ROW_PER_STOCK=true` on the batch services and redeploy them (a cron service only sees a changed variable after a deploy, `harness/patterns/tech-stack.md`). Look up the existing unique object's name first (expected: the unique index `ix_stock_news_source_url` from SQLAlchemy's `unique=True, index=True`; if it is a constraint, drop it with `ALTER TABLE ... DROP CONSTRAINT` instead).
+```sql
+BEGIN;
+CREATE UNIQUE INDEX IF NOT EXISTS stock_news_url_symbol_uq ON stock_news (source_url, stock_symbol);
+DROP INDEX IF EXISTS ix_stock_news_source_url;
+CREATE INDEX IF NOT EXISTS ix_stock_news_source_url ON stock_news (source_url);
+COMMIT;
+```
+With phase 2, `models.py` changes too: `StockNews.source_url` loses `unique=True` and gains `UniqueConstraint("source_url", "stock_symbol", name="stock_news_url_symbol_uq")`.
+
+**How the code works in both phases (built on staging 2026-12-27):**
+- The news insert uses `ON CONFLICT DO NOTHING` with **no conflict target**, so it works with the `source_url` index now and with the (`source_url`, `stock_symbol`) index later.
+- `NEWS_ROW_PER_STOCK` (batch setting, **default off**): off = the batch treats a story as a duplicate when its `source_url` is already stored (phase 1); on = only when the same `source_url` is stored for the same stock (phase 2). Turn it on only after phase 2 is applied.
+- **Until phase 2:** a story keeps one row, under the first stock that ingests it; other stocks that IndianAPI returned it for get no row. Headlines that look like lists are stored as `mentioned` at most (`sentiment-feed.md` N7).
+- No existing row changes value in either phase; the re-score script fills the new columns later.
 
 ## Data Lifecycle
 
@@ -874,6 +896,6 @@ Constraint lines must not be re-run on a database that already has them (`ADD CO
 
 - `PortfolioHolding`, `Alert`, `UserDevice` all key off `user_id` (a Supabase auth UUID) — access is scoped to the authenticated user via `auth.get_current_user` in every read/write path; there is no admin/cross-user read path in the API.
 - No PII beyond `user_id` is stored in these tables (email/name live in Supabase `auth.users`, not queried by this API).
-- **Account deletion (spec'd 2026-12-27, not built):** `DELETE /account` removes every user-keyed row listed in `spec/capabilities/account-deletion.md` and the `auth.users` login through the Supabase admin API, using `SUPABASE_SERVICE_ROLE_KEY` (new secret, server-side only, `sync: false`; never in the app, source or logs).
+- **Account deletion (built on staging 2026-12-27, not on main; needs the key):** `DELETE /account` removes every user-keyed row listed in `spec/capabilities/account-deletion.md` and the `auth.users` login through the Supabase admin API, using `SUPABASE_SERVICE_ROLE_KEY` (new secret, server-side only, `sync: false`; never in the app, source or logs). Without the key it changes nothing and returns `503` (`spec/api.md`).
 - **Ask AI conversations and log (spec'd 2026-12-19, not built):** `chat_messages`, `chat_runs`, `chat_feedback`, `chat_actions` and `user_profiles` hold personal data (a user's questions, portfolio facts quoted in answers, actions, preferences, consent records). Row-level security is on with no policies and no grants to `anon`/`authenticated`; only the API reads or writes; analytics use a pseudonymous id and scrubbed text; users can delete their chats. The privacy design, retention proposal and the legal questions (India's DPDP Act 2023 and 2025 Rules; needs the owner, Sai Krishna and possibly legal advice) are in `spec/capabilities/ask-ai-query-log.md`. No legal conclusion is stated here.
 - `SUPABASE_JWT_SECRET`, provider API keys (`INDIANAPI_KEY`, `EODHD_API_KEY`, `ANGEL_ONE_*`, `GROQ_API_KEY`, `TWITTER_API_KEY`) are Render environment variables (`render.yaml`, `sync: false`) — never in the DB or source.
