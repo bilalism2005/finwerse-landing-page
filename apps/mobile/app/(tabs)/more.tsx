@@ -15,19 +15,20 @@ interface MoreRow {
   key: string;
   label: string;
   icon: IconSymbolName;
-  route: '/alerts' | '/impulse' | '/news' | '/connection';
+  route: '/alerts' | '/impulse' | '/news';
 }
 
 const ROWS: MoreRow[] = [
   { key: 'alerts', label: 'Alerts', icon: 'bell.fill', route: '/alerts' },
   { key: 'impulse', label: 'Impulse Analyzer', icon: 'chart.line.down.right', route: '/impulse' },
   { key: 'news', label: 'Market News', icon: 'newspaper.fill', route: '/news' },
-  { key: 'connection', label: 'Check connection', icon: 'bolt.fill', route: '/connection' },
 ];
 
+// spec/ui.md "More fixes" 2026-12-27: System, Light, Dark, in that order. System follows the phone.
 const APPEARANCE_OPTIONS: { value: ThemeMode; label: string }[] = [
-  { value: 'dark', label: 'Dark' },
+  { value: 'system', label: 'System' },
   { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
 ];
 
 export default function MoreScreen() {
@@ -48,6 +49,8 @@ export default function MoreScreen() {
           <Pressable
             key={row.key}
             onPress={() => router.push(row.route)}
+            accessibilityRole="button"
+            accessibilityLabel={row.label}
             style={({ pressed }) => [
               styles.row,
               index < ROWS.length - 1 && styles.rowDivider,
@@ -77,9 +80,13 @@ export default function MoreScreen() {
                 <Pressable
                   key={option.value}
                   onPress={() => setMode(option.value)}
+                  accessibilityRole="radio"
+                  accessibilityLabel={`Appearance: ${option.label}`}
+                  accessibilityState={{ selected: isSelected, checked: isSelected }}
+                  hitSlop={{ top: 6, bottom: 6 }}
                   style={[styles.segment, isSelected && styles.segmentSelected]}
                 >
-                  <Text style={[styles.segmentText, isSelected && styles.segmentTextSelected]}>
+                  <Text style={[styles.segmentText, isSelected && styles.segmentTextSelected]} maxFontSizeMultiplier={1.3}>
                     {option.label}
                   </Text>
                 </Pressable>
@@ -99,6 +106,19 @@ export default function MoreScreen() {
             <IconSymbol name="rectangle.portrait.and.arrow.right" size={20} color={tokens.negative} />
             <Text style={[styles.rowLabel, { color: tokens.negative }]}>Sign Out</Text>
           </View>
+        </PressableScale>
+        <PressableScale
+          onPress={() => router.push('/delete-account')}
+          style={[styles.row, styles.rowDividerTop]} pressedStyle={styles.rowPressed}
+          accessibilityRole="button"
+          accessibilityLabel="Delete my account"
+          accessibilityHint="Opens a screen to delete your account and all your data"
+        >
+          <View style={styles.rowLeft}>
+            <IconSymbol name="trash" size={20} color={tokens.negative} />
+            <Text style={[styles.rowLabel, { color: tokens.negative }]}>Delete my account</Text>
+          </View>
+          <IconSymbol name="chevron.right" size={16} color={tokens.textTertiary} />
         </PressableScale>
       </View>
     </SafeAreaView>
@@ -144,6 +164,10 @@ function createStyles(tokens: ThemeTokens) {
       borderBottomWidth: 1,
       borderBottomColor: tokens.dividerSubtle,
     },
+    rowDividerTop: {
+      borderTopWidth: 1,
+      borderTopColor: tokens.dividerSubtle,
+    },
     rowPressed: {
       opacity: 0.7,
     },
@@ -163,8 +187,10 @@ function createStyles(tokens: ThemeTokens) {
       padding: 4,
     },
     segment: {
+      minHeight: 32,
+      justifyContent: 'center',
       paddingVertical: 8,
-      paddingHorizontal: 16,
+      paddingHorizontal: 12,
       alignItems: 'center',
       borderRadius: 10,
       backgroundColor: 'transparent',

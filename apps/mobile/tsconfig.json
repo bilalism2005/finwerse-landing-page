@@ -23,7 +23,12 @@
     "src/chat/*.test.ts",
     "src/probability/*.test.ts",
     "src/cache/*.test.ts",
-    "src/api/*.test.ts"
+    "src/api/*.test.ts",
+    "src/home/*.test.ts",
+    "src/theme/*.test.ts",
+    "src/account/*.test.ts",
+    "src/impulse/*.test.ts",
+    "src/news/*.test.ts"
   ],
   "include": [
     "**/*.ts",

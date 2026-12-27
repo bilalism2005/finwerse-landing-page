@@ -6,7 +6,7 @@ import { AccessibilityInfo, View, ActivityIndicator, Text } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StatusBar } from 'expo-status-bar';
 import { initSupabase, AuthProvider, useAuth } from '@finwerse/shared';
-import { useThemeTokens, useThemeStore } from '../src/store/themeStore';
+import { useThemeTokens, useResolvedMode } from '../src/store/themeStore';
 import { secureStorage } from '../src/secureStorage';
 
 // Initialise the Supabase client once at app boot. Session storage uses the
@@ -97,7 +97,7 @@ export default function RootLayout() {
     const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
     return () => sub.remove();
   }, []);
-  const mode = useThemeStore((s) => s.mode);
+  const mode = useResolvedMode();
 
   useEffect(() => {
     async function checkUpdates() {
@@ -154,6 +154,7 @@ export default function RootLayout() {
             <Stack.Screen name="impulse" options={{ headerShown: false }} />
             <Stack.Screen name="news" options={{ headerShown: false }} />
             <Stack.Screen name="connection" options={{ headerShown: false }} />
+            <Stack.Screen name="delete-account" options={{ headerShown: false }} />
             <Stack.Screen name="+not-found" />
           </Stack>
         </AuthProvider>

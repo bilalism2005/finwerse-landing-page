@@ -25,11 +25,12 @@ export const FOOTER_DISCLAIMER = 'Not a recommendation. Ask AI explains data and
 export const EMPTY_TITLE = 'What would you like to understand?';
 export const EMPTY_HELP = 'Ask about a stock, its news, or what an indicator means.';
 
-// Only questions the agent can answer at the current build phase belong here (spec/ui.md item 9).
+// Only questions the agent can answer at the current build phase belong here (spec/ui.md item 9). 2026-12-27
+// (ask-ai-chatbot.md K1): questions that use the user's own data; "have this score", not "low", since the score may be high.
 export const SUGGESTIONS: string[] = [
-  'What is the price of Reliance?',
-  'Tell me about TCS',
-  'What is in the news for Infosys?',
+  'What is weak in my portfolio?',
+  'Review my past trades',
+  'Why does Reliance have this score?',
   'What does RSI mean?',
 ];
 

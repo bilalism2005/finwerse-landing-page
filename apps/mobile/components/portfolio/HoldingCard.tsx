@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { PortfolioHolding } from '@/src/store/portfolioStore';
 import type { ThemeTokens } from '@/src/theme/tokens';
-import { useThemeStore } from '@/src/store/themeStore';
+import { useResolvedMode } from '@/src/store/themeStore';
 import { badgeInset, getBadgeBackground, getBadgeBorder } from '@/src/theme/score-band';
 import { withAlpha, formatRupees, formatPrice, formatCount } from './shared';
 import { PressableScale } from '@/components/ui/PressableScale';
@@ -17,7 +17,7 @@ interface HoldingCardProps {
 
 function HoldingCardImpl({ item, tokens, onSell, onEdit, onDelete }: HoldingCardProps) {
   const styles = React.useMemo(() => createStyles(tokens), [tokens]);
-  const mode = useThemeStore((s) => s.mode);
+  const mode = useResolvedMode();
   // Dark-theme small negative text may not sit on a translucent tint (3.73:1 on elevated): use the solid red-badge background.
   const deleteBg = getBadgeBackground(tokens, 'red', mode);
   const deleteBorder = getBadgeBorder(tokens, 'red', mode);

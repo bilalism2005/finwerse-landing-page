@@ -1,0 +1,50 @@
+# News sentiment validation (Part D, spec/capabilities/sentiment-feed.md N12-N14)
+
+Labelled 2026-12-27 by Claude (owner said to proceed; owner may relabel any row). Labels were set from the headline and the first lines of the stored article text, **before** any new-model answer was seen.
+
+The labels live in `news-sentiment-validation/sample.csv`. Columns:
+- `id`: the `stock_news.id`
+- `symbol`: the stock it is tagged to
+- `group`: how the row was picked
+- `label`: positive / neutral / negative, for that stock
+- `relevance`: subject / mentioned / not_relevant
+- `clearly_negative`: yes / no
+
+The headline is not copied into the file. Join on `id`.
+
+## How the 100 were picked
+The pick order is fixed: `order by md5(id::text || 'fw-val-1')`.
+
+| Group | Count | Rule |
+|---|---|---|
+| random | 60 | The first 60 in the fixed order |
+| bad_word | 17 | Old score above 0.9 and a bad word in the headline (strike, crash, fall, loss, fraud, probe, penalty, downgrade, plunge, slump, default, raid); 3 of the first 20 were already in the random group |
+| old_negative | 6 | Old score below -0.05; the other 4 of the first 10 were already in the random group |
+| list | 10 | List-style headlines ("stocks to buy", "top stocks to watch", "record date next week") taken from the random order |
+| random_extra | 7 | The next ones in the random order, to make 100 |
+
+## What the labels show about today's data
+- **Tagging:**
+  - Only 43 of 100 articles are mainly about the stock they are tagged to.
+  - 45 only mention it, mostly in lists.
+  - 12 are not about it at all. One example: ITI Ltd is tagged on a story about Industrial Training Institutes.
+- **Sentiment on the 43 "subject" rows:** 26 positive, 8 neutral, 9 negative.
+- **The old scorer (FinVADER on the whole article):**
+  - It gives almost every neutral row a score above 0.9.
+  - It labels several clearly bad stories positive:
+    - RBL Bank "crashes 8%": 0.98
+    - Suzlon "tanks 10% to 52-week low": 1.00
+    - Goldman "Ola Electric Downgrade": 0.99
+    - Solar Industries "fall up to 10%": 0.99
+    - Tata stocks "fall": 0.97
+
+## Ship rule (N13)
+The new scorer can be switched on only if all of these hold:
+- At least 75% of rows agree on the label.
+- No row with `clearly_negative = yes` is labelled positive.
+- The confusion matrix is reported here.
+
+If the prompt is changed after seeing results, a fresh sample of 50 must also pass.
+
+## Results
+_Not run yet. The re-score script fills this in with `--ids-file` in dry-run mode._

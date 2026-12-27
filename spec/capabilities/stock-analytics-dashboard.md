@@ -36,7 +36,21 @@ Lets a user search or browse any tracked NSE stock and see its four precomputed 
 - [x] `GET /stocks/search` returns matches for partial symbol queries (min 2 chars) — must not regress when it gains name matching (`spec/capabilities/stock-search.md`)
 - [x] `GET /stocks/{symbol}/score` returns all 4 scores for the requested timeframe or 404s cleanly
 - [ ] `GET /stocks/{symbol}/score` additionally returns `safety_as_of` (nullable datetime) and `sentiment_available` (bool), with all prior fields unchanged
-- [ ] AI Summary icon on StockDetail correctly pre-loads chatbot context (not verified during this migration — confirm against `apps/web`/`apps/mobile` UI code)
+- [ ] ~~AI Summary icon on StockDetail correctly pre-loads chatbot context~~ **Checked 2026-12-27: no such entry exists on mobile Stock Detail.** Replaced by the "Ask AI about this" entry below.
+
+## Home and Stock Detail clarity fixes (2026-12-27; audit items 4, 7 and 9; owner approved; spec'd, not built; `apps/mobile` only, presentation only, no API change)
+Screen details and exact copy: `spec/ui.md` -> "Screen: Home" (2026-12-27 block) and "Screen: Stock Detail" ("Ask AI about this").
+- **Home context lines make no claim that changes over time** (the Medium line "Medium-term signals are strongest this week" was hard-coded and could be false on any day). All three lines become fixed, true descriptions of what the period's score leans on, from the weights in `services/scoring.py` (not restated here).
+- **Home score bar uses the score's band colour and fills from the centre** (0 = empty; positive to the right, negative to the left), replacing the always-accent bar whose `(score + 100) / 2` width made a score of 0 look half full.
+- **Home names the bands and the periods:** the first-run tip explains the three bands with the cut-offs the app uses, and Short / Medium / Long show their lengths (7-30 days, 1-4 months, 4-12 months).
+- **Stock Detail gains "Ask AI about this"**, which opens Ask AI with a question about that stock filled in, not sent (`ask-ai-chatbot.md` K2, K3).
+
+### Success Criteria (2026-12-27)
+- [ ] `index.tsx` contains none of the old context lines and no sentence with "this week", "today" or "strongest".
+- [ ] A score of 0 shows an empty bar; +50 fills a quarter of the track to the right of centre in the band colour of 50 (Okayish); -50 fills a quarter to the left in the Weak colour; the colour comes from `getBand`/`getBandColor` on the rounded score.
+- [ ] The tip names Strong 66 or more, Okayish 40 to 65, Weak under 40, matching `getBand`; each row's status word is Strong / Okayish / Weak from the same helper.
+- [ ] Short / Medium / Long on Home show "7-30 days", "1-4 months", "4-12 months".
+- [ ] On Stock Detail, "Ask AI about this" opens the chat tab with "Why does <SYMBOL> have this score for <range>?" in the message box and nothing sent.
 
 ## Known Gaps / Future Work (mobile Stock Detail redesign, 2026-08-25; stub sections removed 2026-08-26)
 

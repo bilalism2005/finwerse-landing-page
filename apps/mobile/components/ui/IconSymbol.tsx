@@ -40,6 +40,7 @@ const MAPPING: Record<string, React.ComponentProps<typeof MaterialIcons>['name']
   'xmark': 'close',
   'stop.fill': 'stop',
   'lock.shield': 'privacy-tip',
+  'info.circle': 'info-outline',
 };
 
 export type IconSymbolName = keyof typeof MAPPING;

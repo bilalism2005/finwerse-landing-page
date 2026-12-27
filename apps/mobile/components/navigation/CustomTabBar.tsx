@@ -5,7 +5,7 @@
 // old bottom-tabs `Tabs` gave "for free" (keyboard-hide, safe-area inset) per the
 // Behavior-parity requirements in spec/ui.md.
 import { useEffect, useState } from 'react';
-import { Animated, Keyboard, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SymbolView } from 'expo-symbols';
 import { IconSymbol } from '../ui/IconSymbol';
@@ -25,17 +25,17 @@ const TAB_LABELS: Record<TabRouteName, string> = {
 };
 
 const TAB_ICONS: Record<TabRouteName, (color: string) => JSX.Element> = {
-  index: (color) => <IconSymbol size={28} name="house.fill" color={color} />,
+  index: (color) => <IconSymbol size={24} name="house.fill" color={color} />,
   portfolio: (color) => (
     <SymbolView
       name={{ ios: 'briefcase.fill', android: 'account_balance_wallet', web: 'account_balance_wallet' }}
       tintColor={color}
-      size={28}
+      size={24}
     />
   ),
-  health: (color) => <IconSymbol size={28} name="heart.fill" color={color} />,
-  chat: (color) => <IconSymbol size={28} name="bubble.left.and.bubble.right.fill" color={color} />,
-  more: (color) => <IconSymbol size={28} name="ellipsis" color={color} />,
+  health: (color) => <IconSymbol size={24} name="heart.fill" color={color} />,
+  chat: (color) => <IconSymbol size={24} name="bubble.left.and.bubble.right.fill" color={color} />,
+  more: (color) => <IconSymbol size={24} name="ellipsis" color={color} />,
 };
 
 // The active tint follows the finger mid-drag (spec/ui.md "Visual / motion requirement") by cross-fading a grey and an
@@ -112,6 +112,25 @@ export function CustomTabBar({ state, navigation, position }: any) {
                 </Animated.View>
               </View>
             ) : null}
+            {/* Visible name under the icon (spec/ui.md "Tab bar labels", 2026-12-27). Two stacked copies cross-fade like
+                the icon so a drag never re-renders the bar. Hidden from screen readers: the button's accessibilityLabel
+                already says it, so nothing is read twice. */}
+            <View
+              style={styles.labelWrap}
+              importantForAccessibility="no-hide-descendants"
+              accessibilityElementsHidden
+            >
+              <Text style={[styles.label, { color: tokens.textTertiary }]} numberOfLines={1} maxFontSizeMultiplier={1.3}>
+                {TAB_LABELS[route.name as TabRouteName] ?? route.name}
+              </Text>
+              <Animated.Text
+                style={[styles.label, styles.labelLayer, { color: tokens.accent, opacity: active }]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.3}
+              >
+                {TAB_LABELS[route.name as TabRouteName] ?? route.name}
+              </Animated.Text>
+            </View>
             {/* Selected state was color-only (design audit, 2026-08-27) -- same glyph, no
                 shape change, nothing for a color-blind user to key off. Dot fades in sync
                 with the same `distance` value already driving the icon tint, so it tracks
@@ -136,8 +155,25 @@ function createStyles(tokens: ThemeTokens) {
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
-      paddingTop: 8,
+      minHeight: 44,
+      paddingTop: 6,
       paddingBottom: 4,
+    },
+    labelWrap: {
+      marginTop: 2,
+      alignSelf: 'stretch',
+      alignItems: 'center',
+    },
+    label: {
+      fontSize: 11,
+      fontWeight: '600',
+      textAlign: 'center',
+    },
+    labelLayer: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      top: 0,
     },
     iconLayer: {
       alignItems: 'center',
@@ -147,7 +183,7 @@ function createStyles(tokens: ThemeTokens) {
       width: 4,
       height: 4,
       borderRadius: 2,
-      marginTop: 4,
+      marginTop: 2,
     },
   });
 }

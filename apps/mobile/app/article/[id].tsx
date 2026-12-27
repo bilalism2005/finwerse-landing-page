@@ -4,24 +4,21 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getArticleDetail, ArticleDetail } from '../../src/api/sentimentService';
 import { IconSymbol } from '../../components/ui/IconSymbol';
-import { useThemeStore, useThemeTokens } from '../../src/store/themeStore';
+import { useResolvedMode, useThemeTokens } from '../../src/store/themeStore';
 import type { ThemeTokens } from '../../src/theme/tokens';
-import { getBand, getBandColor, getBadgeBackground, getBadgeBorder, badgeInset, Band } from '../../src/theme/score-band';
+import { getBandColor, getBadgeBackground, getBadgeBorder, badgeInset, Band } from '../../src/theme/score-band';
+import { SENTIMENT_WHO, alsoMentionedLine, sentimentBadge, type Tone } from '../../src/news/newsCopy';
 import { extractDomain } from '../../src/utils/url';
 
-// spec/ui.md Score hero: 3-way status pill mapping — same mapping as stock/[symbol].tsx,
-// reused rather than inventing a new one for this screen.
-const BAND_STATUS_WORD: Record<Band, string> = {
-  green: 'Strong',
-  amber: 'Steady',
-  red: 'Weak',
-};
+// N17 (2026-12-27): the label's tone reuses the band colours and badge styles (Positive / Warning / Negative tokens);
+// no number is shown.
+const TONE_BAND: Record<Tone, Band> = { positive: 'green', warning: 'amber', negative: 'red' };
 
 const SKELETON_BODY_LINES = [0, 1, 2, 3, 4];
 
 export default function ArticleDetailScreen() {
   const tokens = useThemeTokens();
-  const mode = useThemeStore((s) => s.mode);
+  const mode = useResolvedMode();
   const styles = useMemo(() => createStyles(tokens), [tokens]);
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
@@ -106,21 +103,23 @@ export default function ArticleDetailScreen() {
           </Pressable>
         ) : (
           <>
-            {/* Sentiment score */}
+            {/* Sentiment label (N15-N17): the word only, when the story was re-scored; no numeric score */}
             {(() => {
-              const numericScore = Math.round(data.polarity * 100);
-              const band = getBand(numericScore);
+              const label = sentimentBadge(data.sentiment_label);
+              if (!label) return null;
+              const band = TONE_BAND[label.tone];
               const color = getBandColor(tokens, band);
               return (
                 <View style={styles.scoreSection}>
-                  <View style={styles.scoreRow}>
-                    <Text style={[styles.scoreValue, { color }]}>{numericScore}</Text>
-                    <Text style={styles.scoreSuffix}> / 100</Text>
-                  </View>
-                  <View style={[styles.statusPill, { backgroundColor: getBadgeBackground(tokens, band, mode), ...getBadgeBorder(tokens, band, mode), ...badgeInset(getBadgeBorder(tokens, band, mode), 12, 8) }]}>
+                  <View
+                    style={[styles.statusPill, { backgroundColor: getBadgeBackground(tokens, band, mode), ...getBadgeBorder(tokens, band, mode), ...badgeInset(getBadgeBorder(tokens, band, mode), 12, 8) }]}
+                    accessible
+                    accessibilityLabel={`${label.word} news`}
+                  >
                     <View style={[styles.statusDot, { backgroundColor: color }]} />
-                    <Text style={[styles.statusPillText, { color }]}>{BAND_STATUS_WORD[band]} sentiment</Text>
+                    <Text style={[styles.statusPillText, { color }]}>{label.word}</Text>
                   </View>
+                  <Text style={styles.whoText}>{SENTIMENT_WHO}</Text>
                 </View>
               );
             })()}
@@ -136,6 +135,10 @@ export default function ArticleDetailScreen() {
                 {domain}
               </Text>
             </View>
+
+            {alsoMentionedLine(data.also_mentioned) ? (
+              <Text style={[styles.metaText, styles.alsoMentioned]}>{alsoMentionedLine(data.also_mentioned)}</Text>
+            ) : null}
 
             {/* Body — branches on full_text/summary nullability */}
             {data.full_text ? (
@@ -265,22 +268,18 @@ function createStyles(tokens: ThemeTokens) {
       fontWeight: '600',
     },
     scoreSection: {
-      alignItems: 'center',
-      marginBottom: 24,
+      alignItems: 'flex-start',
+      marginBottom: 20,
     },
-    scoreRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-end',
-    },
-    scoreValue: {
-      fontSize: 50,
-      fontWeight: '600',
-      fontVariant: ['tabular-nums'],
-    },
-    scoreSuffix: {
-      fontSize: 16,
+    whoText: {
+      fontSize: 12,
+      lineHeight: 16,
       color: tokens.textTertiary,
-      marginBottom: 8,
+      marginTop: 8,
+    },
+    alsoMentioned: {
+      marginTop: -16,
+      marginBottom: 24,
     },
     statusPill: {
       flexDirection: 'row',
@@ -289,7 +288,6 @@ function createStyles(tokens: ThemeTokens) {
       paddingHorizontal: 12,
       paddingVertical: 8,
       borderRadius: 999,
-      marginTop: 12,
     },
     statusDot: {
       width: 6,

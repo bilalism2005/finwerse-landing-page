@@ -46,9 +46,13 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "test:search": "node --test src/search/matcher.test.ts",
-    "test:chat": "node --test src/chat/chat.test.ts src/chat/store.test.ts",
+    "test:chat": "node --test src/chat/chat.test.ts src/chat/store.test.ts src/chat/prefill.test.ts",
     "test:probability": "node --test src/probability/lines.test.ts",
-    "test:limits": "node --test src/cache/limit.test.ts src/api/fetchAdapter.test.ts"
+    "test:limits": "node --test src/cache/limit.test.ts src/api/fetchAdapter.test.ts",
+    "test:home": "node --test src/home/homeCopy.test.ts src/theme/resolveMode.test.ts",
+    "test:account": "node --test src/account/deleteAccount.test.ts",
+    "test:news": "node --test src/news/newsCopy.test.ts",
+    "test:impulse": "node --test src/impulse/impulseCopy.test.ts"
   },
   "private": true
 }

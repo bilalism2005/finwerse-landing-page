@@ -14,9 +14,10 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useChatStore, CHAT_ERROR_MESSAGE } from '../../src/store/chatStore';
 import { IconSymbol } from '../../components/ui/IconSymbol';
-import { useThemeTokens, useThemeStore } from '../../src/store/themeStore';
+import { useThemeTokens, useResolvedMode } from '../../src/store/themeStore';
 import type { ThemeTokens } from '../../src/theme/tokens';
 import { CHAT_V2_ENABLED, pickByFlag } from '../../src/config/chat';
+import { useAskPrefill } from '../../src/chat/useAskPrefill';
 
 const SUGGESTIONS = [
   "Why is my portfolio weak?",
@@ -77,9 +78,10 @@ function DotPulse({ styles }: { styles: ReturnType<typeof createStyles> }) {
 
 function LegacyChatScreen() {
   const tokens = useThemeTokens();
-  const mode = useThemeStore((s) => s.mode);
+  const mode = useResolvedMode();
   const styles = useMemo(() => createStyles(tokens), [tokens]);
   const [inputText, setInputText] = useState('');
+  useAskPrefill(inputText, setInputText);   // ask-ai-chatbot.md K2: fills the box, never sends
   const { messages, isStreaming, sendMessage, clearHistory } = useChatStore();
   const flatListRef = useRef<FlatList>(null);
 

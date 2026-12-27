@@ -9,6 +9,11 @@ export interface ArticleDetail {
   headline: string;
   full_text: string | null;
   summary: string | null;
+  /** 2026-12-27 additions (spec/api.md); optional because production may run older API code. */
+  sentiment_label?: 'positive' | 'neutral' | 'negative' | null;
+  relevance?: 'subject' | 'mentioned' | null;
+  also_mentioned?: string[];
+  other_symbols?: string[];
 }
 
 /**

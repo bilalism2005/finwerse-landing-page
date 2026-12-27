@@ -25,22 +25,11 @@ import { displayName } from '../../src/search/matcher';
 import { buildRowLabel, scoreDisplay } from '../../src/search/rowLabel';
 import { applyTopResponse, failureKind, hasRows, visibleTop, type TopMap } from '../../src/search/topStocksState';
 import { getBandColor } from '../../src/theme/score-band';
+import { HORIZON_CONTEXT, SCORE_TIP, centreBar, periodSegments } from '../../src/home/homeCopy';
 import { warmUpBackend } from '../../src/api/client';
 import { IconSymbol } from '../../components/ui/IconSymbol';
 import { useThemeTokens } from '../../src/store/themeStore';
 import type { ThemeTokens } from '../../src/theme/tokens';
-
-const HORIZON_LABELS: Record<Timeframe, string> = {
-  short: 'Short',
-  medium: 'Medium',
-  long: 'Long',
-};
-
-const HORIZON_CONTEXT: Record<Timeframe, string> = {
-  short: 'Short-term reads use daily signals. Momentum names lead this view.',
-  medium: 'Medium-term signals are strongest this week. Higher score means a stronger setup.',
-  long: 'Long-term reads weight financial safety and durable trends more heavily.',
-};
 
 const SKELETON_ROWS = [0, 1, 2, 3, 4, 5];
 
@@ -86,10 +75,6 @@ function ScoreBlock({ score, tokens, styles }: { score: number | null | undefine
       </Text>
     </View>
   );
-}
-
-function signalBarWidthPercent(score: number): number {
-  return Math.max(0, Math.min(100, (score + 100) / 2));
 }
 
 export default function HomeScreen() {
@@ -307,7 +292,7 @@ export default function HomeScreen() {
 
       {/* Time horizon control */}
       <SegmentedControl
-        options={(Object.keys(HORIZON_LABELS) as Timeframe[]).map((v) => ({ value: v, label: HORIZON_LABELS[v] }))}
+        options={periodSegments()}
         value={selectedTimeframe}
         onChange={setTimeframe}
         tokens={tokens}
@@ -403,7 +388,7 @@ export default function HomeScreen() {
           {showScoreTip && (
             <View style={styles.scoreTip}>
               <Text style={styles.scoreTipText}>
-                Scores run −100 to 100 — green is strong, red is weak.
+                {SCORE_TIP}
               </Text>
               <Pressable
                 onPress={dismissScoreTip}
@@ -435,10 +420,23 @@ export default function HomeScreen() {
             ))}
             </View>
           ) : error && topStocks.length === 0 ? (
-            <Pressable style={styles.errorBox} onPress={() => loadStocks()} accessibilityRole="button" accessibilityLabel={`${error} Tap to retry`}>
-              <Text style={styles.errorText}>{error}</Text>
-              <Text style={styles.retryText}>Tap to retry</Text>
-            </Pressable>
+            <View style={styles.errorBox}>
+              {/* Retry and the connection link are two separate targets so a screen reader can reach both. */}
+              <Pressable onPress={() => loadStocks()} accessibilityRole="button" accessibilityLabel={`${error} Tap to retry`} style={styles.errorRetry}>
+                <Text style={styles.errorText}>{error}</Text>
+                <Text style={styles.retryText}>Tap to retry</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => router.push('/connection')}
+                accessibilityRole="link"
+                accessibilityLabel="Check connection"
+                accessibilityHint="Opens a screen that tests if the phone can reach our server"
+                hitSlop={12}
+                style={styles.connectionLink}
+              >
+                <Text style={styles.connectionLinkText} maxFontSizeMultiplier={1.6}>Check connection</Text>
+              </Pressable>
+            </View>
           ) : topStocks.length === 0 ? (
             <Text style={styles.hintText}>
               No ranked signals yet for this timeframe. Check back after today's market update.
@@ -452,7 +450,7 @@ export default function HomeScreen() {
             )}
             <Animated.View key={selectedTimeframe} entering={listFade}>
             {topStocks.map((stock, index) => {
-              const barWidth = signalBarWidthPercent(stock.score);
+              const bar = centreBar(stock.score);
               return (
                 <PressableScale
                   key={stock.symbol}
@@ -468,8 +466,14 @@ export default function HomeScreen() {
                   <View style={styles.rowMiddle}>
                     <Text style={styles.ticker} maxFontSizeMultiplier={1.6}>{stock.symbol}</Text>
                     {stock.sector ? <Text style={styles.descriptor} numberOfLines={1} maxFontSizeMultiplier={1.6}>{stock.sector}</Text> : null}
-                    <View style={styles.signalBarTrack}>
-                      <View style={[styles.signalBarFill, { width: `${barWidth}%` }]} />
+                    <View style={styles.signalBarTrack} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                      <View style={styles.signalBarLine} />
+                      {bar && bar.width > 0 ? (
+                        <View
+                          style={[styles.signalBarFill, { left: `${bar.left}%`, width: `${bar.width}%`, backgroundColor: getBandColor(tokens, bar.band) }]}
+                        />
+                      ) : null}
+                      <View style={styles.signalBarTick} />
                     </View>
                   </View>
                   <ScoreBlock score={stock.score} tokens={tokens} styles={styles} />
@@ -653,18 +657,31 @@ function createStyles(tokens: ThemeTokens) {
       fontSize: 13,
       color: tokens.textTertiary,
     },
+    // Centre-out bar (spec/ui.md "Home clarity fixes" 2026-12-27): 4 px track, 1 x 8 px centre tick, band-colour fill.
     signalBarTrack: {
-      height: 3,
-      borderRadius: 2,
-      backgroundColor: tokens.dividerSubtle,
-      overflow: 'hidden',
+      height: 8,
+      justifyContent: 'center',
       marginTop: 4,
     },
-    signalBarFill: {
-      height: 3,
+    signalBarLine: {
+      height: 4,
       borderRadius: 2,
-      backgroundColor: tokens.accent,
-      opacity: 0.85,
+      backgroundColor: tokens.dividerSubtle,
+    },
+    signalBarFill: {
+      position: 'absolute',
+      top: 2,
+      height: 4,
+      borderRadius: 2,
+    },
+    signalBarTick: {
+      position: 'absolute',
+      left: '50%',
+      marginLeft: -0.5,
+      top: 0,
+      width: 1,
+      height: 8,
+      backgroundColor: tokens.textTertiary,
     },
     scoreColumn: {
       minWidth: 56,
@@ -712,6 +729,21 @@ function createStyles(tokens: ThemeTokens) {
       color: tokens.accent,
       fontSize: 15,
       fontWeight: '600',
+    },
+    errorRetry: {
+      alignItems: 'center',
+      alignSelf: 'stretch',
+      minHeight: 44,
+    },
+    connectionLink: {
+      marginTop: 8,
+      minHeight: 44,
+      justifyContent: 'center',
+    },
+    connectionLinkText: {
+      color: tokens.accent,
+      fontSize: 15,
+      textDecorationLine: 'underline',
     },
     skeletonBlockSmall: {
       width: 18,

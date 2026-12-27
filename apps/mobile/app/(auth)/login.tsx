@@ -9,10 +9,11 @@ import {
   Platform,
   ScrollView,
 } from 'react-native';
-import { useState, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { GoogleSignin, isSuccessResponse, isErrorWithCode, statusCodes } from '@react-native-google-signin/google-signin';
 import { useAuth } from '@finwerse/shared';
-import { useThemeStore, useThemeTokens } from '../../src/store/themeStore';
+import { useResolvedMode, useThemeTokens } from '../../src/store/themeStore';
+import { useAccountNotice } from '../../src/store/accountNotice';
 import type { ThemeTokens } from '../../src/theme/tokens';
 import { withAlphaFraction as withAlpha } from '../../src/theme/color';
 
@@ -28,7 +29,7 @@ GoogleSignin.configure({
 
 export default function LoginScreen() {
   const tokens = useThemeTokens();
-  const mode = useThemeStore((s) => s.mode);
+  const mode = useResolvedMode();
   const styles = useMemo(() => createStyles(tokens, mode), [tokens, mode]);
 
   const [tab, setTab] = useState<'signin' | 'signup'>('signin');
@@ -39,6 +40,11 @@ export default function LoginScreen() {
   const [googleLoading, setGoogleLoading] = useState(false);
 
   const { signIn, signUp, signInWithGoogleNative } = useAuth();
+  // "Your account is deleted." after More -> Delete my account (spec/ui.md "More fixes"); shown once, then cleared.
+  const accountNotice = useAccountNotice((s) => s.notice);
+  const setAccountNotice = useAccountNotice((s) => s.setNotice);
+  const [shownNotice] = useState(accountNotice);
+  useEffect(() => { if (accountNotice) setAccountNotice(null); }, [accountNotice, setAccountNotice]);
 
   const handleSubmit = async () => {
     if (!email || !password) {
@@ -154,6 +160,10 @@ export default function LoginScreen() {
           {/* Error — inline, tokenized callout. No retry action: this is a form-validation/
               auth error the user resolves by editing fields and resubmitting, not a fetch
               failure (spec/ui.md Login §5). */}
+          {shownNotice ? (
+            <Text style={styles.noticeText} accessibilityLiveRegion="polite" maxFontSizeMultiplier={1.6}>{shownNotice}</Text>
+          ) : null}
+
           {error ? (
             <View style={styles.errorBox}>
               <Text style={styles.errorText}>{error}</Text>
@@ -283,6 +293,11 @@ function createStyles(tokens: ThemeTokens, mode: 'dark' | 'light') {
       paddingVertical: mode === 'light' ? 11 : 12, // 1px lighter in light: the border adds it back
       paddingHorizontal: mode === 'light' ? 11 : 12,
       ...(mode === 'light' ? { borderWidth: 1, borderColor: tokens.negative + '4D' } : null),
+    },
+    noticeText: {
+      color: tokens.textPrimary,
+      fontSize: 15,
+      textAlign: 'center',
     },
     errorText: {
       color: tokens.negative,

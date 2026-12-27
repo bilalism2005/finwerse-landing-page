@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PressableScale } from '../components/ui/PressableScale';
 import {
+  AccessibilityInfo,
   View,
   Text,
   StyleSheet,
@@ -12,9 +13,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAnalyzerStore, CustomTradeInput, ImpulseTrade } from '../src/store/analyzerStore';
 import { IconSymbol } from '../components/ui/IconSymbol';
 import { formatAmount, formatPrice, plural } from '../src/format/money';
-import { useThemeStore, useThemeTokens } from '../src/store/themeStore';
+import { useResolvedMode, useThemeTokens } from '../src/store/themeStore';
 import type { ThemeTokens } from '../src/theme/tokens';
 import { withAlphaHex as withAlpha } from '../src/theme/color';
+import { useReduceMotion } from '../src/components/chat/useReduceMotion';
+import {
+  CHECK_BUTTON, EMPTY_RESULT, HOW_IT_WORKS, HOW_IT_WORKS_LABEL, IMPULSE_SUBTITLE, RULE_DATES, SUMMARY_LABEL,
+  TRADE_COST_LABEL, YOUR_DATES, bucketLine, localISO, renameNote, tradeDateProblems, weekdayOnOrBefore, zeroCostSentence,
+} from '../src/impulse/impulseCopy';
 
 interface EditableTrade {
   id: string;
@@ -26,11 +32,12 @@ interface EditableTrade {
   quantity: string;
 }
 
-// Known Gap (spec/capabilities/impulse-analyzer.md, "Known Gap found during the mobile Impulse
-// Analyzer redesign pass"): `evaluate_single_trade` (apps/api/routers/analyzer.py) can return a
-// trade for the buy-right+sell-right-but-still-losing case without `actual`/`counterfactual` keys.
-// Guard rendering so a real response hitting that case doesn't crash the results list.
-function hasTimingComparison(trade: ImpulseTrade): boolean {
+type DateField = 'buy_date' | 'sell_date';
+type FieldErrors = Record<string, Partial<Record<DateField, string>>>;
+
+// Older API code returns the buy-right + sell-right case without `actual`/`counterfactual` (impulse-analyzer.md
+// correction 2026-12-27; rule I2 closes it server-side). Guard rendering so such a trade never crashes the list.
+function hasTimingComparison(trade: ImpulseTrade): trade is ImpulseTrade & Required<Pick<ImpulseTrade, 'actual' | 'counterfactual'>> {
   return !!trade?.actual && !!trade?.counterfactual;
 }
 
@@ -40,23 +47,31 @@ const SKELETON_TRADE_ROWS = [0, 1, 2];
 
 export default function ImpulseScreen() {
   const tokens = useThemeTokens();
-  const mode = useThemeStore((s) => s.mode);
+  const mode = useResolvedMode();
   const styles = useMemo(() => createStyles(tokens, mode), [tokens, mode]);
-  const { impulseTrades, totalCost, isLoading, error, fetchAnalyzerData, analyzeCustomTrades } = useAnalyzerStore();
+  const { impulseTrades, totalCost, isLoading, error, fieldError, fetchAnalyzerData, analyzeCustomTrades } = useAnalyzerStore();
   const [activeTab, setActiveTab] = useState<'custom' | 'portfolio'>('custom');
   const [formError, setFormError] = useState<string | null>(null);
+  const [dateErrors, setDateErrors] = useState<FieldErrors>({});
+  const [howOpen, setHowOpen] = useState(false);
+  const reduceMotion = useReduceMotion();
+  const scrollRef = useRef<ScrollView>(null);
+  const summaryY = useRef<number | null>(null);
+  const pendingScroll = useRef(false);
 
-  const todayStr = new Date().toISOString().split('T')[0];
-  const priorDateStr = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+  // Defaults on weekdays (rule I6 rejects weekends): the last weekday before today, and a week before that.
+  const todayStr = localISO();
+  const defaultSell = weekdayOnOrBefore(todayStr, 1);
+  const defaultBuy = weekdayOnOrBefore(defaultSell, 7);
 
   const [tradeRows, setTradeRows] = useState<EditableTrade[]>([
     {
       id: '1',
       stock_symbol: 'ZOMATO',
       buy_price: '240',
-      buy_date: priorDateStr,
+      buy_date: defaultBuy,
       sell_price: '210',
-      sell_date: todayStr,
+      sell_date: defaultSell,
       quantity: '100',
     },
   ]);
@@ -66,6 +81,15 @@ export default function ImpulseScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A 422 from the server names one trade's date field: show its message under that field (rule I1).
+  useEffect(() => {
+    if (!fieldError) return;
+    const row = tradeRows[fieldError.trade - 1];
+    if (row) setDateErrors({ [row.id]: { [fieldError.field]: fieldError.message } });
+    else setFormError(fieldError.message);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fieldError]);
+
   const addTradeRow = () => {
     setTradeRows((prev) => [
       ...prev,
@@ -73,9 +97,9 @@ export default function ImpulseScreen() {
         id: String(Date.now()),
         stock_symbol: '',
         buy_price: '',
-        buy_date: priorDateStr,
+        buy_date: defaultBuy,
         sell_price: '',
-        sell_date: todayStr,
+        sell_date: defaultSell,
         quantity: '50',
       },
     ]);
@@ -83,10 +107,11 @@ export default function ImpulseScreen() {
 
   const removeTradeRow = (id: string) => {
     if (tradeRows.length === 1) {
-      setFormError('You need at least one trade row to analyze.');
+      setFormError('You need at least one trade to check.');
       return;
     }
     setTradeRows((prev) => prev.filter((r) => r.id !== id));
+    setDateErrors((prev) => { const next = { ...prev }; delete next[id]; return next; });
   };
 
   const updateTradeField = (id: string, field: keyof EditableTrade, val: string) => {
@@ -98,16 +123,31 @@ export default function ImpulseScreen() {
         return r;
       })
     );
+    if (field === 'buy_date' || field === 'sell_date') {
+      setDateErrors((prev) => (prev[id] ? { ...prev, [id]: {} } : prev));
+    }
+  };
+
+  // Scroll so the summary card's top is at the top of the view, then tell a screen reader (spec/ui.md Impulse fixes).
+  const scrollToResult = () => {
+    if (summaryY.current === null) { pendingScroll.current = true; return; }
+    pendingScroll.current = false;
+    scrollRef.current?.scrollTo({ y: Math.max(0, summaryY.current), animated: !reduceMotion });
+    const { totalCost: cost } = useAnalyzerStore.getState();
+    AccessibilityInfo.announceForAccessibility(`Results ready. ${SUMMARY_LABEL}: ${formatAmount(Math.abs(cost))}.`);
   };
 
   const handleScanImpulse = async () => {
     setFormError(null);
     const formattedTrades: CustomTradeInput[] = [];
+    const problems: FieldErrors = {};
+    const today = localISO();
 
     for (let i = 0; i < tradeRows.length; i++) {
       const row = tradeRows[i];
+      const n = i + 1;
       if (!row.stock_symbol.trim()) {
-        setFormError(`Please enter a stock symbol for trade #${i + 1}`);
+        setFormError(`Please enter a stock symbol for trade ${n}.`);
         return;
       }
       const buyPrice = parseFloat(row.buy_price);
@@ -115,30 +155,42 @@ export default function ImpulseScreen() {
       const qty = parseInt(row.quantity, 10);
 
       if (isNaN(buyPrice) || buyPrice <= 0) {
-        setFormError(`Please enter a valid buy price for ${row.stock_symbol}`);
+        setFormError(`Please enter a purchase price above 0 for trade ${n}.`);
         return;
       }
       if (isNaN(sellPrice) || sellPrice <= 0) {
-        setFormError(`Please enter a valid sell price for ${row.stock_symbol}`);
+        setFormError(`Please enter a sale price above 0 for trade ${n}.`);
         return;
       }
       if (isNaN(qty) || qty <= 0) {
-        setFormError(`Please enter a valid quantity for ${row.stock_symbol}`);
+        setFormError(`Please enter a quantity above 0 for trade ${n}.`);
         return;
       }
+      const p = tradeDateProblems(row.buy_date, row.sell_date, today);
+      if (p.buy_date || p.sell_date) problems[row.id] = p;
 
       formattedTrades.push({
         stock_symbol: row.stock_symbol.trim().toUpperCase(),
         buy_price: buyPrice,
-        buy_date: row.buy_date.trim() || priorDateStr,
+        buy_date: row.buy_date.trim(),
         sell_price: sellPrice,
-        sell_date: row.sell_date.trim() || todayStr,
+        sell_date: row.sell_date.trim(),
         quantity: qty,
         intended_holding_period: 'short',
       });
     }
 
-    await analyzeCustomTrades(formattedTrades);
+    setDateErrors(problems);
+    if (Object.keys(problems).length > 0) {
+      setFormError('Please fix the dates marked below.');
+      return;
+    }
+
+    const ok = await analyzeCustomTrades(formattedTrades);
+    if (ok) {
+      // Wait a frame so the result card has laid out before scrolling.
+      requestAnimationFrame(() => scrollToResult());
+    }
   };
 
   const handleRetry = () => {
@@ -152,16 +204,52 @@ export default function ImpulseScreen() {
   const errorCopy =
     activeTab === 'portfolio'
       ? "Couldn't load your sold trades. Please try again."
-      : "Couldn't analyze these trades. Please try again.";
+      : error || "Couldn't check these trades. Please try again.";
 
   const showFullAreaLoading = isLoading && activeTab === 'portfolio';
   const showError = !showFullAreaLoading && !!error;
+
+  const renderDateInput = (row: EditableTrade, field: DateField, label: string) => {
+    const problem = dateErrors[row.id]?.[field];
+    return (
+      <View style={[styles.inputGroup, { flex: 1 }]}>
+        <Text style={styles.inputLabel}>{label}</Text>
+        <TextInput
+          style={[styles.textInput, problem ? { borderColor: tokens.negative } : null]}
+          placeholder="2025-01-10"
+          placeholderTextColor={tokens.textTertiary}
+          value={row[field]}
+          onChangeText={(val) => updateTradeField(row.id, field, val)}
+          keyboardType="numbers-and-punctuation"
+          autoCorrect={false}
+          maxLength={10}
+          accessibilityLabel={problem ? `${label}. ${problem}` : `${label}, in the form 2025-01-10`}
+        />
+        {problem ? (
+          <Text maxFontSizeMultiplier={1.6} style={styles.fieldError} accessibilityLiveRegion="polite">{problem}</Text>
+        ) : null}
+      </View>
+    );
+  };
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Impulse Analyzer</Text>
-        <Text style={styles.headerSubtitle}>Identify avoidable losses from trading against market data</Text>
+        <Text style={styles.headerSubtitle}>{IMPULSE_SUBTITLE}</Text>
+        {/* Rule I3: the rule, said once, opened in place */}
+        <PressableScale
+          pressedStyle={{ opacity: 0.7 }}
+          style={styles.howRow}
+          onPress={() => setHowOpen((v) => !v)}
+          accessibilityRole="button"
+          accessibilityLabel={HOW_IT_WORKS_LABEL}
+          accessibilityState={{ expanded: howOpen }}
+        >
+          <Text maxFontSizeMultiplier={1.6} style={styles.howLabel}>{HOW_IT_WORKS_LABEL}</Text>
+          <IconSymbol name={howOpen ? 'chevron.down' : 'chevron.right'} size={16} color={tokens.accent} />
+        </PressableScale>
+        {howOpen ? <Text maxFontSizeMultiplier={1.6} style={styles.howText}>{HOW_IT_WORKS}</Text> : null}
       </View>
 
       {/* Mode Switcher */}
@@ -169,6 +257,8 @@ export default function ImpulseScreen() {
         <PressableScale pressedStyle={{ opacity: 0.85 }}
           style={[styles.segment, activeTab === 'custom' && styles.segmentSelected]}
           onPress={() => setActiveTab('custom')}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: activeTab === 'custom' }}
         >
           <Text style={[styles.segmentText, activeTab === 'custom' && styles.segmentTextSelected]}>
             Add Custom Trades
@@ -180,6 +270,8 @@ export default function ImpulseScreen() {
             setActiveTab('portfolio');
             fetchAnalyzerData();
           }}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: activeTab === 'portfolio' }}
         >
           <Text style={[styles.segmentText, activeTab === 'portfolio' && styles.segmentTextSelected]}>
             Portfolio Sold Trades
@@ -187,30 +279,31 @@ export default function ImpulseScreen() {
         </PressableScale>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={scrollRef} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         {/* Custom Trade Input Section */}
         {activeTab === 'custom' && (
           <View style={styles.formSection}>
             <View style={styles.formHeader}>
-              <Text style={styles.formSectionTitle}>Trade Inputs</Text>
-              <PressableScale pressedStyle={{ opacity: 0.85 }} style={styles.addBtn} onPress={addTradeRow}>
+              <Text style={styles.formSectionTitle}>Your trades</Text>
+              <PressableScale pressedStyle={{ opacity: 0.85 }} style={styles.addBtn} onPress={addTradeRow}
+                accessibilityRole="button" accessibilityLabel="Add a trade">
                 <IconSymbol name="plus.circle.fill" size={18} color={tokens.accent} />
                 <Text style={styles.addBtnText}>Add Trade</Text>
               </PressableScale>
             </View>
 
-            {formError && <Text style={styles.formError}>{formError}</Text>}
+            {formError && <Text style={styles.formError} accessibilityLiveRegion="polite">{formError}</Text>}
 
             {tradeRows.map((row, idx) => (
               <View key={row.id} style={styles.tradeInputCard}>
                 <View style={styles.rowHeader}>
-                  <Text style={styles.rowNumber}>Trade #{idx + 1}</Text>
+                  <Text style={styles.rowNumber}>Trade {idx + 1}</Text>
                   {tradeRows.length > 1 && (
                     <PressableScale pressedStyle={{ opacity: 0.85 }}
                       onPress={() => removeTradeRow(row.id)}
                       hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                       accessibilityRole="button"
-                      accessibilityLabel="Remove trade row"
+                      accessibilityLabel={`Remove trade ${idx + 1}`}
                     >
                       <IconSymbol name="trash" size={18} color={tokens.negative} />
                     </PressableScale>
@@ -228,6 +321,7 @@ export default function ImpulseScreen() {
                       value={row.stock_symbol}
                       onChangeText={(val) => updateTradeField(row.id, 'stock_symbol', val)}
                       autoCapitalize="characters"
+                      accessibilityLabel="Symbol"
                     />
                   </View>
                   <View style={[styles.inputGroup, { flex: 1 }]}>
@@ -239,14 +333,15 @@ export default function ImpulseScreen() {
                       value={row.quantity}
                       onChangeText={(val) => updateTradeField(row.id, 'quantity', val)}
                       keyboardType="numeric"
+                      accessibilityLabel="Quantity"
                     />
                   </View>
                 </View>
 
-                {/* Buy Price & Buy Date */}
+                {/* Purchase Price & Date */}
                 <View style={styles.inputRow}>
                   <View style={[styles.inputGroup, { flex: 1 }]}>
-                    <Text style={styles.inputLabel}>Buy Price (₹)</Text>
+                    <Text style={styles.inputLabel}>Purchase price (₹)</Text>
                     <TextInput
                       style={styles.textInput}
                       placeholder="240"
@@ -254,24 +349,16 @@ export default function ImpulseScreen() {
                       value={row.buy_price}
                       onChangeText={(val) => updateTradeField(row.id, 'buy_price', val)}
                       keyboardType="numeric"
+                      accessibilityLabel="Purchase price in rupees"
                     />
                   </View>
-                  <View style={[styles.inputGroup, { flex: 1 }]}>
-                    <Text style={styles.inputLabel}>Buy Date (YYYY-MM-DD)</Text>
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="2026-08-01"
-                      placeholderTextColor={tokens.textTertiary}
-                      value={row.buy_date}
-                      onChangeText={(val) => updateTradeField(row.id, 'buy_date', val)}
-                    />
-                  </View>
+                  {renderDateInput(row, 'buy_date', 'Purchase date')}
                 </View>
 
-                {/* Sell Price & Sell Date */}
+                {/* Sale Price & Date */}
                 <View style={styles.inputRow}>
                   <View style={[styles.inputGroup, { flex: 1 }]}>
-                    <Text style={styles.inputLabel}>Sell Price (₹)</Text>
+                    <Text style={styles.inputLabel}>Sale price (₹)</Text>
                     <TextInput
                       style={styles.textInput}
                       placeholder="210"
@@ -279,29 +366,22 @@ export default function ImpulseScreen() {
                       value={row.sell_price}
                       onChangeText={(val) => updateTradeField(row.id, 'sell_price', val)}
                       keyboardType="numeric"
+                      accessibilityLabel="Sale price in rupees"
                     />
                   </View>
-                  <View style={[styles.inputGroup, { flex: 1 }]}>
-                    <Text style={styles.inputLabel}>Sell Date (YYYY-MM-DD)</Text>
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="2026-08-10"
-                      placeholderTextColor={tokens.textTertiary}
-                      value={row.sell_date}
-                      onChangeText={(val) => updateTradeField(row.id, 'sell_date', val)}
-                    />
-                  </View>
+                  {renderDateInput(row, 'sell_date', 'Sale date')}
                 </View>
               </View>
             ))}
 
-            <PressableScale pressedStyle={{ opacity: 0.85 }} style={styles.scanBtn} onPress={handleScanImpulse} disabled={isLoading}>
+            <PressableScale pressedStyle={{ opacity: 0.85 }} style={styles.scanBtn} onPress={handleScanImpulse} disabled={isLoading}
+              accessibilityRole="button" accessibilityLabel={CHECK_BUTTON} accessibilityState={{ disabled: isLoading, busy: isLoading }}>
               {isLoading ? (
                 <ActivityIndicator color={tokens.onAccent} />
               ) : (
                 <>
                   <IconSymbol name="bolt.fill" size={18} color={tokens.onAccent} />
-                  <Text style={styles.scanBtnText}>Scan & Analyze Impulse</Text>
+                  <Text style={styles.scanBtnText}>{CHECK_BUTTON}</Text>
                 </>
               )}
             </PressableScale>
@@ -325,61 +405,76 @@ export default function ImpulseScreen() {
             ))}
           </View>
         ) : showError ? (
-          <PressableScale pressedStyle={{ opacity: 0.85 }} style={styles.errorBox} onPress={handleRetry} accessibilityRole="button">
+          <PressableScale pressedStyle={{ opacity: 0.85 }} style={styles.errorBox} onPress={handleRetry} accessibilityRole="button"
+            accessibilityLabel={`${errorCopy} Tap to retry`}>
             <Text style={styles.errorText}>{errorCopy}</Text>
             <Text style={styles.retryText}>Tap to retry</Text>
           </PressableScale>
         ) : (
-          <View style={styles.resultsSection}>
+          <View
+            style={styles.resultsSection}
+            onLayout={(e) => {
+              summaryY.current = e.nativeEvent.layout.y;
+              if (pendingScroll.current) scrollToResult();
+            }}
+          >
             <View style={[styles.summaryCard, totalCost > 0 ? styles.summaryCardNegative : styles.summaryCardNeutral]}>
               <Text style={[styles.summaryLabel, totalCost > 0 ? styles.summaryLabelNegative : styles.summaryLabelNeutral]}>
-                Total Avoidable Impulse Cost
+                {SUMMARY_LABEL}
               </Text>
               <Text style={[styles.summaryValue, totalCost > 0 ? styles.summaryValueNegative : styles.summaryValueNeutral]}>
                 {totalCost > 0 ? '-' : ''}{formatAmount(Math.abs(totalCost))}
               </Text>
               <Text style={styles.summaryCount}>
-                {plural(impulseTrades.length, 'trade', 'trades')} analyzed
+                {plural(impulseTrades.length, 'trade', 'trades')} checked
               </Text>
               <Text style={styles.summaryDesc}>
-                Difference between actual execution and data-backed technical score timing.
+                What the same money would have made on the score rule dates, minus what your dates made.
               </Text>
             </View>
 
             {impulseTrades.length === 0 ? (
               <View style={styles.emptyState}>
                 <IconSymbol name="checkmark.shield.fill" size={44} color={tokens.positive} />
-                <Text style={styles.emptyTitle}>No Impulse Losses Flagged</Text>
+                <Text style={styles.emptyTitle}>{EMPTY_RESULT}</Text>
                 <Text style={styles.emptyText}>
                   {activeTab === 'custom'
-                    ? 'Enter trade details above and tap "Scan & Analyze Impulse" to evaluate.'
-                    : 'Your recorded sold trades aligned well with technical scoring.'}
+                    ? `Enter your trades above and tap "${CHECK_BUTTON}".`
+                    : 'None of your sold trades has a timing cost by the score rule.'}
                 </Text>
               </View>
             ) : (
               <View style={styles.listContainer}>
-                <Text style={styles.listTitle}>Analyzed Trade Breakdown</Text>
+                <Text style={styles.listTitle}>Each trade</Text>
                 {impulseTrades.map((trade, i) => {
                   const comparisonAvailable = hasTimingComparison(trade);
+                  const zeroNote = trade.rupee_cost > 0 ? null : zeroCostSentence(trade.zero_cost_reason);
+                  const rename = renameNote(trade.input_symbol, trade.stock_symbol);
+                  const bucket = bucketLine(trade.bucket);
                   return (
                     <View key={trade.id || String(i)} style={styles.tradeCard}>
                       <View style={styles.cardHeader}>
-                        <View>
+                        <View style={{ flexShrink: 1 }}>
                           <Text style={styles.symbol}>{trade.stock_symbol}</Text>
                           <Text style={styles.qtyText}>{plural(trade.quantity, 'share', 'shares')}</Text>
                         </View>
-                        <View style={styles.costBadge}>
-                          <Text style={styles.costBadgeLabel}>Avoidable Cost</Text>
-                          <Text style={styles.rupeeCost}>
-                            {trade.rupee_cost > 0 ? '-' : ''}{formatAmount(Math.abs(trade.rupee_cost))}
-                          </Text>
-                        </View>
+                        {zeroNote ? null : (
+                          <View style={styles.costBadge}>
+                            <Text style={styles.costBadgeLabel}>{TRADE_COST_LABEL}</Text>
+                            <Text style={styles.rupeeCost}>
+                              {trade.rupee_cost > 0 ? '-' : ''}{formatAmount(Math.abs(trade.rupee_cost))}
+                            </Text>
+                          </View>
+                        )}
                       </View>
+                      {rename ? <Text style={styles.tradeNote}>{rename}</Text> : null}
+                      {bucket ? <Text style={styles.tradeNote}>{bucket}</Text> : null}
+                      {zeroNote ? <Text style={styles.zeroNote}>{zeroNote}</Text> : null}
 
                       {comparisonAvailable ? (
                         <View style={styles.comparisonRow}>
                           <View style={styles.side}>
-                            <Text style={styles.sideLabel}>Your Execution</Text>
+                            <Text style={styles.sideLabel}>{YOUR_DATES}</Text>
                             <Text style={styles.sideDate}>
                               {trade.actual.buy_date} → {trade.actual.sell_date}
                             </Text>
@@ -393,7 +488,7 @@ export default function ImpulseScreen() {
                           </View>
                           <View style={styles.divider} />
                           <View style={styles.side}>
-                            <Text style={[styles.sideLabel, { color: tokens.accent }]}>Data-Backed Timing</Text>
+                            <Text style={[styles.sideLabel, { color: tokens.accent }]}>{RULE_DATES}</Text>
                             <Text style={styles.sideDate}>
                               {trade.counterfactual.buy_date} → {trade.counterfactual.sell_date}
                             </Text>
@@ -408,10 +503,10 @@ export default function ImpulseScreen() {
                             </Text>
                           </View>
                         </View>
-                      ) : (
+                      ) : zeroNote ? null : (
                         <View style={styles.noComparisonBox}>
                           <Text style={styles.noComparisonText}>
-                            Timing comparison unavailable for this trade.
+                            No date comparison for this trade.
                           </Text>
                         </View>
                       )}
@@ -436,6 +531,12 @@ function createStyles(tokens: ThemeTokens, mode: 'dark' | 'light') {
     header: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 10 },
     headerTitle: { fontSize: 30, fontWeight: '700', color: tokens.textPrimary },
     headerSubtitle: { fontSize: 13, color: tokens.textSecondary, marginTop: 4 },
+    howRow: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, alignSelf: 'flex-start' },
+    howLabel: { color: tokens.accent, fontSize: 14, fontWeight: '600' },
+    howText: { color: tokens.textSecondary, fontSize: 14, lineHeight: 20, marginBottom: 4 },
+    fieldError: { color: tokens.negative, fontSize: 12, lineHeight: 16, marginTop: 4 },
+    tradeNote: { color: tokens.textSecondary, fontSize: 13, lineHeight: 18, marginTop: 4 },
+    zeroNote: { color: tokens.textSecondary, fontSize: 14, lineHeight: 20, marginTop: 8 },
     segmentedControl: {
       flexDirection: 'row',
       backgroundColor: tokens.elevatedSurface,

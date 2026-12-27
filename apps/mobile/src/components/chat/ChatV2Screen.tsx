@@ -5,7 +5,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useChatV2Store } from '../../store/chatV2Store';
 import { latestAssistantId } from '../../chat/store';
-import { useThemeStore, useThemeTokens } from '../../store/themeStore';
+import { useResolvedMode, useThemeTokens } from '../../store/themeStore';
 import { IconSymbol } from '../../../components/ui/IconSymbol';
 import { createChatStyles } from './chatStyles';
 import { isNearBottom, previousStart, shouldStick } from '../../chat/scroll';
@@ -19,13 +19,15 @@ import {
   COMPOSER_PLACEHOLDER, COUNTER_THRESHOLD, EMPTY_HELP, EMPTY_TITLE, FOOTER_DISCLAIMER, HEADER_SUBTITLE,
   HEADER_TITLE, MAX_MESSAGE_CHARS, SUGGESTIONS,
 } from '../../chat/copy';
+import { useAskPrefill } from '../../chat/useAskPrefill';
 
 export function ChatV2Screen() {
   const tokens = useThemeTokens();
-  const mode = useThemeStore((s) => s.mode);
+  const mode = useResolvedMode();
   const styles = useMemo(() => createChatStyles(tokens), [tokens]);
   const s = useChatV2Store();
   const [text, setText] = useState('');
+  useAskPrefill(text, setText);   // one-time `ask` route parameter fills the box, never sends (ask-ai-chatbot.md K2)
   const [threadsOpen, setThreadsOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const listRef = useRef<FlatList>(null);

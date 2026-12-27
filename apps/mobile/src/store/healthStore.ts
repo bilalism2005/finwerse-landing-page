@@ -50,6 +50,8 @@ interface HealthState {
   clearBottleneckReport: () => void;
 }
 
+let reportRequest = 0;
+
 export const useHealthStore = create<HealthState>((set) => ({
   healthData: null,
   loading: false,
@@ -76,14 +78,22 @@ export const useHealthStore = create<HealthState>((set) => ({
   },
 
   generateBottleneckReport: async (timeframe: HoldingPeriod) => {
-    set({ bottleneckLoading: true, bottleneckError: null });
+    // spec/ui.md "Health fixes" 2026-12-27: the right path is /portfolio/health/bottleneck-report (routers/health.py prefix
+    // "/portfolio/health"); the old "/portfolio/bottleneck-report" was a dead path. A reply for an older request (the
+    // timeframe changed, or the card was cleared) is dropped.
+    const id = ++reportRequest;
+    set({ bottleneckLoading: true, bottleneckError: null, bottleneckReport: null });
     try {
-      const { data } = await apiClient.post<{ report: string }>('/portfolio/bottleneck-report', { timeframe });
-      set({ bottleneckReport: data.report, bottleneckLoading: false });
-    } catch (err: any) {
-      set({ bottleneckError: err.message || "Failed to generate report", bottleneckLoading: false });
+      const { data } = await apiClient.post<{ report: string }>('/portfolio/health/bottleneck-report', { timeframe }, { timeout: 60_000 });
+      if (id !== reportRequest) return;
+      const report = typeof data?.report === 'string' ? data.report.trim() : '';
+      if (!report) set({ bottleneckError: "Couldn't make the report. Please try again.", bottleneckLoading: false });
+      else set({ bottleneckReport: report, bottleneckLoading: false });
+    } catch {
+      if (id !== reportRequest) return;
+      set({ bottleneckError: "Couldn't make the report. Please try again.", bottleneckLoading: false });
     }
   },
   
-  clearBottleneckReport: () => set({ bottleneckReport: null, bottleneckError: null })
+  clearBottleneckReport: () => { reportRequest++; set({ bottleneckReport: null, bottleneckError: null, bottleneckLoading: false }); }
 }));

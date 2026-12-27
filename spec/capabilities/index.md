@@ -17,7 +17,7 @@ A capability is a single, discrete action or behavior finwerse performs. Example
 | NSE Filings RAG (sub-component of Ask AI Chatbot) | [nse-filings-rag.md](nse-filings-rag.md) | Built |
 | Alerts | [alerts.md](alerts.md) | Built (1 known gap — see file) |
 | Impulse Analyzer | [impulse-analyzer.md](impulse-analyzer.md) | Built (1 known gap — see file) |
-| Sentiment Feed | [sentiment-feed.md](sentiment-feed.md) | Built |
+| Sentiment Feed | [sentiment-feed.md](sentiment-feed.md) | Built; sentiment re-scoring, tagging and freshness fix spec'd 2026-12-27, not built |
 | Daily Batch Data Refresh (IndianAPI quota governance; supports all scoring capabilities) | [daily-batch-data-refresh.md](daily-batch-data-refresh.md) | Spec'd 2026-11-28, not yet built |
 | Batch Performance (Part 2 of the daily batch: timing, rate limiter, technical tail mode, concurrency, split cron) | [batch-performance.md](batch-performance.md) | Spec'd 2026-11-28, not yet built |
 | Stock Search (instant, typo-tolerant, name-aware; mobile on-device index) | [stock-search.md](stock-search.md) | Built, verified, pending deploy + first name sync (2026-11-28) |
@@ -25,6 +25,7 @@ A capability is a single, discrete action or behavior finwerse performs. Example
 | Data Foundations for the Probability Models (Phase 1: Nifty 50 history, daily history of all four scores, listing events, training-universe and cost rules) | [data-foundations-for-models.md](data-foundations-for-models.md) | Spec'd 2026-12-20, approved to build by the owner, not built (`apps/api` only, one manual DDL migration) |
 | Probability Scores and Strategy Library (programme: profit and beat-Nifty-50 scores, walk-forward framework, locked final exam, pass marks, phases 2-4) | [probability-scores.md](probability-scores.md) | Spec'd 2026-12-20, not built; Phase 1 is the file above; open decisions O1-O6 in the file |
 | Strict Login Token Verification (security hardening of `apps/api` auth; prerequisite for a login-required chatbot) | [login-verification.md](login-verification.md) | Spec'd 2026-12-19, not built (staged rollout via temporary `AUTH_MODE=shadow` on staging; open decisions in the file) |
+| Account Deletion (in-app "Delete my account", `DELETE /account`, public deletion page for the app stores) | [account-deletion.md](account-deletion.md) | Spec'd 2026-12-27, not built (owner actions: support email, public page location, `SUPABASE_SERVICE_ROLE_KEY`) |
 | Chart Analyzer | [chart-analyzer.md](chart-analyzer.md) | Not built — placeholder only |
 
 See `spec/roadmap.md` → Build Status for the full picture including drift found during this migration (2026-08-23).

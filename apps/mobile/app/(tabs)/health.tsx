@@ -9,17 +9,14 @@ import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useHealthStore, StockHealthInfo, SectorInfo } from '@/src/store/healthStore';
 import { HoldingPeriod } from '@/src/store/portfolioStore';
-import { useChatStore } from '@/src/store/chatStore';
-import { useThemeStore, useThemeTokens } from '@/src/store/themeStore';
+import { usePortfolioStore } from '@/src/store/portfolioStore';
+import { AddHoldingModal } from '@/components/portfolio/AddHoldingModal';
+import { PERIOD_NAME, PERIOD_RANGE, periodSegments, periodWithRange } from '@/src/home/homeCopy';
+import { healthQuestion } from '@/src/chat/prefill';
+import { useResolvedMode, useThemeTokens } from '@/src/store/themeStore';
 import type { ThemeTokens } from '@/src/theme/tokens';
 import { getBand, getBandColor, getBadgeBackground, getBadgeBorder, badgeInset, Band } from '@/src/theme/score-band';
 import { IconSymbol } from '@/components/ui/IconSymbol';
-
-const HORIZON_LABELS: Record<HoldingPeriod, string> = {
-  short: 'Short',
-  medium: 'Medium',
-  long: 'Long',
-};
 
 // -100..100 -> 0-100% normalization, same formula as Home's signal-strength bar
 // and Stock Detail's pillar bars (spec/ui.md).
@@ -95,11 +92,15 @@ function GaugeFill({ fraction, color }: { fraction: number; color: string }) {
 
 export default function HealthScreen() {
   const router = useRouter();
-  const { sendMessage } = useChatStore();
-  const { healthData, fetchHealth, error, clearBottleneckReport } = useHealthStore();
+  const {
+    healthData, fetchHealth, error, clearBottleneckReport, generateBottleneckReport,
+    bottleneckReport, bottleneckLoading, bottleneckError,
+  } = useHealthStore();
+  const addHolding = usePortfolioStore((s) => s.addHolding);
+  const [addOpen, setAddOpen] = useState(false);
   const [timeframe, setTimeframe] = useState<HoldingPeriod>('medium');
   const tokens = useThemeTokens();
-  const mode = useThemeStore((s) => s.mode);
+  const mode = useResolvedMode();
   const styles = useMemo(() => createStyles(tokens), [tokens]);
   const BAND_COLOR: Record<Band, string> = {
     green: getBandColor(tokens, 'green'),
@@ -109,16 +110,22 @@ export default function HealthScreen() {
 
   useEffect(() => {
     fetchHealth(timeframe);
-    clearBottleneckReport();
+    clearBottleneckReport();   // the report was for the old period
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeframe]);
 
-  const handleBottleneckNav = (prompt: string) => {
-    router.push('/(tabs)/chat');
-    // small delay to let the tab transition before streaming message
-    setTimeout(() => {
-      sendMessage(prompt);
-    }, 300);
+  // H1: add a stock from the empty state without leaving Health; reload the health data after a successful add.
+  // AddHoldingModal closes itself only on success (it shows its own error otherwise).
+  const submitHolding = async (data: Parameters<typeof addHolding>[0]) => {
+    await addHolding(data);
+    const err = usePortfolioStore.getState().error;
+    if (err) throw new Error(err);
+    await fetchHealth(timeframe);
+  };
+
+  // H4: "Ask AI about this" fills the question in Ask AI, never sends it (ask-ai-chatbot.md K2).
+  const askAboutReport = () => {
+    router.navigate({ pathname: '/(tabs)/chat', params: { ask: healthQuestion(periodWithRange(timeframe)) } });
   };
 
   const renderHorizontalBar = (sectors: SectorInfo[]) => (
@@ -159,13 +166,20 @@ export default function HealthScreen() {
   );
 
   const timeframeControl = (
-    <SegmentedControl
-      options={(Object.keys(HORIZON_LABELS) as HoldingPeriod[]).map((v) => ({ value: v, label: HORIZON_LABELS[v] }))}
-      value={timeframe}
-      onChange={setTimeframe}
-      tokens={tokens}
-      style={styles.segmentedControl}
-    />
+    <>
+      <SegmentedControl
+        options={periodSegments()}
+        value={timeframe}
+        onChange={setTimeframe}
+        tokens={tokens}
+        style={styles.segmentedControl}
+      />
+      {/* H3: the one period used for every holding, said out loud */}
+      <Text style={styles.periodNote} maxFontSizeMultiplier={1.6}>
+        Scores here use {PERIOD_NAME[timeframe]} ({PERIOD_RANGE[timeframe]}) for every holding. Your own holding periods are
+        not used.
+      </Text>
+    </>
   );
 
   // Loading (initial fetch, nothing cached yet), and the momentary state before the first
@@ -230,11 +244,20 @@ export default function HealthScreen() {
           <IconSymbol name="chart.line.uptrend.xyaxis" size={32} color={tokens.textTertiary} />
           <Text style={styles.emptyStateTitle}>You haven't added any holdings yet</Text>
           <Text style={styles.emptyStateSubtitle}>
-            Add your stocks on the Portfolio tab to unlock your health score, diversification, and the AI Bottleneck
-            Report.
+            Add a stock to see how strong your portfolio is and how spread out it is.
           </Text>
+          <Pressable
+            onPress={() => setAddOpen(true)}
+            style={({ pressed }) => [styles.addFirstBtn, pressed && styles.bottleneckBtnPressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Add your first stock"
+          >
+            <IconSymbol name="plus" size={18} color={tokens.onAccent} />
+            <Text style={styles.bottleneckBtnText} maxFontSizeMultiplier={1.6}>Add your first stock</Text>
+          </Pressable>
         </View>
       </ScrollView>
+      <AddHoldingModal visible={addOpen} onClose={() => setAddOpen(false)} tokens={tokens} onSubmit={submitHolding} />
       </SafeAreaView>
     );
   }
@@ -333,19 +356,60 @@ export default function HealthScreen() {
         <Text style={styles.sentence}>{healthData.sector_summary_sentence}</Text>
       </View>
 
-      {/* AI Bottleneck Report — restyle only, interaction logic unchanged */}
+      {/* "What's holding your portfolio back" (H2, H4): the report is shown here, nothing is sent to Ask AI */}
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>What's holding it back</Text>
         <Pressable
-          style={({ pressed }) => [styles.bottleneckBtn, pressed && styles.bottleneckBtnPressed]}
-          onPress={() => {
-            const prompt = `Analyze my portfolio health data and identify the top bottlenecks holding back my overall score for the ${timeframe} timeframe. What should I do to improve diversification, safety, and technical scores?`;
-            handleBottleneckNav(prompt);
-          }}
+          style={({ pressed }) => [styles.bottleneckBtn, pressed && styles.bottleneckBtnPressed, bottleneckLoading && { opacity: 0.6 }]}
+          onPress={() => { void generateBottleneckReport(timeframe); }}
+          disabled={bottleneckLoading}
+          accessibilityRole="button"
+          accessibilityLabel="What's holding your portfolio back"
+          accessibilityState={{ disabled: bottleneckLoading, busy: bottleneckLoading }}
         >
           <IconSymbol name="sparkles" size={20} color={tokens.onAccent} />
-          <Text style={styles.bottleneckBtnText}>See what's holding your portfolio back</Text>
+          <Text style={styles.bottleneckBtnText} maxFontSizeMultiplier={1.6}>What's holding your portfolio back</Text>
         </Pressable>
+
+        {bottleneckLoading || bottleneckReport || bottleneckError ? (
+          <View style={styles.reportCard}>
+            <Text style={styles.reportTitle} accessibilityRole="header" maxFontSizeMultiplier={1.6}>
+              What's holding your portfolio back · {periodWithRange(timeframe)}
+            </Text>
+            {bottleneckLoading ? (
+              <Text style={styles.reportMuted} accessibilityLiveRegion="polite" maxFontSizeMultiplier={1.6}>Reading your portfolio…</Text>
+            ) : bottleneckError ? (
+              <View accessibilityLiveRegion="polite">
+                <Text style={styles.errorText} maxFontSizeMultiplier={1.6}>{bottleneckError}</Text>
+                <Pressable
+                  onPress={() => { void generateBottleneckReport(timeframe); }}
+                  style={styles.textLink}
+                  accessibilityRole="button"
+                  accessibilityLabel="Try again"
+                  hitSlop={8}
+                >
+                  <Text style={styles.retryText} maxFontSizeMultiplier={1.6}>Try again</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <>
+                <Text style={styles.reportText} maxFontSizeMultiplier={1.6}>{bottleneckReport}</Text>
+                <Text style={styles.reportFooter} maxFontSizeMultiplier={1.6}>
+                  Not advice. This describes your scores; it does not tell you what to do.
+                </Text>
+                <Pressable
+                  onPress={askAboutReport}
+                  style={styles.textLink}
+                  accessibilityRole="link"
+                  accessibilityLabel="Ask AI about this"
+                  accessibilityHint="Opens Ask AI with a question about your portfolio filled in"
+                  hitSlop={8}
+                >
+                  <Text style={styles.linkText} maxFontSizeMultiplier={1.6}>Ask AI about this</Text>
+                </Pressable>
+              </>
+            )}
+          </View>
+        ) : null}
       </View>
 
       {/* Holdings Impact */}
@@ -389,6 +453,12 @@ function createStyles(tokens: ThemeTokens) {
       backgroundColor: tokens.elevatedSurface,
       borderRadius: 12,
       padding: 4,
+      marginBottom: 8,
+    },
+    periodNote: {
+      fontSize: 13,
+      lineHeight: 18,
+      color: tokens.textSecondary,
       marginBottom: 24,
     },
     segment: {
@@ -644,6 +714,55 @@ function createStyles(tokens: ThemeTokens) {
       color: tokens.onAccent,
       fontWeight: '700',
       fontSize: 15,
+    },
+    addFirstBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      minHeight: 44,
+      backgroundColor: tokens.accent,
+      paddingVertical: 12,
+      paddingHorizontal: 20,
+      borderRadius: 12,
+      marginTop: 8,
+    },
+    reportCard: {
+      backgroundColor: tokens.elevatedSurface,
+      borderRadius: 16,
+      padding: 16,
+      marginTop: 12,
+      gap: 10,
+    },
+    reportTitle: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: tokens.textPrimary,
+    },
+    reportMuted: {
+      fontSize: 15,
+      color: tokens.textSecondary,
+    },
+    reportText: {
+      fontSize: 15,
+      lineHeight: 22,
+      color: tokens.textPrimary,
+    },
+    reportFooter: {
+      fontSize: 13,
+      lineHeight: 18,
+      color: tokens.textTertiary,
+    },
+    textLink: {
+      minHeight: 44,
+      justifyContent: 'center',
+      alignSelf: 'flex-start',
+    },
+    linkText: {
+      color: tokens.accent,
+      fontSize: 15,
+      fontWeight: '600',
+      textDecorationLine: 'underline',
     },
 
     holdingsCard: {

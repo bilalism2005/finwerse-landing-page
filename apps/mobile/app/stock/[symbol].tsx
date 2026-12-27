@@ -12,9 +12,11 @@ import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { AnimatedBar } from '../../components/ui/AnimatedBar';
 import { ProbabilityCard } from '../../components/stock/ProbabilityCard';
 import { IconSymbol } from '../../components/ui/IconSymbol';
-import { useThemeStore, useThemeTokens } from '../../src/store/themeStore';
+import { useResolvedMode, useThemeTokens } from '../../src/store/themeStore';
 import type { ThemeTokens } from '../../src/theme/tokens';
 import { getBand, getBandColor, getBadgeBackground, getBadgeBorder, badgeInset, Band } from '../../src/theme/score-band';
+import { PERIOD_RANGE } from '../../src/home/homeCopy';
+import { stockQuestion } from '../../src/chat/prefill';
 
 type PillarKey = 'technical' | 'safety' | 'sentiment';
 
@@ -52,7 +54,7 @@ function progressBarWidthPercent(score: number): number {
 
 export default function StockDetailScreen() {
   const tokens = useThemeTokens();
-  const mode = useThemeStore((s) => s.mode);
+  const mode = useResolvedMode();
   const styles = useMemo(() => createStyles(tokens), [tokens]);
   const { symbol } = useLocalSearchParams<{ symbol: string }>();
   const router = useRouter();
@@ -207,6 +209,20 @@ export default function StockDetailScreen() {
           </View>
         </Animated.View>
       )}
+      {/* "Ask AI about this" (spec/ui.md Stock Detail, 2026-12-27): fills the question in Ask AI, never sends it.
+          Shown also when the score failed to load; hidden during the first load. */}
+      {!loading && upper ? (
+        <Pressable
+          onPress={() => router.navigate({ pathname: '/(tabs)/chat', params: { ask: stockQuestion(upper, PERIOD_RANGE[timeframe]) } })}
+          style={({ pressed }) => [styles.askButton, pressed && { opacity: 0.7 }]}
+          accessibilityRole="button"
+          accessibilityLabel="Ask AI about this"
+          accessibilityHint="Opens Ask AI with a question about this stock"
+        >
+          <IconSymbol name="bubble.left.and.bubble.right.fill" size={18} color={tokens.textPrimary} />
+          <Text style={styles.askButtonText} maxFontSizeMultiplier={1.6}>Ask AI about this</Text>
+        </Pressable>
+      ) : null}
       </View>
     </ScrollView>
     </SafeAreaView>
@@ -226,6 +242,23 @@ function createStyles(tokens: ThemeTokens) {
     content: {
       padding: 20,
       paddingBottom: 40,
+    },
+    askButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      minHeight: 44,
+      borderRadius: 12,
+      backgroundColor: tokens.secondarySurface,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      marginTop: 12,
+    },
+    askButtonText: {
+      color: tokens.textPrimary,
+      fontSize: 15,
+      fontWeight: '600',
     },
     headerTopRow: {
       flexDirection: 'row',

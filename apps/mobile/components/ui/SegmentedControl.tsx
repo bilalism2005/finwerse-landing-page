@@ -11,7 +11,14 @@ import { hapticSelection } from '../../src/haptics';
 export const EASE_IN_OUT = Easing.bezier(0.77, 0, 0.175, 1);
 const PAD = 4;
 
-export interface SegmentOption<V extends string> { value: V; label: string }
+export interface SegmentOption<V extends string> {
+  value: V;
+  label: string;
+  /** Optional second line (e.g. "7-30 days", spec/ui.md 2026-12-27). Both lines cap text scaling at 1.3 then. */
+  sublabel?: string;
+  /** Spoken label when it differs from `label` (e.g. "Short, 7 to 30 days"). */
+  accessibilityLabel?: string;
+}
 
 export function SegmentedControl<V extends string>({
   options, value, onChange, tokens, style, compact,
@@ -61,18 +68,27 @@ export function SegmentedControl<V extends string>({
             onPress={() => { if (!selected) { hapticSelection(); onChange(o.value); } }}
             accessibilityRole="tab"
             accessibilityState={{ selected }}
-            accessibilityLabel={o.label}
-            style={({ pressed }) => [styles.segment, compact && styles.compact, pressed && !selected && styles.pressed,
+            accessibilityLabel={o.accessibilityLabel ?? o.label}
+            style={({ pressed }) => [styles.segment, compact && styles.compact, o.sublabel && styles.twoLine, pressed && !selected && styles.pressed,
               // until the pill is placed: colour the selected segment itself
               !placed && selected && { backgroundColor: tokens.accent }]}
           >
             <Text
               style={[styles.text, { color: selected ? tokens.onAccent : tokens.textSecondary }]}
-              maxFontSizeMultiplier={1.6}
+              maxFontSizeMultiplier={o.sublabel ? 1.3 : 1.6}
               numberOfLines={1}
             >
               {o.label}
             </Text>
+            {o.sublabel ? (
+              <Text
+                style={[styles.sub, { color: selected ? tokens.onAccent : tokens.textSecondary }]}
+                maxFontSizeMultiplier={1.3}
+                numberOfLines={1}
+              >
+                {o.sublabel}
+              </Text>
+            ) : null}
           </Pressable>
         );
       })}
@@ -85,6 +101,8 @@ const styles = StyleSheet.create({
   pill: { position: 'absolute', borderRadius: 10 },
   segment: { flex: 1, minHeight: 44, paddingVertical: 14, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
   compact: { minHeight: 40, paddingVertical: 10 },
+  twoLine: { paddingVertical: 8 },
   pressed: { opacity: 0.6 },
   text: { fontSize: 13, fontWeight: '600' },
+  sub: { fontSize: 12, fontWeight: '400', marginTop: 2 },
 });
