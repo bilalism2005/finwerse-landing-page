@@ -1,7 +1,7 @@
 # Capability: Stock Analytics Dashboard
 
 ## What It Does
-Lets a user search or browse any tracked NSE stock and see its four precomputed scores (Overall/Technical/Safety/Sentiment) across three holding-period timeframes, with a top-10 ranked view per score type/timeframe/market-cap category.
+Lets a user search or browse any tracked NSE stock and see its four precomputed scores (Overall/Technical/Safety/Sentiment) across three holding-period timeframes, with a top-10 ranked view per score type/timeframe/market-cap category. (Changed 2027-01-02: the mobile Home top 10 is picked by the probability rank and the mobile stock page hides the Technical, Safety and Overall scores for now; see "Stock page without the old scores; Home top 10 by rank" below.)
 
 ## Inputs
 | Input | Type | Source | Required |
@@ -51,6 +51,16 @@ Screen details and exact copy: `spec/ui.md` -> "Screen: Home" (2026-12-27 block)
 - [ ] The tip names Strong 66 or more, Okayish 40 to 65, Weak under 40, matching `getBand`; each row's status word is Strong / Okayish / Weak from the same helper.
 - [ ] Short / Medium / Long on Home show "7-30 days", "1-4 months", "4-12 months".
 - [ ] On Stock Detail, "Ask AI about this" opens the chat tab with "Why does <SYMBOL> have this score for <range>?" in the message box and nothing sent.
+
+## Stock page without the old scores; Home top 10 by rank (owner 2027-01-02; spec'd, building on staging 2027-01-02; `apps/api` + `apps/mobile`)
+The rules are `spec/capabilities/probability-scores.md` rule 73 (not restated here); endpoint `spec/api.md` -> `GET /stocks/top-ranked`; screens `spec/ui.md` -> "Screen: Home" and "Screen: Stock Detail" (2027-01-02 blocks). What it changes in this capability:
+- **Outputs:** the Home ranked list is no longer "symbol, score, sector" ordered by the Overall score; it is the 10 best-ranked stocks of the period by the probability rank, shown by their rise level (name, ticker, price, "▲ ₹level (+X%)"), with no score. The stock page's "full score breakdown" output is reduced, on the mobile stock page only, to the scores card and the News mood row.
+- **Inputs:** `score_type` is no longer chosen by Home (the new endpoint has only `timeframe`).
+- **External calls:** the Home list reads `stock_probability_daily`, `stock_candles` and `symbol_mapping` (read only) instead of `stock_scores`.
+- **Unchanged:** `GET /stocks/top`, `GET /stocks/search` and `GET /stocks/{symbol}/score` keep every field (legacy Home for older app versions, search's score map, Ask AI); the batch computes all four scores as before; search rows on Home still show the Overall score.
+- **Temporary (tracked gap in `spec/roadmap.md`):** the Technical, Safety and Overall scores are off the stock page until the technical score redesign (`research/technical-score-redesign.md`) is specified; Portfolio Health, the Impulse Analyzer, alerts and Ask AI keep using them as today.
+- **Help (rule 73h):** a "?" after the heading "Top 10 stocks by rank" opens "How this list works", a five-sentence plain-words explanation whose stock count comes from the response's `rank_total` (rounded down to 100 in the app; no number when it is missing).
+- The rule above "No live price / day-change shown on dashboard" still holds: the tile's price is the stored close on the score date, not a live price.
 
 ## Known Gaps / Future Work (mobile Stock Detail redesign, 2026-08-25; stub sections removed 2026-08-26)
 

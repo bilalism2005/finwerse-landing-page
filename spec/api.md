@@ -31,6 +31,45 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 **Response:** `[{"symbol": str, "score": float, "sector": str}]`
 **Error cases:** `400` invalid score_type/timeframe combination.
 **Notes:** excludes `"Not Available"` rows when `score_type=sentiment`. For `timeframe=short`, a stock whose short sentiment is the stored medium-value fallback is included like any other (`spec/capabilities/daily-batch-data-refresh.md` rule 12).
+**Legacy for the Home list (2027-01-02, `probability-scores.md` rule 73):** unchanged in every way and kept working for app versions that still call it for Home; the new Home list reads `GET /stocks/top-ranked` below. Search's score map (`limit=5000`, no `liquid`) keeps using it.
+
+### `GET /stocks/top-ranked` (no auth; owner 2027-01-02, `probability-scores.md` rule 73; spec'd, building on staging 2027-01-02)
+**Purpose:** the Home top 10 for one period: the 10 best-ranked stocks of the latest probability run, in rise-level order. Picking and ordering rules: `probability-scores.md` rule 73b-c (not restated here).
+**Query params:** `timeframe` (`short`\|`medium`\|`long`, required). Validated like `GET /stocks/top` (`Query(..., regex="^(short|medium|long)$")`), so a missing or bad value gets FastAPI's `422`. No `limit`, no filter parameters.
+**One timeframe per call, why:** Home already loads, caches and warms each period separately (`index.tsx` loads the shown period first, then the other two quietly), and `GET /stocks/top` is per timeframe too, so the app's list code, its per-period cache and the "never show another period's rows" rule stay as they are; each answer is small and is cached on the server per timeframe.
+**Response `200`:**
+```json
+{
+  "timeframe": "medium",
+  "horizon_days": 30,
+  "score_date": "2027-01-01",
+  "mv_conf": 60,
+  "rank_total": 1857,
+  "items": [
+    {"symbol": "ABC", "name": "Abc Limited", "score_rank": 4, "base_close": 1234.55, "up_pct": 4.2, "up_price": 1286.40, "mv_conf": 60}
+  ]
+}
+```
+| Field | Type | Meaning |
+|---|---|---|
+| `timeframe` | string | echo of the request |
+| `horizon_days` | integer \| null | the rows' `horizon_days` (10 / 30 / 126); null when there are no rows |
+| `score_date` | ISO date \| null | the latest `score_date` of that timeframe's rows; null when there are no rows |
+| `mv_conf` | integer \| null | the `mv_conf` every item shares; null when items differ or there are no items (rule 73e) |
+| `rank_total` | integer \| null | added 2027-01-02 (rule 73h, additive): `MAX(stock_probability_daily.rank_total)` over that timeframe's rows on `score_date` (every row of one run stores the same count; MAX only makes the value deterministic). Not reduced by the limited-history or liquidity filters (it is how many stocks were ranked that day). Null when the timeframe has no rows or every row's `rank_total` is null. Returned as stored, not rounded: the app rounds it for the "How this list works" text (`spec/ui.md` -> Home) |
+| `items` | array, 0 to 10, in display order | already ordered (rule 73c); the app does not re-sort |
+| `items[].symbol` | string | ticker |
+| `items[].name` | string \| null | `symbol_mapping.company_name` (null before the name sync; the app then shows the ticker only) |
+| `items[].score_rank` | integer | the stored rank; **exposed for ordering checks and tests only; the tile must not show it** |
+| `items[].base_close` | number \| null | rule 72b: the stored daily close on `score_date`, 2 decimals; null with no candle that day |
+| `items[].up_pct` | number \| null | the stored `mv_up_pct` (non-negative, one decimal) |
+| `items[].up_price` | number \| null | `probability_levels.levels(base_close, mv_up_pct, mv_dn_pct)[0]` (rule 72c, the same function as `GET /stocks/{symbol}/probability`); null when `base_close` or `up_pct` is null |
+| `items[].mv_conf` | integer \| null | the row's stored `mv_conf` |
+No fall level, came-true number, score or confidence field is returned (the tile shows none).
+**Empty:** no rows for the timeframe, or none left after the filters, gives `200` with `items: []` (and `score_date`, `horizon_days`, `mv_conf`, `rank_total` null when there are no rows at all; with rows but none passing the filters, `score_date`, `horizon_days` and `rank_total` are still filled and `mv_conf` is null); never `404`.
+**Reads:** one SQL statement per uncached request (no N+1): the latest `score_date` of the timeframe as a sub-query; `MAX(rank_total)` over that date's rows of the timeframe, as a scalar sub-query on the same latest-date sub-query, in the same statement; the candidate rows of that date and timeframe with `limited_history = false`, best `score_rank` first; the liquidity check on those candidates in the same statement (the rule of `services/liquidity.py`: median close x volume over the last `LIQUIDITY_DAYS` daily candles at or above `LIQUIDITY_FLOOR_RS`, at least 20 candles), over a bounded candidate set (the 50 best-ranked; if fewer than 10 of those pass, fewer than 10 items are returned); the base close (`probability_levels.base_close_column`) and `symbol_mapping.company_name` joined in. Batch-owned tables only; writes nothing. Request-time work: the rule 72c level arithmetic and that liquidity filter, nothing else.
+**Caching:** the answer is kept in server memory for 10 minutes per timeframe (an empty answer for 1 minute), like `GET /stocks/{symbol}/probability`. Weak `ETag` and `Cache-Control: private, no-cache` from the shared middleware (the path starts with `/stocks/`, see "ETag on read endpoints" below); a matching `If-None-Match` gets an empty `304`.
+**Route order note:** a one-segment path; it does not collide with the `/{symbol}/…` routes.
 
 ### `GET /stocks/search`
 **Purpose:** Server-side search — the web path and the mobile app's degraded fallback. **Not** the primary mobile path since 2026-11-28 (mobile matches on-device against `GET /stocks/search-index`; `spec/capabilities/stock-search.md`).
@@ -53,6 +92,7 @@ Supabase JWT via `Authorization: Bearer <token>` header (`apps/api/auth.py`):
 - `sentiment_available` (added 2026-11-28, additive): `true` iff the requested timeframe's `sentiment` value is not `"Not Available"` (e.g. tier-3 stocks, which get no news checks, or no articles in the window).
 - **Short-timeframe fallback (decided 2026-11-28):** for `timeframe=short`, `sentiment` may be the batch's medium (15-day-window) value when no article fell in the last 3 days (`spec/capabilities/daily-batch-data-refresh.md` rule 12); `sentiment_available` is then `true`. **No `sentiment_short_is_fallback` field is exposed.** Knowing it would need a new nullable `stock_scores` column set by the batch (it cannot be derived at request time without re-reading `stock_news` and recomputing, which is forbidden), and there is no user-facing need: the UI shows only a plain-language label for the sentiment pillar (`spec/ui.md`), never article age, and the stored value is a legitimate score on the same -100..100 scale. Additive-only, so it can be added later with a DDL + one field if a real need appears (open question in the spec change summary).
 - Both are plain reads of stored values; no request-time computation. All pre-existing fields are unchanged — no breaking change, `apps/mobile` needs no change.
+- **2027-01-02 (`probability-scores.md` rule 73a):** unchanged; still returns `overall`, `technical` and `safety`. The mobile stock page now shows only `sentiment` from it (the other scores are hidden there for now); Ask AI and older app versions still use every field.
 **Error cases:** `404` if symbol not found.
 
 ### `POST /portfolio/holdings` (auth required)
@@ -351,7 +391,7 @@ Design: `spec/agent.md` section 15; behaviour: `spec/capabilities/ask-ai-chatbot
 | `CHAT_TEXT_RETENTION_MONTHS`, `CHAT_ACTION_RETENTION_MONTHS`, `CHAT_CHECKPOINT_RETENTION_DAYS`, `CHAT_QUEUE_PRUNE_DAYS` | settings | retention periods (`ask-ai-query-log.md` Q1); the cleanup jobs are not yet wired into the daily job |
 | `CHAT_TRUSTED_PROXY_HOPS` | setting | how many proxy hops are trusted when reading the client address for the per-IP limit |
 
-**ETag on read endpoints (2026-12-22):** GET `/stocks/top`, `/stocks/search`, `/portfolio/health`, `/portfolio/holdings`, `/alerts`, `/sentiment-feed/*`, `/analyzer/impulse` carry a weak `ETag` (hash of the JSON body) and `Cache-Control: private, no-cache`; a matching `If-None-Match` gets an empty `304`. `/chat/*` and `/stocks/search-index` (own ETag) are untouched (`services/etag.py`, `verify_etag.py`).
+**ETag on read endpoints (2026-12-22):** GET `/stocks/top`, `/stocks/top-ranked` (2027-01-02, by the same `/stocks/` prefix), `/stocks/search`, `/portfolio/health`, `/portfolio/holdings`, `/alerts`, `/sentiment-feed/*`, `/analyzer/impulse` carry a weak `ETag` (hash of the JSON body) and `Cache-Control: private, no-cache`; a matching `If-None-Match` gets an empty `304`. `/chat/*` and `/stocks/search-index` (own ETag) are untouched (`services/etag.py`, `verify_etag.py`).
 
 **GET /stocks/{symbol}/probability (2026-12-22, probability-scores.md rule 62):** no login (like `/stocks/{symbol}/score`). The latest `stock_probability_daily` rows for the stock: `{symbol, score_date, timeframes: [{timeframe, horizon_days, model_score, score_fifth, beats_most, nifty_fifth, beat_nifty, beat_nifty_avg, went_up, went_up_big, fell_big, usual_move_pct, usual_loss_pct, confidence, shadow, limited_history, model_version, score_rank, rank_total, score_group, nifty_group, beats_most_avg, went_up_avg, went_up_big_avg, usual_loss_avg_pct, groups_version}]}` (the last nine added 2026-12-22, rule 65; `fell_big` is null from then on); rule 69 adds `up_model, down_model, dir_shown, dir_n, dir_came_true, dir_cases, dir_lowest_year, dir_highest_year`; rule 70 adds `touch_pct, tup_n, tup_came_true, tup_lowest_year, tup_highest_year, tdn_n, tdn_came_true, tdn_lowest_year, tdn_highest_year`; rule 71 adds `mv_conf, mv_up_pct, mv_up_came_true, mv_up_lowest_year, mv_up_highest_year, mv_dn_pct, mv_dn_came_true, mv_dn_lowest_year, mv_dn_highest_year` in Short, Medium, Long order; `beat_nifty` and `went_up` are null at Long (corrected 2027-01-02: the move fields `mv_*` are filled at Long too; the live table had them for 1,857 stocks in every timeframe on 2027-01-01). **Rule 72 (owner 2027-01-02, additive, no DDL; built on staging 2027-01-02, 3dfbf8f):** the top level adds `base_close` (number, the stored daily close in `stock_candles`, timeframe `D`, on `score_date`) and `base_date` (= `score_date`); each timeframe adds `mv_up_price = tick(base_close × (1 + mv_up_pct / 100))` and `mv_dn_price = tick(base_close × (1 − mv_dn_pct / 100))`, where `mv_up_pct` and `mv_dn_pct` are both non-negative sizes and `tick` rounds half up to the nearest 0.05 in decimal arithmetic (2 decimals). All four are null when there is no candle on `score_date` (both prices also null when the row's `mv_*_pct` is null). Computed by one shared function that the chat's `probability` tool also uses (`probability-scores.md` rule 72c); read in the same query as the rows. 404 when the stock has no rows yet. A plain read; ETag as above. One query (the latest date as a sub-query); the answer is kept in server memory for 10 minutes per stock (a 404 for 1 minute), since the rows change once a day (owner 2026-12-24: the card loaded slower than the scores).
 
