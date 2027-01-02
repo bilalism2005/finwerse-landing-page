@@ -610,3 +610,54 @@ test('↑ jump: goes to the start of the message above the top of the screen, th
   assert.equal(previousStart(starts, 3), 0);        // near the top: the top
   assert.equal(previousStart([], 500), 0);
 });
+
+test('scores card and ranked list: both move sides, rise first, older one-side shapes left to the old drawing (rule 72, 10u/10v)', async () => {
+  const { cardMoveLines, rankedMoveLines, rankedMoveText, moveRowLabel } = await import('./blocks.ts');
+  // New grid tile: both lines, with levels and each side's own came-true count.
+  const tile = {
+    period: 'short', dir: null, move_text: null, came_true: null, rank: 226, total: 2014,
+    up: { level_text: '\u20b91,286.40', move_text: '+4.2%', came_true: 58, line: '\u25b2 Rose to \u20b91,286.40 (+4.2%) \u00b7 right 58 of 100 times' },
+    dn: { level_text: '\u20b91,188.85', move_text: '\u22123.7%', came_true: 57.4, line: '' },
+  };
+  assert.deepEqual(cardMoveLines(tile), {
+    up: { dir: 'up', level: '\u20b91,286.40', move: '+4.2%', cameTrue: 58 },
+    dn: { dir: 'down', level: '\u20b91,188.85', move: '\u22123.7%', cameTrue: 57 },
+  });
+  // No base price: levels null, the % stays; a missing came-true stays null (no made-up number).
+  assert.deepEqual(cardMoveLines({ up: { level_text: null, move_text: '+4.2%', came_true: null }, dn: null }),
+    { up: { dir: 'up', level: null, move: '+4.2%', cameTrue: null }, dn: null });
+  // Older stored tile (one side in dir / move_text): not read as the new shape, so it is drawn as before.
+  assert.equal(cardMoveLines({ period: 'short', dir: 'up', move_text: '+4.4%', came_true: 58 }), null);
+  assert.equal(cardMoveLines({ up: { move_text: '' }, dn: 'x' }), null);
+  assert.equal(cardMoveLines(null), null);
+  assert.equal(moveRowLabel('up', true), '\u25b2 Rose to');
+  assert.equal(moveRowLabel('down', true), '\u25bc Fell to');
+  assert.equal(moveRowLabel('down', false), '\u25bc Fell');
+
+  // Ranked row: both sides, rise first whatever the key order, percentages only.
+  const lines = rankedMoveLines({ move: null, moves: { dn: { dir: 'down', move_text: '\u22123.7%', came_true: 57 }, up: { dir: 'up', move_text: '+4.2%', came_true: 58 } } });
+  assert.deepEqual(lines.map((l) => l.dir), ['up', 'down']);
+  assert.equal(lines.map(rankedMoveText).join(' \u00b7 '), '\u25b2 +4.2% (58) \u00b7 \u25bc \u22123.7% (57)');
+  assert.equal(rankedMoveText({ dir: 'up', level: null, move: '+4.2%', cameTrue: null }), '\u25b2 +4.2%');
+  // Only one side stored: only that side (nothing invented); older row with `move` only: [] (old drawing).
+  assert.deepEqual(rankedMoveLines({ moves: { up: { move_text: '+1.0%', came_true: 50 } } }).map((l) => l.dir), ['up']);
+  assert.deepEqual(rankedMoveLines({ move: { dir: 'up', move_text: '+4.4%', came_true: 58 } }), []);
+  assert.deepEqual(rankedMoveLines({ moves: null }), []);
+});
+
+test('chat blocks never choose one move side and never explain a choice', async () => {
+  const { readFileSync } = await import('node:fs');
+  const files = ['./blocks.ts', '../components/chat/blocks/FactList.tsx', '../components/chat/blocks/RankedList.tsx'];
+  for (const f of files) {
+    const src = readFileSync(new URL(f, import.meta.url), 'utf8');
+    assert.ok(!/moveSide|move_side/.test(src), `${f} names a side choice`);
+    assert.ok(!/Shown because/i.test(src), `${f} explains a side choice`);
+  }
+  // The two-sided drawing uses neutral text colours, never the positive/negative tokens.
+  const grid = readFileSync(new URL('../components/chat/blocks/FactList.tsx', import.meta.url), 'utf8');
+  const lineCell = grid.slice(grid.indexOf('const lineCell'), grid.indexOf('const hasNifty'));
+  assert.ok(lineCell.length > 0 && !/positive|negative/.test(lineCell));
+  const ranked = readFileSync(new URL('../components/chat/blocks/RankedList.tsx', import.meta.url), 'utf8');
+  const both = ranked.slice(ranked.indexOf('{lines.length > 0 ?'), ranked.indexOf('rankedMoveText).join'));
+  assert.ok(both.length > 0 && !/positive|negative/.test(both));
+});

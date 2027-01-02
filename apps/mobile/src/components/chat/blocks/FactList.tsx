@@ -1,7 +1,8 @@
 import { Text, View } from 'react-native';
 import type { Block } from '../../../chat/types';
 import { formatAsOf } from '../../../chat/format';
-import { periodName, stripWraps } from '../../../chat/blocks';
+import { cardMoveLines, moveRowLabel, periodName, stripWraps } from '../../../chat/blocks';
+import type { MoveLine } from '../../../chat/blocks';
 import { BlockFrame } from './common';
 import type { BlockCtx } from './common';
 
@@ -54,8 +55,14 @@ const PROB_COLUMN: Record<string, string> = { short: '2 weeks', medium: '1.5 mon
 
 function ProbGrid({ block, ctx, focus, rows }: { block: Block; ctx: BlockCtx; focus?: boolean; rows: any[] }) {
   const { styles: s, tokens } = ctx;
-  const cols = rows.map((r) => ({ t: tileOf(r), raw: r?.tile ?? {} }));
-  const total = cols.find((c) => c.t?.total != null)?.t?.total ?? null;
+  // `t` is an older one-side tile (drawn as before); `lines` the two move lines of a tile since 2027-01-02 (rule 72, 10v).
+  const cols = rows.map((r) => {
+    const raw = r?.tile ?? {};
+    return { t: tileOf(r), raw, lines: cardMoveLines(raw), rank: isNum(raw.rank) ? raw.rank : null, total: isNum(raw.total) ? raw.total : null };
+  });
+  const total = cols.find((c) => c.total != null)?.total ?? null;
+  const twoSided = cols.some((c) => c.lines);
+  const withLevels = cols.some((c) => c.lines?.up?.level || c.lines?.dn?.level);
   // Owner 2026-12-24: same words as the stock screen (Accuracy %), the columns say how long, one value per cell.
   const cell = { flex: 1, alignItems: 'center' as const, paddingVertical: 8 };
   const label = { width: 84, color: tokens.textSecondary, fontSize: 13, fontWeight: '600' as const };
@@ -74,6 +81,19 @@ function ProbGrid({ block, ctx, focus, rows }: { block: Block; ctx: BlockCtx; fo
       ) : <Text style={[small, { fontSize: 14 }]}>{'\u2014'}</Text>}
     </View>
   );
+  // One move line in a cell: the level (or the % without a base price) big, the % under it, then the side's own came-true
+  // count. Neutral text colours on both sides (rule 72: neither side is good or bad); the row label carries ▲/▼ and the word.
+  const lineCell = (l: MoveLine | null, key: string) => (
+    <View key={key} style={cell}>
+      {l ? (
+        <>
+          <Text style={[big, { color: tokens.textPrimary, fontVariant: ['tabular-nums'] }]} numberOfLines={1} adjustsFontSizeToFit>{l.level ?? l.move}</Text>
+          {l.level ? <Text style={[small, { fontVariant: ['tabular-nums'] }]} numberOfLines={1} adjustsFontSizeToFit>{l.move}</Text> : null}
+          {l.cameTrue != null ? <Text style={[small, { textAlign: 'center' }]} numberOfLines={2}>{`right ${l.cameTrue} in 100`}</Text> : null}
+        </>
+      ) : <Text style={[small, { fontSize: 14 }]}>{'\u2014'}</Text>}
+    </View>
+  );
   const hasNifty = cols.some((c) => vsOf(c.raw.vs_nifty));
   return (
     <BlockFrame block={block} ctx={ctx} focus={focus}>
@@ -83,6 +103,13 @@ function ProbGrid({ block, ctx, focus, rows }: { block: Block; ctx: BlockCtx; fo
           <View key={`h${i}`} style={cell}><Text style={s.pillPeriod}>{PROB_COLUMN[c.t?.period ?? c.raw.period] ?? periodName(c.t?.period ?? c.raw.period)}</Text></View>
         ))}
       </View>
+      {twoSided ? (['up', 'dn'] as const).map((k) => (
+        <View key={k} style={[{ flexDirection: 'row', alignItems: 'center' }, divider]}>
+          <Text style={label}>{moveRowLabel(k === 'up' ? 'up' : 'down', withLevels)}</Text>
+          {cols.map((c, i) => lineCell(c.lines?.[k] ?? null, `${k}${i}`))}
+        </View>
+      )) : null}
+      {!twoSided ? (
       <View style={[{ flexDirection: 'row', alignItems: 'center' }, divider]}>
         <Text style={label}>Move</Text>
         {cols.map((c, i) => (
@@ -97,7 +124,8 @@ function ProbGrid({ block, ctx, focus, rows }: { block: Block; ctx: BlockCtx; fo
           </View>
         ))}
       </View>
-      {cols.some((c) => c.t?.cameTrue != null) ? (
+      ) : null}
+      {!twoSided && cols.some((c) => c.t?.cameTrue != null) ? (
         <View style={[{ flexDirection: 'row', alignItems: 'center' }, divider]}>
           <Text style={label}>Accuracy</Text>
           {cols.map((c, i) => (
@@ -121,7 +149,7 @@ function ProbGrid({ block, ctx, focus, rows }: { block: Block; ctx: BlockCtx; fo
         <Text style={label}>{total != null ? `Rank of ${total.toLocaleString('en-IN')} today` : 'Rank today'}</Text>
         {cols.map((c, i) => (
           <View key={`r${i}`} style={cell}>
-            <Text style={[big, { color: tokens.textPrimary, fontSize: 15 }]}>{c.t?.rank != null ? `#${c.t.rank.toLocaleString('en-IN')}` : '\u2014'}</Text>
+            <Text style={[big, { color: tokens.textPrimary, fontSize: 15 }]}>{c.rank != null ? `#${c.rank.toLocaleString('en-IN')}` : '\u2014'}</Text>
           </View>
         ))}
       </View>

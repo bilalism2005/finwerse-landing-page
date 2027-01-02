@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import type { Block } from '../../../chat/types';
-import { bandView, formatScore, periodName } from '../../../chat/blocks';
+import { bandView, formatScore, periodName, rankedMoveLines, rankedMoveText } from '../../../chat/blocks';
 import { BandPill, BlockFrame, Decor } from './common';
 import type { BlockCtx } from './common';
 
@@ -29,7 +29,10 @@ export function RankedList({ block, ctx, focus }: { block: Block; ctx: BlockCtx;
   ) : null;
   const list = (
     <>
-      {rows.map((r, i) => (
+      {rows.map((r, i) => {
+        // Both move sides, rise first, in neutral text colours (rule 72 / 10u); an older stored row with one `move` is drawn as before.
+        const lines = rankedMoveLines(r);
+        return (
         <View key={`${r.symbol ?? r.name}-${i}`} style={[s.row, i === 0 && s.rowFirst]}>
           <View style={s.rowTop}>
             <View style={s.rowMain}>
@@ -39,7 +42,7 @@ export function RankedList({ block, ctx, focus }: { block: Block; ctx: BlockCtx;
                 {r.name && r.symbol ? (
                   <Text style={s.rowSub}>
                     {r.symbol}
-                    {r.move && (r.move.dir === 'up' || r.move.dir === 'down') && typeof r.move.move_text === 'string' ? (
+                    {lines.length === 0 && r.move && (r.move.dir === 'up' || r.move.dir === 'down') && typeof r.move.move_text === 'string' ? (
                       <>
                         {'  \u00b7  '}
                         <Text style={{ color: r.move.dir === 'up' ? ctx.tokens.positive : ctx.tokens.negative, fontWeight: '700' }}>
@@ -50,6 +53,11 @@ export function RankedList({ block, ctx, focus }: { block: Block; ctx: BlockCtx;
                     ) : null}
                   </Text>
                 ) : null}
+                {lines.length > 0 ? (
+                  <Text style={[s.rowSub, { color: ctx.tokens.textPrimary, fontWeight: '600', fontVariant: ['tabular-nums'] }]}>
+                    {lines.map(rankedMoveText).join('  \u00b7  ')}
+                  </Text>
+                ) : null}
               </View>
             </View>
             <View style={s.rowRight}>
@@ -58,7 +66,8 @@ export function RankedList({ block, ctx, focus }: { block: Block; ctx: BlockCtx;
             </View>
           </View>
         </View>
-      ))}
+        );
+      })}
       {typeof block.data.filter_note === 'string' && block.data.filter_note ? <Text style={s.tag}>{block.data.filter_note}</Text> : null}
     </>
   );

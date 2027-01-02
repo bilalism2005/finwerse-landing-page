@@ -1,6 +1,7 @@
 // A small ring gauge (0-100) for the scores card (owner 2026-12-24: "much more visually appealing"). The arc fills to the
 // value from the top, clockwise, in 600 ms (instant under Reduce Motion); an optional tick marks the average stock.
-// The number in the middle is the same value, so the ring is never the only way the number is shown.
+// The number in the middle is the same value, so the ring is never the only way the number is shown; with `hideValue` the
+// caller must print the number beside the ring (rule 72 "Past accuracy" rings, kept visibly different from the others).
 import { useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Line } from 'react-native-svg';
@@ -9,10 +10,10 @@ import Animated, { Easing, ReduceMotion, useAnimatedProps, useSharedValue, withT
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 export function Ring({
-  value, size, stroke, color, track, textColor, tick, tickColor, label, labelColor, suffix,
+  value, size, stroke, color, track, textColor, tick, tickColor, label, labelColor, suffix, hideValue,
 }: {
   value: number; size: number; stroke: number; color: string; track: string; textColor: string;
-  tick?: number | null; tickColor?: string; label?: string; labelColor?: string; suffix?: string;
+  tick?: number | null; tickColor?: string; label?: string; labelColor?: string; suffix?: string; hideValue?: boolean;
 }) {
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
@@ -37,10 +38,10 @@ export function Ring({
           strokeDasharray={`${c} ${c}`} animatedProps={arc} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
         {tickLine}
       </Svg>
-      <View style={[StyleSheet.absoluteFill, styles.center]}>
+      {hideValue ? null : <View style={[StyleSheet.absoluteFill, styles.center]}>
         <Text maxFontSizeMultiplier={1.3} style={[styles.num, { color: textColor, fontSize: Math.round(size * (suffix ? 0.26 : 0.3)) }]}>{Math.round(v)}{suffix ?? ''}</Text>
         {label ? <Text maxFontSizeMultiplier={1.3} style={[styles.label, { color: labelColor ?? textColor }]}>{label}</Text> : null}
-      </View>
+      </View>}
     </View>
   );
 }

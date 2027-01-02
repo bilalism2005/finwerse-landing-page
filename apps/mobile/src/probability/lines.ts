@@ -3,7 +3,8 @@
 // nothing is computed here except "went down" = 100 - "went up" (they differ by under half a point: a stock ends
 // exactly flat less than 0.4 times in 100). No buy / sell / invest wording (platform rule 1).
 
-import { formatCount } from '../format/money.ts';
+import { formatCount, formatPrice } from '../format/money.ts';
+import { formatAsOf } from '../chat/format.ts';
 
 export interface ProbabilityRow {
   timeframe: 'short' | 'medium' | 'long';
@@ -60,6 +61,9 @@ export interface ProbabilityRow {
   mv_dn_came_true?: number | null;
   mv_dn_lowest_year?: number | null;
   mv_dn_highest_year?: number | null;
+  // Rule 72 (2027-01-02): the two levels, worked out by the API from base_close (missing on an older API).
+  mv_up_price?: number | null;
+  mv_dn_price?: number | null;
 }
 
 export interface CardLine { title: string; detail?: string }
@@ -146,10 +150,6 @@ export interface VisualStat {
   key: string; label: string; value: number; avg: number | null; higherIsBetter: boolean; a11y: string;
   // the direct model's row (rule 69): its past accuracy instead of the average-stock comparison
   accuracy?: { cameTrue: number; lowestYear: number | null; highestYear: number | null } | null;
-  // a move-size row (rule 71): the big number is a size in %, the bar is scaled to the period's largest usual size
-  valueText?: string;
-  barPct?: number;
-  caption?: string;
   // Owner 2026-12-24: words a 5th-class child gets in 5 seconds, read as one line: head, then the big number, then tail.
   head?: string; big?: string; tail?: string;
 }
@@ -165,39 +165,6 @@ export interface VisualCard {
   foot: string;
 }
 
-// A bottom-half stock shows the rise row only when its rise chance beats its fall chance by at least this many points
-// (owner 2026-12-23; chosen from every stock-day 2016-2026, research/probability-p3/row-choice.md).
-export const PROFIT_OVERRIDE_PTS = 7;
-// 1.5 months: when either side's accuracy is at least this, the side with the higher accuracy is shown (owner 2026-12-25).
-export const MEDIUM_ACCURACY_BAR = 60;
-// 6 months: only the top fifth of the day's stocks always show the rise (owner 2026-12-25).
-export const LONG_RISE_SHARE = 0.2;
-
-/** Which move row the card shows, per period (owner 2026-12-25, research/probability-p3/row-choice-by-period.md, judged by how
- *  often the shown claim came true; must match apps/api/agent/tools.py move_side):
- *  2 weeks: top half rise; bottom half fall unless the rise accuracy is 7+ points higher.
- *  1.5 months: if either accuracy is 60%+, the side with the higher accuracy; otherwise the 2-week rule.
- *  6 months: top 20% rise; everyone else fall unless the rise accuracy is equal or higher.
- *  `byRank` is the side the rank alone points to (top half: rise), so the card can say why when the two differ. */
-export function moveSide(row: Pick<ProbabilityRow, 'timeframe' | 'score_rank' | 'rank_total' | 'mv_up_came_true' | 'mv_dn_came_true'>):
-  { side: 'rise' | 'fall'; byRank: 'rise' | 'fall' } {
-  const upC = row.mv_up_came_true, dnC = row.mv_dn_came_true;
-  const has = row.score_rank != null && row.rank_total != null && row.rank_total > 0;
-  const share = has ? row.score_rank! / row.rank_total! : 0;           // 0 = the very top
-  const byRank = has && share > 0.5 ? 'fall' : 'rise';
-  const halfRule = (): 'rise' | 'fall' =>
-    byRank === 'fall' && !(upC != null && dnC != null && upC - dnC >= PROFIT_OVERRIDE_PTS) ? 'fall' : 'rise';
-  if (row.timeframe === 'medium') {
-    if (upC != null && dnC != null && upC !== dnC && Math.max(upC, dnC) >= MEDIUM_ACCURACY_BAR) return { side: dnC > upC ? 'fall' : 'rise', byRank };
-    return { side: halfRule(), byRank };
-  }
-  if (row.timeframe === 'long') {
-    if (!has || share <= LONG_RISE_SHARE) return { side: 'rise', byRank };
-    return { side: upC != null && dnC != null && upC >= dnC ? 'rise' : 'fall', byRank };
-  }
-  return { side: halfRule(), byRank };
-}
-
 const SHORT_PERIOD: Record<ProbabilityRow['timeframe'], string> = { short: 'Next 2 weeks', medium: 'Next 1.5 months', long: 'Next 6 months' };
 
 function shortGroup(g: number): string {
@@ -210,31 +177,7 @@ export function visualFor(row: ProbabilityRow, asOf?: string | null): VisualCard
   const stats: VisualStat[] = [];
   const chips: VisualChip[] = [];
   if (row.mv_up_pct != null && row.mv_dn_pct != null) {
-    const conf = row.mv_conf ?? 60;
-    const scale = { short: 10, medium: 20, long: 40 }[row.timeframe];        // bar full at this move size (%)
-    const acc = (c: number | null | undefined, lo: number | null | undefined, hi: number | null | undefined) =>
-      c != null ? { cameTrue: c, lowestYear: lo ?? null, highestYear: hi ?? null } : null;
-    const sentence = (dir: 'rose' | 'fell', x: number, c: number | null | undefined) =>
-      `In ${conf} of 100 similar past cases the price ${dir} at least ${pct(x)} at some point in ${period}.`
-      + (c != null ? ` When we showed this before, it was right ${c} of 100 times.` : '');   // no single-year range (owner 2026-12-24)
-    stats.push({ key: 'move_up', label: 'Rose at some point', value: conf, valueText: `+${pct(row.mv_up_pct)}`, barPct: (100 * row.mv_up_pct) / scale,
-      avg: null, higherIsBetter: true,
-      accuracy: acc(row.mv_up_came_true, row.mv_up_lowest_year, row.mv_up_highest_year),
-      a11y: sentence('rose', row.mv_up_pct, row.mv_up_came_true) });
-    stats.push({ key: 'move_dn', label: 'Fell at some point', value: conf, valueText: `−${pct(row.mv_dn_pct)}`, barPct: (100 * row.mv_dn_pct) / scale,
-      avg: null, higherIsBetter: false,
-      accuracy: acc(row.mv_dn_came_true, row.mv_dn_lowest_year, row.mv_dn_highest_year),
-      a11y: sentence('fell', row.mv_dn_pct, row.mv_dn_came_true) });
-    // Owner 2026-12-23 / 2026-12-25: show only ONE of the two rows, chosen per period by moveSide. When the side shown is not
-    // the one the rank alone points to, one short line says why, so a top-ranked stock showing the fall does not look wrong.
-    const up = stats[stats.length - 2], dn = stats[stats.length - 1];
-    const pick = moveSide(row);
-    const shown = pick.side === 'fall' ? dn : up;
-    if (pick.side !== pick.byRank) {
-      const same = up.accuracy?.cameTrue != null && up.accuracy.cameTrue === dn.accuracy?.cameTrue;
-      shown.caption = `Shown because the ${pick.side} reading has come true ${same ? 'as often' : 'more often'}.`;
-    }
-    stats.splice(stats.length - 2, 2, shown);
+    // Rule 72 (owner 2027-01-02): both move lines are drawn from moveLinesFor, never as a stat, and never one side only.
   } else if (row.tup_n != null && row.tdn_n != null && row.touch_pct) {
     const x = `${Math.round(row.touch_pct * 100)}%`;
     const acc = (c: number | null | undefined, lo: number | null | undefined, hi: number | null | undefined) =>
@@ -316,10 +259,7 @@ export const rankLine = (rank: number, total: number) => `#${formatCount(rank)} 
 function plainWords(row: ProbabilityRow, stats: VisualStat[], chips: VisualChip[]): void {
   for (const st of stats) {
     const up = st.higherIsBetter;
-    if (st.key === 'move_up' || st.key === 'move_dn') {
-      const size = (st.valueText ?? '').replace(/^[+\u2212-]/, '');
-      Object.assign(st, { head: `Went ${up ? 'up' : 'down'} ${size} or more`, big: st.valueText, tail: '' });
-    } else if (st.key === 'touch_up' || st.key === 'touch_dn') {
+    if (st.key === 'touch_up' || st.key === 'touch_dn') {
       const x = row.touch_pct ? `${Math.round(row.touch_pct * 100)}%` : '';
       Object.assign(st, { head: `Went ${up ? 'up' : 'down'} ${x} or more`, big: `${st.value} of 100 times`, tail: '' });
     } else if (st.key === 'updown') {
@@ -335,4 +275,110 @@ function plainWords(row: ProbabilityRow, stats: VisualStat[], chips: VisualChip[
     else if (c.key === 'big') Object.assign(c, { head: `Went up more than ${c.label.replace(/^Rose over /, '')}`, big: `${c.value.replace('/100', '')} of 100 times`, tail: c.avg ? `others ${c.avg}` : '' });
     else if (c.key === 'nifty') Object.assign(c, { head: 'Against the market (Nifty 50)', big: c.value.toLowerCase(), tail: '' });
   }
+}
+
+// ---- Both move lines, price levels and the live price (owner 2027-01-02, rule 72; spec/ui.md). The levels come from the API
+// (one shared function there, so the app and Ask AI show the same numbers); here only subtraction in whole paise, so float
+// noise never reaches the screen. Nothing is a forecast: both levels are what happened in similar past cases.
+const MINUS = '\u2212';
+const paise = (x: number) => Math.round(x * 100);
+const rupees = (p: number) => formatPrice(Math.abs(p) / 100);
+const size1 = (x: number) => `${Math.abs(x).toFixed(1)}%`;
+const spokenRupees = (x: number) => {
+  const p = paise(Math.abs(x));
+  return `${formatCount(Math.floor(p / 100))} rupees${p % 100 ? ` ${p % 100} paise` : ''}`;
+};
+
+export const PAST_ACCURACY = 'Past accuracy';
+export interface MoveSide { label: string; big: string; change: string | null; cameTrue: number | null; accuracy: string | null }
+export interface MoveLevels { base: number; up: number; dn: number }
+export interface MoveLines { baseLine: string | null; rise: MoveSide; fall: MoveSide; shared: string; a11y: string; levels: MoveLevels | null }
+export interface ProbabilityBase { base_close?: number | null; base_date?: string | null }
+
+const isNum = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+
+/** The rise and fall tiles for one period, or null when the row has no move numbers (older rows keep their fallbacks). */
+export function moveLinesFor(row: ProbabilityRow, base: ProbabilityBase): MoveLines | null {
+  if (row.mv_up_pct == null || row.mv_dn_pct == null) return null;
+  const conf = row.mv_conf ?? 60;
+  const upPct = row.mv_up_pct, dnPct = row.mv_dn_pct;
+  const levels: MoveLevels | null = isNum(base.base_close) && isNum(row.mv_up_price) && isNum(row.mv_dn_price)
+    ? { base: base.base_close, up: row.mv_up_price, dn: row.mv_dn_price } : null;
+  const date = levels ? formatAsOf(base.base_date) : null;
+  const signedPct = (x: number, sign: string) => (paise(x) === 0 ? size1(0) : `${sign}${size1(x)}`);
+  const change = (level: number, pctSize: number, sign: string) => {
+    const d = paise(level) - paise(levels!.base);
+    return `${d > 0 ? '+' : d < 0 ? MINUS : ''}${rupees(d)} \u00B7 ${signedPct(pctSize, sign)}`;
+  };
+  const side = (label: string, level: number | undefined, pctSize: number, sign: string, cameTrue: number | null | undefined): MoveSide => ({
+    label,
+    big: levels ? formatPrice(level) : signedPct(pctSize, sign),
+    change: levels ? change(level!, pctSize, sign) : null,
+    cameTrue: cameTrue ?? null,
+    accuracy: cameTrue != null ? `${cameTrue} in 100` : null,
+  });
+  const upC = row.mv_up_came_true ?? null, dnC = row.mv_dn_came_true ?? null;
+  const accuracy = upC != null && dnC != null
+    ? ` Past accuracy: the rise reading was right ${upC} of 100 times, the fall reading ${dnC} of 100 times.`
+    : upC != null ? ` Past accuracy: the rise reading was right ${upC} of 100 times.`
+      : dnC != null ? ` Past accuracy: the fall reading was right ${dnC} of 100 times.` : '';
+  const a11y = levels
+    ? `${SHORT_PERIOD[row.timeframe]}, from ${spokenRupees(levels.base)}${date ? `, the close on ${date}` : ''}. In ${conf} of 100 similar past cases the price `
+      + `rose to at least ${spokenRupees(levels.up)}, up ${upPct.toFixed(1)} percent, and fell to ${spokenRupees(levels.dn)} or lower, `
+      + `down ${dnPct.toFixed(1)} percent, at some point. Both can happen.${accuracy}`
+    : `${SHORT_PERIOD[row.timeframe]}. In ${conf} of 100 similar past cases the price rose at least ${upPct.toFixed(1)} percent and fell at least `
+      + `${dnPct.toFixed(1)} percent at some point. Both can happen.${accuracy}`;
+  return {
+    baseLine: levels ? `From ${formatPrice(levels.base)}${date ? ` (close on ${date})` : ''}` : null,
+    rise: side('\u25B2 Rose to', levels?.up, upPct, '+', upC),
+    fall: side('\u25BC Fell to', levels?.dn, dnPct, MINUS, dnC),
+    shared: `In ${conf} of 100 similar past cases the price reached at least this level at some point. Both can happen.`,
+    a11y,
+    levels,
+  };
+}
+
+export const LIVE_BUTTON = { idle: 'Check the live price', busy: 'Checking the live price\u2026', again: 'Check again' } as const;
+export const LIVE_STALE = 'The saved levels may be out of date.';
+// The batch's unexplained-move limits: outside them a split or bonus since the score date is likely (spec/ui.md, Assumed guard).
+const STALE_LOW = 0.6, STALE_HIGH = 1.6;
+
+export interface LivePrice { price: number; as_of: string; market_open: boolean }
+
+/** The `GET /stocks/{symbol}/live-price` body, or null when it is not the documented shape. */
+export function parseLivePrice(body: unknown): LivePrice | null {
+  const b = body as Partial<LivePrice> | null;
+  if (!b || !isNum(b.price) || b.price <= 0 || typeof b.as_of !== 'string' || typeof b.market_open !== 'boolean') return null;
+  return { price: b.price, as_of: b.as_of, market_open: b.market_open };
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const IST_MS = 330 * 60_000;
+const istDay = (ms: number) => { const d = new Date(ms + IST_MS); return `${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`; };
+
+/** "Now ₹1,250.10 (2:05 PM)", "(3:29 PM, market closed)", or "(31 Dec, 3:29 PM, market closed)" when not today; IST. */
+export function liveNowLine(live: LivePrice, now: Date = new Date()): string {
+  const ms = Date.parse(live.as_of);
+  const head = `Now ${formatPrice(live.price)}`;
+  if (!Number.isFinite(ms)) return head;
+  const d = new Date(ms + IST_MS);
+  const h = d.getUTCHours();
+  const time = `${h % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+  const parts = [istDay(ms) !== istDay(now.getTime()) ? `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}` : '', time, live.market_open ? '' : 'market closed'];
+  return `${head} (${parts.filter(Boolean).join(', ')})`;
+}
+
+/** Line 2: the live price's distance to this period's two saved levels (subtraction only), or the out-of-date note. */
+export function liveDistance(price: number, levels: MoveLevels | null): { text: string | null; stale: boolean } {
+  if (!levels) return { text: null, stale: false };
+  if (price < STALE_LOW * levels.base || price > STALE_HIGH * levels.base) return { text: null, stale: true };
+  const p = paise(price), up = paise(levels.up), dn = paise(levels.dn);
+  const rise = p >= up ? 'Already above the rise level today' : `${rupees(up - p)} below the rise level`;
+  const fall = p <= dn ? 'Already below the fall level today' : `${rupees(p - dn)} above the fall level`;
+  return { text: `${rise} \u00B7 ${fall}`, stale: false };
+}
+
+/** 429 has its own sentence; every other failure (503, a network failure, anything unexpected) the 503 one. */
+export function liveErrorText(status: number | null): string {
+  return status === 429 ? 'Too many checks. Please try again in a minute.' : 'Live price is not available right now.';
 }

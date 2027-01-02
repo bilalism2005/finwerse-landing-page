@@ -157,6 +157,40 @@ export function barGeometry(bar: unknown): { left: number; width: number; centre
   return { left: Math.min(centre, at), width: Math.abs(at - centre), centre };
 }
 
+// ---- scores-card move lines (probability-scores.md rule 72, ask-ai-chatbot.md 10r / 10u / 10v) --------------------
+/** One move line from the server: always both sides when the row has them, rise first; no side is ever chosen here. */
+export interface MoveLine { dir: 'up' | 'down'; level: string | null; move: string; cameTrue: number | null }
+const UP = '\u25b2';
+const DOWN = '\u25bc';
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null);
+function moveLine(raw: unknown, dir: 'up' | 'down'): MoveLine | null {
+  if (!isObj(raw) || typeof raw.move_text !== 'string' || !raw.move_text.trim()) return null;
+  const level = typeof raw.level_text === 'string' && raw.level_text.trim() ? raw.level_text.trim() : null;
+  return { dir, level, move: raw.move_text.trim(), cameTrue: num(raw.came_true) };
+}
+
+/** A scores-card grid tile's two lines (`tile.up`, `tile.dn`), or null for an older one-side tile (drawn as before). */
+export function cardMoveLines(tile: unknown): { up: MoveLine | null; dn: MoveLine | null } | null {
+  if (!isObj(tile)) return null;
+  const up = moveLine(tile.up, 'up');
+  const dn = moveLine(tile.dn, 'down');
+  return up || dn ? { up, dn } : null;
+}
+
+/** A ranked-list row's lines from `moves` (rise first), or [] for an older row that only has `move`. */
+export function rankedMoveLines(row: unknown): MoveLine[] {
+  if (!isObj(row) || !isObj(row.moves)) return [];
+  return [moveLine(row.moves.up, 'up'), moveLine(row.moves.dn, 'down')].filter((l): l is MoveLine => l !== null);
+}
+
+/** "▲ +4.2% (58)": the ranked list's short form, percentages only (10u). */
+export const rankedMoveText = (l: MoveLine): string =>
+  `${l.dir === 'up' ? UP : DOWN} ${l.move}${l.cameTrue != null ? ` (${l.cameTrue})` : ''}`;
+
+/** The grid's row label: "▲ Rose to" / "▼ Fell to" (10v); "Rose" / "Fell" when the row has no price levels. */
+export const moveRowLabel = (dir: 'up' | 'down', withLevels: boolean): string =>
+  `${dir === 'up' ? UP : DOWN} ${dir === 'up' ? 'Rose' : 'Fell'}${withLevels ? ' to' : ''}`;
+
 /** Compare grid: columns only when the stocks fit at the current text size, otherwise stacked cards. */
 export function compareUsesColumns(availableWidth: number, fontScale: number, stocks: number): boolean {
   if (stocks < 2 || stocks > 4) return false;

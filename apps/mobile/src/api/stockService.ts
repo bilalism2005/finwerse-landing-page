@@ -3,6 +3,9 @@ import { getSupabase } from '@finwerse/shared';
 import { apiClient } from './client';
 import { Timeframe } from '../store';
 import { coerceScore } from '../search/indexUtils';
+import { parseLivePrice } from '../probability/lines';
+import type { LivePrice } from '../probability/lines';
+import type { AxiosRequestConfig } from 'axios';
 
 const CACHE_KEY_TOP_STOCKS = '@finwerse/top_stocks_cache_v2_';
 
@@ -182,6 +185,10 @@ export async function getStockDetailAll(symbol: string): Promise<StockScoresAll>
 export interface StockProbability {
   symbol: string;
   score_date: string;
+  // Rule 72 (2027-01-02): the stored close the two levels are measured from; null when there is no candle that day,
+  // missing on an API from before the change. Either way the card shows percentages only.
+  base_close?: number | null;
+  base_date?: string | null;
   timeframes: import('../probability/lines').ProbabilityRow[];
 }
 
@@ -194,4 +201,29 @@ export async function getStockProbability(symbol: string): Promise<StockProbabil
     if (e?.response?.status === 404) return null;
     throw e;
   }
+}
+
+/** Thrown by getLivePrice: the HTTP status (null for a network failure or an answer that is not the documented shape). */
+export class LivePriceError extends Error {
+  constructor(public status: number | null) { super(`live price failed (${status ?? 'network'})`); }
+}
+
+// The server caps its provider call at 4 s; the rest is network time on mobile data.
+const LIVE_PRICE_TIMEOUT_MS = 12000;
+
+/** One live price on tap (rule 72e, GET /stocks/{symbol}/live-price). Exactly one request: `_retry` switches off the
+ *  client's cold-start retry, which would otherwise send a second request after a 503 or a timeout. Never cached. */
+export async function getLivePrice(symbol: string): Promise<LivePrice> {
+  const config: AxiosRequestConfig & { _retry: boolean } = { timeout: LIVE_PRICE_TIMEOUT_MS, _retry: true };
+  let body: unknown;
+  try {
+    const res = await apiClient.get(`/stocks/${encodeURIComponent(symbol.toUpperCase())}/live-price`, config);
+    body = res.data;
+  } catch (e: unknown) {
+    const status = (e as { response?: { status?: unknown } })?.response?.status;
+    throw new LivePriceError(typeof status === 'number' ? status : null);
+  }
+  const live = parseLivePrice(body);
+  if (!live) throw new LivePriceError(null);
+  return live;
 }
