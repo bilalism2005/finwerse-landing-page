@@ -78,3 +78,23 @@ should keep one of each pair.
 - Changing the formula changes every stored technical score, the alerts that use it and the Impulse Analyzer's technical
   score on trade dates; history must be recomputed and `SCORING_VERSION` bumped.
 - Survivors only (delisted stocks missing), as in all probability studies.
+
+## Final v2 recipe check (`apps/api/training/technical_v2_study.py`)
+
+One of each near-duplicate pair dropped (the one with the smaller development-years IC). Score = the stock's place among
+the day's stocks by the plain average of its ranked ingredients, on -100 (lowest) to +100 (highest); bands as platform
+rule 2. Recipes: 2 weeks `vol_21-, hi_fall_1y-, hi_gap52w-, bnc_dist20-, bnc_drop5-, m_rsi+`; 1.5 months `hi_gap52w-,
+vol_63-, mom_rel252+, m_rsi+, gx_gap+`; 6 months `hi_gap52w-, gx_gap+, mom_rel126+, w_rsi+, m_macd_gap+, mom_rel252+`.
+
+Held-out 2022-2026 (share of cases / beat the middle stock / ended higher; every stock beats the middle 50 times in 100):
+
+| Period | Red | Amber | Green | All ended higher | Green beat Red (years) | Green > Amber > Red (years) | Rank IC |
+|---|---|---|---|---|---|---|---|
+| 2 weeks | 65% / 48.2 / 47.1 | 14% / 52.2 / 49.9 | 21% / 54.1 / 51.3 | 48.4 | 5/5 | 5/5 | 0.064 |
+| 1.5 months | 65% / 48.1 / 48.3 | 14% / 51.7 / 51.5 | 21% / 54.4 / 53.4 | 49.8 | 5/5 | 4/5 | 0.063 |
+| 6 months | 67% / 48.1 / 53.0 | 14% / 54.3 / 57.5 | 20% / 53.7 / 56.9 | 54.4 | 5/5 | 1/5 | 0.077 |
+
+Development years 2016-2021 agree (Green beats middle 54.1 / 54.4 / 56.9, Red 47.9 / 47.9 / 47.0). For comparison the old
+score's Green > Amber > Red held in 3 of 24 years at 15 days. At 6 months Amber and Green are about equal.
+Rank correlation with the probability scores' main model per day: 0.70 (2 weeks), 0.60 (1.5 months), 0.58 (6 months).
+The share of Green is about 20%, not 17.5%, because stocks missing an ingredient (too little history) are left out.
