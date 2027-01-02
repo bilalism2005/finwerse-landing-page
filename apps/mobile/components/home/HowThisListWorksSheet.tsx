@@ -71,8 +71,8 @@ function createStyles(t: ThemeTokens) {
     backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
     sheet: {
       backgroundColor: t.elevatedSurface,
-      borderTopLeftRadius: 18,
-      borderTopRightRadius: 18,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
       paddingTop: SPACE.xl,
       paddingHorizontal: GUTTER,
       maxHeight: '85%',
