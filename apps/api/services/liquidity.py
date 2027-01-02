@@ -24,3 +24,26 @@ def liquid_symbols(db, symbols: Iterable[str]) -> Set[str]:
             .filter(sub.c.rn <= config.LIQUIDITY_DAYS).group_by(sub.c.sym).all())
     return {sym for sym, median, n in rows
             if median is not None and n >= MIN_CANDLES and float(median) >= config.LIQUIDITY_FLOOR_RS}
+
+
+def liquid_flag_columns(candidates):
+    """The same rule as liquid_symbols, as SQL parts for ONE statement over a bounded candidate set (GET /stocks/top-ranked,
+    probability-scores.md rule 73b). `candidates` is a CTE/sub-query with a `stock_symbol` column. Returns (liq, flag): `liq` is a
+    grouped sub-query (sym, median_tv, n) over each candidate's last LIQUIDITY_DAYS daily candles (a LATERAL read, so each
+    candidate uses the candle index), to be LEFT JOINed on liq.c.sym; `flag` is true when the median close x volume is at or
+    above the floor with at least MIN_CANDLES candles, false otherwise (also false with no candles at all)."""
+    from sqlalchemy import and_, select, true
+
+    C = models.StockCandle
+    recent = (select((C.close * C.volume).label("tv"))
+              .where(C.stock_symbol == candidates.c.stock_symbol, C.timeframe == "D")
+              .order_by(C.date.desc()).limit(config.LIQUIDITY_DAYS)
+              .lateral("liq_recent"))
+    liq = (select(candidates.c.stock_symbol.label("sym"),
+                  func.percentile_cont(0.5).within_group(recent.c.tv).label("median_tv"),
+                  func.count().label("n"))
+           .select_from(candidates.join(recent, true()))
+           .group_by(candidates.c.stock_symbol)
+           .subquery("liq"))
+    flag = func.coalesce(and_(liq.c.median_tv >= config.LIQUIDITY_FLOOR_RS, liq.c.n >= MIN_CANDLES), False)
+    return liq, flag

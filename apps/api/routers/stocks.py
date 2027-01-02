@@ -75,6 +75,96 @@ def get_top_stocks(
         "sector": row[2]
     } for row in stocks]
 
+
+# ------------------------------------------------------------------ the Home top 10 by rank (probability-scores.md rule 73)
+# A one-segment path: it cannot collide with the two-segment /{symbol}/... routes below.
+TOP_RANKED_SIZE = 10
+TOP_RANKED_CANDIDATES = 50          # the bounded candidate set the liquidity check runs over (spec/api.md)
+TOP_RANKED_CACHE_SECONDS = 600
+TOP_RANKED_EMPTY_CACHE_SECONDS = 60
+_top_ranked_cache: dict = {}
+
+
+def top_ranked_statement(timeframe: str):
+    """The ONE SQL statement of GET /stocks/top-ranked: a header row (latest score_date, horizon_days, MAX(rank_total)) LEFT JOINed
+    to the 50 best-ranked limited_history = false candidates of that date, each with its liquidity flag (services/liquidity.py rule),
+    its base close (probability_levels.base_close_column) and its company name. With no rows at all it gives one row of nulls."""
+    from sqlalchemy import false, select, true
+    from services.liquidity import liquid_flag_columns
+
+    T, SM = models.StockProbabilityDaily, models.SymbolMapping
+    latest = select(func.max(T.score_date)).where(T.timeframe == timeframe).scalar_subquery()
+    on_latest = (T.timeframe == timeframe, T.score_date == latest)
+    hdr = select(latest.label("score_date"),
+                 select(func.max(T.horizon_days)).where(*on_latest).scalar_subquery().label("horizon_days"),
+                 select(func.max(T.rank_total)).where(*on_latest).scalar_subquery().label("rank_total")).subquery("hdr")
+    cand = (select(T.stock_symbol, T.score_rank, T.mv_up_pct, T.mv_conf, T.limited_history,
+                   probability_levels.base_close_column(T).label("base_close"))
+            .where(*on_latest, T.limited_history == false())
+            .order_by(T.score_rank.asc().nullslast(), T.stock_symbol)
+            .limit(TOP_RANKED_CANDIDATES)
+            .cte("cand"))
+    liq, liquid = liquid_flag_columns(cand)
+    return (select(hdr.c.score_date, hdr.c.horizon_days, hdr.c.rank_total, cand.c.stock_symbol, cand.c.score_rank,
+                   cand.c.mv_up_pct, cand.c.mv_conf, cand.c.limited_history, cand.c.base_close, SM.company_name,
+                   liquid.label("liquid"))
+            .select_from(hdr.outerjoin(cand, true())
+                         .outerjoin(liq, liq.c.sym == cand.c.stock_symbol)
+                         .outerjoin(SM, SM.stock_symbol == cand.c.stock_symbol))
+            .order_by(cand.c.score_rank.asc().nullslast(), cand.c.stock_symbol))
+
+
+def _rank_key(r):
+    return (r.score_rank is None, r.score_rank if r.score_rank is not None else 0, r.stock_symbol)
+
+
+def build_top_ranked(timeframe: str, rows) -> dict:
+    """Rule 73b-c, e, h from the statement's rows: keep liquid, not limited-history candidates; the 10 best score_rank (tie: symbol
+    A-Z); then order by mv_up_pct highest first (tie: better rank; null mv_up_pct last). up_price from the shared level function."""
+    rows = list(rows)
+    head = rows[0] if rows else None
+    score_date = getattr(head, "score_date", None)
+    picked = sorted((r for r in rows if r.stock_symbol is not None and r.liquid and not r.limited_history), key=_rank_key)
+    picked = picked[:TOP_RANKED_SIZE]
+    picked.sort(key=lambda r: (r.mv_up_pct is None, -(r.mv_up_pct or 0.0), _rank_key(r)))
+    items = []
+    for r in picked:
+        base = probability_levels.base_fields(r.base_close, score_date)["base_close"]
+        items.append({
+            "symbol": r.stock_symbol,
+            "name": r.company_name,
+            "score_rank": r.score_rank,
+            "base_close": base,
+            "up_pct": r.mv_up_pct,
+            "up_price": probability_levels.levels(base, r.mv_up_pct, None)[0],   # rule 72c: the one shared level function
+            "mv_conf": r.mv_conf,
+        })
+    confs = {i["mv_conf"] for i in items}
+    return {
+        "timeframe": timeframe,
+        "horizon_days": getattr(head, "horizon_days", None),
+        "score_date": score_date.isoformat() if score_date is not None else None,
+        "mv_conf": next(iter(confs)) if len(confs) == 1 else None,      # rule 73e: the shared value, else null
+        "rank_total": getattr(head, "rank_total", None),
+        "items": items,
+    }
+
+
+@router.get("/top-ranked")
+def get_top_ranked(timeframe: str = Query(..., regex="^(short|medium|long)$"), db: Session = Depends(get_db)):
+    """The Home top 10 for one period (spec/api.md GET /stocks/top-ranked; probability-scores.md rule 73). No login. A plain read of
+    batch-owned tables in one SQL statement; the only request-time work is the rule 72c level arithmetic and the liquidity filter.
+    Writes nothing. Kept in memory for 10 minutes per timeframe (an empty answer for 1 minute)."""
+    now = time.monotonic()
+    hit = _top_ranked_cache.get(timeframe)
+    if hit and hit[0] > now:
+        return hit[1]
+    body = build_top_ranked(timeframe, db.execute(top_ranked_statement(timeframe)).all())
+    ttl = TOP_RANKED_CACHE_SECONDS if body["items"] else TOP_RANKED_EMPTY_CACHE_SECONDS
+    _top_ranked_cache[timeframe] = (now + ttl, body)
+    return body
+
+
 @router.get("/search")
 def search_stocks(
     q: str = Query(..., min_length=2),
