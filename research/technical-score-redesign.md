@@ -98,3 +98,46 @@ Development years 2016-2021 agree (Green beats middle 54.1 / 54.4 / 56.9, Red 47
 score's Green > Amber > Red held in 3 of 24 years at 15 days. At 6 months Amber and Green are about equal.
 Rank correlation with the probability scores' main model per day: 0.70 (2 weeks), 0.60 (1.5 months), 0.58 (6 months).
 The share of Green is about 20%, not 17.5%, because stocks missing an ingredient (too little history) are left out.
+
+## Redo as a chart score of the stock itself (owner 2027-01-02: "keep it technical; high positive = good, high negative = big losses from here")
+
+The ranked recipes above turned the score into a second model; the owner asked for a technical chart reading instead.
+
+**Step 1, every element on its own** (`apps/api/training/technical_elements_study.py`): about 75 raw technical elements
+(RSI, CCI 20/60, MACD, DMI/ADX, averages, 52-week high, stretch, Bollinger, Donchian, breakouts, volume, rate of change,
+swings, the Nifty's chart), each cut into ten zones on 2016-2021 and followed by what the stock itself did next.
+Findings: most daily oscillators are near copies (daily RSI, CCI 20, CCI 60, Bollinger %B, channel position, distance from
+the 20-day average: Spearman 0.9 or more; the same on the weekly and monthly charts; the 7 and 9 averages 0.92). The
+Nifty's own chart moves "ended higher" the most, but its direction flipped between 2016-2021 and 2022-2026, so it is not
+put into a stock's score.
+
+**Step 2, the score** (`apps/api/training/technical_v3_study.py`): six elements per period, one per near-duplicate group,
+chosen because their zones pointed the same way in both year sets (so 2022-2026 was looked at when choosing them; the live
+check is the clean test). Each zone gets points from 2016-2021: (zone ended-higher share - all) + (all big-fall share -
+zone big-fall share). Score = sum of points / S x 100, capped at +-100 (S = 99th percentile on 2016-2021). No ranking
+against other stocks. Big fall / big rise = the lowest low / highest high at least one usual move from the start.
+
+| Period | Elements |
+|---|---|
+| Short | stretch above 20-day average, last 5 days' move, weekly CCI 60, monthly CCI 20, weekly ADX, 3-month move |
+| Medium | bars since weekly CCI 20 crossed up, weekly CCI 60, 12-month move, weekly ADX, daily DMI, stretch above 50-day average |
+| Long | 50-day vs 200-day average, weekly RSI, monthly MACD gap, bars since monthly CCI 20 crossed up, 21/252-day volume, biggest fall in the last year |
+
+Held-out 2022-2026 (share of cases / ended higher / median return / big fall at some point):
+
+| Score | Short (2 weeks) | Medium (1.5 months) | Long (6 months) |
+|---|---|---|---|
+| -100 to -60 | 15% / 44.5 / -0.7% / 32.6 | 16% / 45.9 / -1.1% / 32.3 | (none) |
+| -60 to -20 | 26% / 47.6 / -0.4% / 30.3 | 30% / 50.5 / +0.1% / 28.0 | 16% / 44.0 / -3.5% / 30.3 |
+| -20 to +20 | 28% / 49.4 / -0.1% / 28.6 | 31% / 52.6 / +0.8% / 25.7 | 43% / 53.0 / +1.9% / 22.0 |
+| +20 to +60 | 25% / 50.0 / 0.0% / 26.0 | 20% / 52.3 / +0.9% / 24.9 | 36% / 59.2 / +7.4% / 13.8 |
+| +60 to +100 | 6% / 50.2 / +0.1% / 25.9 | 4% / 54.0 / +1.7% / 25.6 | 5% / 60.6 / +9.1% / 9.8 |
+| all cases | 48.4 / -0.2% / 28.8 | 49.8 / 0.0% / 27.6 | 54.5 / +2.9% / 21.4 |
+
+The old score in the same ranges (2016-2021, Short): -100 to -60 ended higher 52.0, +60 to +100 47.4 (the wrong way round).
+
+Years 2016-2026 where the +20-and-above group beat the below -20 group: Short 7/11 ended higher, 9/11 fewer big falls;
+Medium 8/11 and 8/11; Long 9/11 and 11/11.
+
+With platform rule 2's bands (Red below 40) 83-90% of stocks are Red on this score, because it centres on 0. A score whose
+sign means something needs bands around 0 (owner decision).
