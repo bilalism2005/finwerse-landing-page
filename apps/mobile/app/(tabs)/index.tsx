@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
+  findNodeHandle,
   Platform,
   Pressable,
   RefreshControl,
@@ -15,7 +16,7 @@ import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppStore, Timeframe } from '../../src/store';
-import { getTopStocks, getCachedTopStocks, StockItem } from '../../src/api/stockService';
+import { getCachedTopRanked, getTopRanked } from '../../src/api/stockService';
 import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
 import { warmStockScreen } from '../../src/stock/warm';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
@@ -25,7 +26,13 @@ import { displayName } from '../../src/search/matcher';
 import { buildRowLabel, scoreDisplay } from '../../src/search/rowLabel';
 import { applyTopResponse, failureKind, hasRows, visibleTop, type TopMap } from '../../src/search/topStocksState';
 import { getBandColor } from '../../src/theme/score-band';
-import { HORIZON_CONTEXT, SCORE_TIP, centreBar, periodSegments } from '../../src/home/homeCopy';
+import {
+  HELP_BUTTON, SCORE_TIP, TOP_EMPTY, TOP_ERROR, TOP_HEADING, TOP_REFRESH_FAILED,
+  periodSegments, topBottomLine, topDateLine, topTile,
+  type TopRanked, type TopRankedItem,
+} from '../../src/home/homeCopy';
+import { HowThisListWorksSheet } from '../../components/home/HowThisListWorksSheet';
+import { SPACE } from '../../src/theme/layout';
 import { warmUpBackend } from '../../src/api/client';
 import { IconSymbol } from '../../components/ui/IconSymbol';
 import { useThemeTokens } from '../../src/store/themeStore';
@@ -90,13 +97,30 @@ export default function HomeScreen() {
   // Rows are stored PER timeframe: a response only ever fills its own slot, so a late response for an old
   // timeframe can never replace or blank the visible list (skeleton only when the selected slot is empty).
   // The ref is the synchronous source of truth for "are rows showing?" decisions inside async code.
-  const [topMap, setTopMap] = useState<TopMap<StockItem>>({});
-  const topRef = useRef<TopMap<StockItem>>({});
-  const commitTop = useCallback((tf: Timeframe, stocks: StockItem[]) => {
-    topRef.current = applyTopResponse(topRef.current, tf, stocks);
+  // Home top 10 by rank (rule 73): the items in the server's order, plus per period the date, mv_conf and rank_total
+  // the heading, the line under the list and the help sheet use. Both are written together, per period.
+  const [topMap, setTopMap] = useState<TopMap<TopRankedItem>>({});
+  const topRef = useRef<TopMap<TopRankedItem>>({});
+  const [topMeta, setTopMeta] = useState<Partial<Record<Timeframe, Omit<TopRanked, 'items'>>>>({});
+  const commitTop = useCallback((tf: Timeframe, res: TopRanked) => {
+    const { items, ...meta } = res;
+    topRef.current = applyTopResponse(topRef.current, tf, items);
     setTopMap(topRef.current);
+    setTopMeta((m) => ({ ...m, [tf]: meta }));
   }, []);
   const topStocks = visibleTop(topMap, selectedTimeframe);
+  const meta = topMeta[selectedTimeframe];
+
+  // "How this list works" sheet (rule 73h): focus goes back to the "?" when it closes.
+  const [helpOpen, setHelpOpen] = useState(false);
+  const helpRef = useRef<View>(null);
+  const closeHelp = useCallback(() => {
+    setHelpOpen(false);
+    setTimeout(() => {
+      const node = helpRef.current ? findNodeHandle(helpRef.current) : null;
+      if (node) AccessibilityInfo.setAccessibilityFocus(node);
+    }, 350);
+  }, []);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -140,10 +164,10 @@ export default function HomeScreen() {
       try {
         // Step 1: Immediately render from local cache if present (0ms!)
         if (!isRefresh && !hasRows(topRef.current, tf)) {
-          const cached = await getCachedTopStocks('overall', tf);
+          const cached = await getCachedTopRanked(tf);
           // Re-check after the await: a fresher response for this timeframe may
           // have landed while the cache was being read; never overwrite it.
-          if (cached && cached.length > 0 && !hasRows(topRef.current, tf)) {
+          if (cached && cached.items.length > 0 && !hasRows(topRef.current, tf)) {
             commitTop(tf, cached);
             markSettled(tf);
             if (current()) setLoading(false);
@@ -151,15 +175,14 @@ export default function HomeScreen() {
         }
 
         // Step 2: Fetch fresh data
-        const res = await getTopStocks('overall', tf, 10);
-        commitTop(tf, res.stocks ?? []);
+        commitTop(tf, await getTopRanked(tf));
         markSettled(tf);
       } catch (e) {
         markSettled(tf);
         console.error('Failed to load top stocks:', e);
         if (current()) {
           if (failureKind(topRef.current, tf) === 'error') {
-            setError("Couldn't load the strongest signals. Check your connection.");
+            setError(TOP_ERROR);
           } else {
             setRefreshFailed(true); // rows (cached or earlier) stay; tell the user they are not fresh
           }
@@ -182,11 +205,10 @@ export default function HomeScreen() {
     (['short', 'medium', 'long'] as Timeframe[]).filter((t) => t !== selectedTimeframe).forEach(async (t) => {
       try {
         if (!hasRows(topRef.current, t)) {
-          const cached = await getCachedTopStocks('overall', t);
-          if (cached && cached.length > 0 && !hasRows(topRef.current, t)) { commitTop(t, cached); markSettled(t); }
+          const cached = await getCachedTopRanked(t);
+          if (cached && cached.items.length > 0 && !hasRows(topRef.current, t)) { commitTop(t, cached); markSettled(t); }
         }
-        const res = await getTopStocks('overall', t, 10);
-        commitTop(t, res.stocks ?? []);
+        commitTop(t, await getTopRanked(t));
         markSettled(t);
       } catch {
         // the visible timeframe is unaffected; this one loads again when it is selected
@@ -296,11 +318,8 @@ export default function HomeScreen() {
         value={selectedTimeframe}
         onChange={setTimeframe}
         tokens={tokens}
-        style={{ marginBottom: 8 }}
+        style={{ marginBottom: SPACE.md }}
       />
-
-      {/* Context sentence */}
-      <Text style={styles.contextSentence} maxFontSizeMultiplier={1.6}>{HORIZON_CONTEXT[selectedTimeframe]}</Text>
 
       {showSearchSection ? (
         <View style={styles.listSection}>
@@ -400,22 +419,18 @@ export default function HomeScreen() {
               </Pressable>
             </View>
           )}
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle} accessibilityRole="header">Strongest signals</Text>
-            <Text style={styles.sectionMeta}>Score -100 to 100</Text>
-          </View>
-
           {topStocks.length === 0 && (loading || !settled[selectedTimeframe]) && !error ? (
-            <View accessible accessibilityRole="progressbar" accessibilityLabel="Loading strongest signals" accessibilityLiveRegion="polite">
+            <View accessible accessibilityRole="progressbar" accessibilityLabel="Loading the top 10 stocks" accessibilityLiveRegion="polite">
             {SKELETON_ROWS.map((i) => (
               <View key={i} style={styles.row} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                <View style={styles.skeletonBlockSmall} />
-                <View style={styles.rowMiddle}>
+                <View style={styles.tileLeft}>
                   <View style={styles.skeletonBlockTicker} />
                   <View style={styles.skeletonBlockDescriptor} />
-                  <View style={styles.skeletonBar} />
                 </View>
-                <View style={styles.skeletonBlockScore} />
+                <View style={styles.tileRight}>
+                  <View style={styles.skeletonBlockPrice} />
+                  <View style={styles.skeletonBlockRise} />
+                </View>
               </View>
             ))}
             </View>
@@ -438,54 +453,71 @@ export default function HomeScreen() {
               </Pressable>
             </View>
           ) : topStocks.length === 0 ? (
-            <Text style={styles.hintText}>
-              No ranked signals yet for this timeframe. Check back after today's market update.
-            </Text>
+            <Text style={styles.hintText}>{TOP_EMPTY}</Text>
           ) : (
             <>
+            {/* Heading row (rule 73h): the "?" sits right after the heading text, never on the date line */}
+            <View style={styles.headingRow}>
+              <Text style={styles.heading} accessibilityRole="header" maxFontSizeMultiplier={1.6}>{TOP_HEADING}</Text>
+              <Pressable
+                ref={helpRef}
+                onPress={() => setHelpOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel={HELP_BUTTON.label}
+                accessibilityHint={HELP_BUTTON.hint}
+                style={styles.helpButton}
+              >
+                {({ pressed }) => (
+                  <View style={pressed ? styles.helpIconPressed : null}>
+                    <IconSymbol name="questionmark.circle" size={18} color={tokens.textSecondary} />
+                  </View>
+                )}
+              </Pressable>
+            </View>
+            {topDateLine(meta?.score_date) ? (
+              <Text style={styles.dateLine} maxFontSizeMultiplier={1.6}>{topDateLine(meta?.score_date)}</Text>
+            ) : null}
             {refreshFailed && (
               <Text style={styles.refreshNote} accessibilityLiveRegion="polite" maxFontSizeMultiplier={1.6}>
-                Couldn't refresh. Showing the last saved scores.
+                {TOP_REFRESH_FAILED}
               </Text>
             )}
             <Animated.View key={selectedTimeframe} entering={listFade}>
-            {topStocks.map((stock, index) => {
-              const bar = centreBar(stock.score);
+            {/* Shown in the order received (rule 73c); never re-sorted here */}
+            {topStocks.map((item) => {
+              const tile = topTile(item, meta?.score_date);
               return (
                 <PressableScale
-                  key={stock.symbol}
-                  onPressIn={() => warmStock(stock.symbol)}
-                  onPress={() => router.push(`/stock/${stock.symbol}`)}
+                  key={item.symbol}
+                  onPressIn={() => warmStock(item.symbol)}
+                  onPress={() => router.push(`/stock/${item.symbol}`)}
                   accessibilityRole="button"
-                  accessibilityLabel={buildRowLabel({ symbol: stock.symbol, rank: index + 1, score: stock.score })}
+                  accessibilityLabel={tile.a11y}
                   accessibilityHint="Opens stock detail"
                   style={styles.row}
                   pressedStyle={styles.rowPressed}
                 >
-                  <Text style={styles.rank}>{String(index + 1).padStart(2, '0')}</Text>
-                  <View style={styles.rowMiddle}>
-                    <Text style={styles.ticker} maxFontSizeMultiplier={1.6}>{stock.symbol}</Text>
-                    {stock.sector ? <Text style={styles.descriptor} numberOfLines={1} maxFontSizeMultiplier={1.6}>{stock.sector}</Text> : null}
-                    <View style={styles.signalBarTrack} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                      <View style={styles.signalBarLine} />
-                      {bar && bar.width > 0 ? (
-                        <View
-                          style={[styles.signalBarFill, { left: `${bar.left}%`, width: `${bar.width}%`, backgroundColor: getBandColor(tokens, bar.band) }]}
-                        />
-                      ) : null}
-                      <View style={styles.signalBarTick} />
-                    </View>
+                  <View style={styles.tileLeft}>
+                    <Text style={styles.ticker} numberOfLines={1} maxFontSizeMultiplier={1.6}>{tile.title}</Text>
+                    {tile.subtitle ? (
+                      <Text style={styles.descriptor} numberOfLines={1} maxFontSizeMultiplier={1.6}>{tile.subtitle}</Text>
+                    ) : null}
                   </View>
-                  <ScoreBlock score={stock.score} tokens={tokens} styles={styles} />
+                  <View style={styles.tileRight}>
+                    {tile.price ? <Text style={styles.price} maxFontSizeMultiplier={1.6}>{tile.price}</Text> : null}
+                    {tile.rise ? <Text style={styles.rise} maxFontSizeMultiplier={1.6}>{tile.rise}</Text> : null}
+                  </View>
                 </PressableScale>
               );
             })}
             </Animated.View>
+            <Text style={styles.bottomLine} maxFontSizeMultiplier={1.6}>{topBottomLine(meta?.mv_conf)}</Text>
             </>
           )}
         </View>
       )}
     </ScrollView>
+    <HowThisListWorksSheet visible={helpOpen} rankTotal={meta?.rank_total} tokens={tokens} onClose={closeHelp} />
     </SafeAreaView>
   );
 }
@@ -574,11 +606,6 @@ function createStyles(tokens: ThemeTokens) {
     segmentTextSelected: {
       color: tokens.onAccent,
     },
-    contextSentence: {
-      fontSize: 13,
-      color: tokens.textSecondary,
-      marginBottom: 24,
-    },
     listSection: {
       gap: 0,
     },
@@ -610,10 +637,6 @@ function createStyles(tokens: ThemeTokens) {
       fontWeight: '700',
       color: tokens.textPrimary,
     },
-    sectionMeta: {
-      fontSize: 12,
-      color: tokens.textTertiary,
-    },
     row: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -629,16 +652,6 @@ function createStyles(tokens: ThemeTokens) {
       fontSize: 13,
       color: tokens.textSecondary,
       paddingBottom: 8,
-    },
-    rank: {
-      fontSize: 12,
-      color: tokens.textTertiary,
-      fontVariant: ['tabular-nums'],
-      width: 18,
-    },
-    rowMiddle: {
-      flex: 1,
-      gap: 8,
     },
     resultMiddle: {
       flex: 1,
@@ -656,32 +669,6 @@ function createStyles(tokens: ThemeTokens) {
     descriptor: {
       fontSize: 13,
       color: tokens.textTertiary,
-    },
-    // Centre-out bar (spec/ui.md "Home clarity fixes" 2026-12-27): 4 px track, 1 x 8 px centre tick, band-colour fill.
-    signalBarTrack: {
-      height: 8,
-      justifyContent: 'center',
-      marginTop: 4,
-    },
-    signalBarLine: {
-      height: 4,
-      borderRadius: 2,
-      backgroundColor: tokens.dividerSubtle,
-    },
-    signalBarFill: {
-      position: 'absolute',
-      top: 2,
-      height: 4,
-      borderRadius: 2,
-    },
-    signalBarTick: {
-      position: 'absolute',
-      left: '50%',
-      marginLeft: -0.5,
-      top: 0,
-      width: 1,
-      height: 8,
-      backgroundColor: tokens.textTertiary,
     },
     scoreColumn: {
       minWidth: 56,
@@ -745,12 +732,6 @@ function createStyles(tokens: ThemeTokens) {
       fontSize: 15,
       textDecorationLine: 'underline',
     },
-    skeletonBlockSmall: {
-      width: 18,
-      height: 12,
-      borderRadius: 4,
-      backgroundColor: tokens.elevatedSurface,
-    },
     skeletonBlockTicker: {
       width: 80,
       height: 14,
@@ -763,14 +744,75 @@ function createStyles(tokens: ThemeTokens) {
       borderRadius: 4,
       backgroundColor: tokens.elevatedSurface,
     },
-    skeletonBar: {
-      height: 3,
-      borderRadius: 2,
+    // Home top 10 tile (rule 73d): name and ticker left; price and rise level right, neutral colours only.
+    tileLeft: {
+      flex: 1,
+      gap: 4,
+    },
+    // maxWidth (design/layout review 2027-01-02): at the largest text size on a 360 px phone a long rise line would
+    // otherwise leave the name almost no room; it wraps onto a second line instead.
+    tileRight: {
+      flexShrink: 0,
+      maxWidth: '62%',
+      alignItems: 'flex-end',
+      gap: 4,
+    },
+    price: {
+      fontSize: 16,
+      fontWeight: '600',
+      color: tokens.textPrimary,
+      fontVariant: ['tabular-nums'],
+      textAlign: 'right',
+    },
+    rise: {
+      fontSize: 13,
+      color: tokens.textSecondary,
+      fontVariant: ['tabular-nums'],
+      textAlign: 'right',
+    },
+    // Heading row (rule 73h): the "?" follows the heading text; its 44 x 44 area centres the 18 pt icon.
+    headingRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      minHeight: 44,
+    },
+    heading: {
+      flexShrink: 1,
+      fontSize: 15,
+      fontWeight: '600',
+      color: tokens.textPrimary,
+    },
+    helpButton: {
+      flexShrink: 0,
+      width: 44,
+      height: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    helpIconPressed: {
+      opacity: 0.5,
+    },
+    dateLine: {
+      fontSize: 13,
+      color: tokens.textSecondary,
+      marginTop: 2,
+      marginBottom: SPACE.sm,
+    },
+    bottomLine: {
+      fontSize: 13,
+      lineHeight: 18,
+      color: tokens.textTertiary,
+      marginTop: SPACE.md,
+    },
+    skeletonBlockPrice: {
+      width: 72,
+      height: 16,
+      borderRadius: 4,
       backgroundColor: tokens.elevatedSurface,
     },
-    skeletonBlockScore: {
-      width: 32,
-      height: 22,
+    skeletonBlockRise: {
+      width: 96,
+      height: 10,
       borderRadius: 4,
       backgroundColor: tokens.elevatedSurface,
     },

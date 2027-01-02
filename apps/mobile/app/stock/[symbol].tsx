@@ -12,17 +12,16 @@ import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { AnimatedBar } from '../../components/ui/AnimatedBar';
 import { ProbabilityCard } from '../../components/stock/ProbabilityCard';
 import { IconSymbol } from '../../components/ui/IconSymbol';
-import { useResolvedMode, useThemeTokens } from '../../src/store/themeStore';
+import { useThemeTokens } from '../../src/store/themeStore';
 import type { ThemeTokens } from '../../src/theme/tokens';
-import { getBand, getBandColor, getBadgeBackground, getBadgeBorder, badgeInset, Band } from '../../src/theme/score-band';
+import { getBand, getBandColor, Band } from '../../src/theme/score-band';
 import { PERIOD_RANGE } from '../../src/home/homeCopy';
 import { stockQuestion } from '../../src/chat/prefill';
 
-type PillarKey = 'technical' | 'safety' | 'sentiment';
-
-// spec/ui.md Score hero: 3-way status pill mapping
-// Owner 2026-12-24: the app-wide band words (Weak / Okayish / Strong), no "momentum".
-const BAND_STATUS_WORD: Record<Band, string> = {
+// Owner 2027-01-02 (probability-scores.md rule 73a, TEMPORARY until the technical score redesign): this screen shows no
+// Overall, Technical or Safety score. Only the News mood row is kept, in its own small card under the scores card.
+// The app-wide band words (Weak / Okayish / Strong).
+const BAND_WORD: Record<Band, string> = {
   green: 'Strong',
   amber: 'Okayish',
   red: 'Weak',
@@ -37,15 +36,8 @@ const HORIZON_SPAN: Record<Timeframe, string> = {
 
 const NOT_AVAILABLE_NOTE = 'No recent news';
 
-// Owner 2026-12-24: plain names a total beginner understands; the band word replaces the longer note.
-const PILLAR_ROWS: { key: PillarKey; label: string }[] = [
-  { key: 'technical', label: 'Price trend' },
-  { key: 'safety', label: 'Company finances' },
-  { key: 'sentiment', label: 'News mood' },
-];
-
 function isNotAvailable(value: number | string | null | undefined): boolean {
-  return value === 'Not Available' || value === null || value === undefined;
+  return value === 'Not Available' || value === null || value === undefined || !Number.isFinite(Number(value));
 }
 
 function progressBarWidthPercent(score: number): number {
@@ -54,7 +46,6 @@ function progressBarWidthPercent(score: number): number {
 
 export default function StockDetailScreen() {
   const tokens = useThemeTokens();
-  const mode = useResolvedMode();
   const styles = useMemo(() => createStyles(tokens), [tokens]);
   const { symbol } = useLocalSearchParams<{ symbol: string }>();
   const router = useRouter();
@@ -73,9 +64,12 @@ export default function StockDetailScreen() {
   const error = !scores.data && scores.error
     ? ((scores.error as any)?.response?.status === 404
         ? `We don't have data for ${upper}.`
-        : `Couldn't load ${upper}'s score. Please try again.`)
+        : `Couldn't load ${upper}'s news mood. Please try again.`)
     : null;
-  const hasOverall = !!data && data.overall !== null && Number.isFinite(Number(data.overall));
+  const mood = data?.sentiment ?? null;
+  const moodNa = isNotAvailable(mood);
+  const moodValue = moodNa ? 0 : Number(mood);
+  const moodBand = moodNa ? null : getBand(moodValue);
   const fade = FadeIn.duration(150).reduceMotion(ReduceMotion.System);
 
   return (
@@ -108,9 +102,9 @@ export default function StockDetailScreen() {
       {/* Owner 2026-12-24: the probability scores card comes first, with its own Short / Medium / Long tabs */}
       {upper ? <ProbabilityCard symbol={upper} initialTimeframe={selectedTimeframe || 'short'} tokens={tokens} /> : null}
 
-      {/* The overall score and its parts, wrapped in one card that carries its own timeframe tabs */}
-      <View style={styles.scoresCard}>
-      <Text style={styles.cardTitle} accessibilityRole="header">Finwerse score</Text>
+      {/* News mood (rule 73a): the one score row kept on this screen, with its own period tabs */}
+      <View style={styles.moodCard}>
+      <Text style={styles.cardTitle} accessibilityRole="header">News mood</Text>
       <SegmentedControl
         options={(Object.keys(HORIZON_SPAN) as Timeframe[]).map((v) => ({ value: v, label: HORIZON_SPAN[v] }))}
         value={timeframe}
@@ -119,98 +113,45 @@ export default function StockDetailScreen() {
         style={{ marginBottom: 6, backgroundColor: tokens.secondarySurface }}
       />
 
-      {/* Score hero + "Why this score?" — loading skeleton / error / populated */}
-      {loading ? (
-        <>
-          {/* Score hero skeleton — matches heroSection's left score + right status pill shape */}
-          <View style={styles.heroSection}>
-            <View style={styles.skeletonHeroScore} />
-            <View style={styles.skeletonStatusPill} />
+      {loading && !data ? (
+        <View style={styles.pillarRow} accessible accessibilityRole="progressbar" accessibilityLabel="Loading news mood">
+          <View style={styles.pillarRowTop}>
+            <View style={styles.skeletonPillarLabel} />
+            <View style={styles.skeletonPillarValue} />
           </View>
-
-          {/* "Why this score?" skeleton — matches the 3 pillar rows' shape */}
-          <View style={styles.skeletonSectionTitle} />
-          <View style={styles.pillarSection}>
-            {PILLAR_ROWS.map((pillar, index) => {
-              const isLast = index === PILLAR_ROWS.length - 1;
-              return (
-                <View key={pillar.key} style={[styles.pillarRow, !isLast && styles.pillarRowDivider]}>
-                  <View style={styles.pillarRowTop}>
-                    <View style={styles.skeletonPillarLabel} />
-                    <View style={styles.skeletonPillarValue} />
-                  </View>
-                  <View style={styles.pillarBarTrack}>
-                    <View style={styles.skeletonPillarBarFill} />
-                  </View>
-                </View>
-              );
-            })}
+          <View style={styles.pillarBarTrack}>
+            <View style={styles.skeletonPillarBarFill} />
           </View>
-        </>
-      ) : error || !hasOverall ? (
-        <Pressable style={styles.errorBox} onPress={() => void scores.refresh()}>
-          <Text style={styles.errorText}>{error || 'The score for this stock is not available yet.'}</Text>
-          <Text style={styles.retryText}>Tap to Retry</Text>
+        </View>
+      ) : error ? (
+        <Pressable
+          style={styles.errorBox}
+          onPress={() => void scores.refresh()}
+          accessibilityRole="button"
+          accessibilityLabel={`${error} Tap to retry`}
+        >
+          <Text style={styles.errorText}>{error}</Text>
+          <Text style={styles.retryText}>Tap to retry</Text>
         </Pressable>
       ) : (
         <Animated.View key={timeframe} entering={fade}>
-          {/* Score hero: fades to the new timeframe's numbers (150 ms, opacity only) */}
-          <View style={styles.heroSection}>
-            {/* Alignment pass 2026-12-24: the score sits on the card's left edge like every other line; the band pill on the right */}
-            <View>
-              <Text style={[styles.heroScore, { color: getBandColor(tokens, getBand(Number(data!.overall))) }]}>
-                {Math.round(Number(data!.overall))}
+          <View style={styles.pillarRow}>
+            <View style={styles.pillarRowTop}>
+              <Text style={styles.pillarLabel}>News mood</Text>
+              <Text style={[styles.pillarValue, { color: moodNa ? tokens.textSecondary : getBandColor(tokens, moodBand as Band) }]}>
+                {moodNa ? NOT_AVAILABLE_NOTE : `${BAND_WORD[moodBand as Band]} ${Math.round(moodValue)}`}
               </Text>
-              <Text style={styles.heroScale}>scale −100 to 100</Text>
             </View>
-            {(() => {
-              const band = getBand(Number(data!.overall));
-              const color = getBandColor(tokens, band);
-              return (
-                <View style={[styles.statusPill, { backgroundColor: getBadgeBackground(tokens, band, mode), ...getBadgeBorder(tokens, band, mode), ...badgeInset(getBadgeBorder(tokens, band, mode), 12, 8) }]}>
-                  <View style={[styles.statusDot, { backgroundColor: color }]} />
-                  <Text style={[styles.statusPillText, { color }]}>{BAND_STATUS_WORD[band]}</Text>
-                </View>
-              );
-            })()}
-          </View>
-
-          {/* Why this score? */}
-          <Text style={styles.sectionTitle}>Why this score?</Text>
-          <View style={styles.pillarSection}>
-            {PILLAR_ROWS.map((pillar, index) => {
-              const rawValue = data![pillar.key];
-              const na = isNotAvailable(rawValue);
-              const numericValue = na ? 0 : Number(rawValue);
-              const band = na ? null : getBand(numericValue);
-              const word = na ? NOT_AVAILABLE_NOTE : BAND_STATUS_WORD[band as Band];
-              const isLast = index === PILLAR_ROWS.length - 1;
-              return (
-                <View key={pillar.key} style={[styles.pillarRow, !isLast && styles.pillarRowDivider]}>
-                  <View style={styles.pillarRowTop}>
-                    <Text style={styles.pillarLabel}>{pillar.label}</Text>
-                    <Text
-                      style={[
-                        styles.pillarValue,
-                        { color: na ? tokens.textSecondary : getBandColor(tokens, band as Band) },
-                      ]}
-                    >
-                      {na ? word : `${word} ${Math.round(numericValue)}`}
-                    </Text>
-                  </View>
-                  {!na && (
-                    <View style={styles.pillarBarTrack}>
-                      <AnimatedBar percent={progressBarWidthPercent(numericValue)} fillStyle={styles.pillarBarFill} />
-                    </View>
-                  )}
-                </View>
-              );
-            })}
+            {!moodNa && (
+              <View style={styles.pillarBarTrack}>
+                <AnimatedBar percent={progressBarWidthPercent(moodValue)} fillStyle={styles.pillarBarFill} />
+              </View>
+            )}
           </View>
         </Animated.View>
       )}
       {/* "Ask AI about this" (spec/ui.md Stock Detail, 2026-12-27): fills the question in Ask AI, never sends it.
-          Shown also when the score failed to load; hidden during the first load. */}
+          Shown also when the news mood failed to load; hidden during the first load. */}
       {!loading && upper ? (
         <Pressable
           onPress={() => router.navigate({ pathname: '/(tabs)/chat', params: { ask: stockQuestion(upper, PERIOD_RANGE[timeframe]) } })}
@@ -291,52 +232,6 @@ function createStyles(tokens: ThemeTokens) {
       color: tokens.textSecondary,
       marginTop: 2,
     },
-    segmentedControl: {
-      flexDirection: 'row',
-      backgroundColor: tokens.elevatedSurface,
-      borderRadius: 12,
-      padding: 4,
-      marginBottom: 24,
-    },
-    segment: {
-      flex: 1,
-      paddingVertical: 12,
-      alignItems: 'center',
-      borderRadius: 10,
-      backgroundColor: 'transparent',
-    },
-    segmentSelected: {
-      backgroundColor: tokens.accent,
-    },
-    segmentText: {
-      color: tokens.textSecondary,
-      fontSize: 13,
-      fontWeight: '600',
-    },
-    segmentTextSelected: {
-      color: tokens.onAccent,
-    },
-    // Loading skeleton (item 4, spec/ui.md → Screen: Stock Detail) — matches the score-hero +
-    // "Why this score?" pillar-row shape, same block-based pattern as Home/Portfolio/Health.
-    skeletonHeroScore: {
-      width: 120,
-      height: 50,
-      borderRadius: 8,
-      backgroundColor: tokens.secondarySurface,
-    },
-    skeletonStatusPill: {
-      width: 130,
-      height: 28,
-      borderRadius: 999,
-      backgroundColor: tokens.secondarySurface,
-    },
-    skeletonSectionTitle: {
-      width: 140,
-      height: 19,
-      borderRadius: 4,
-      backgroundColor: tokens.secondarySurface,
-      marginBottom: 12,
-    },
     skeletonPillarLabel: {
       width: 80,
       height: 15,
@@ -360,7 +255,7 @@ function createStyles(tokens: ThemeTokens) {
       backgroundColor: tokens.secondarySurface,
       borderRadius: 16,
       alignItems: 'center',
-      marginBottom: 24,
+      marginTop: 12,
     },
     errorText: {
       color: tokens.negative,
@@ -373,9 +268,8 @@ function createStyles(tokens: ThemeTokens) {
       fontSize: 15,
       fontWeight: '600',
     },
-    scoresCard: {
+    moodCard: {
       padding: 16,
-      paddingBottom: 4,
       borderRadius: 16,
       backgroundColor: tokens.elevatedSurface,
     },
@@ -385,70 +279,8 @@ function createStyles(tokens: ThemeTokens) {
       color: tokens.textPrimary,
       marginBottom: 16,
     },
-    heroSection: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: 12,
-    },
-    heroScoreRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-end',
-    },
-    heroScore: {
-      fontSize: 48,
-      lineHeight: 54,
-      fontWeight: '700',
-      fontVariant: ['tabular-nums'],
-    },
-    periodLine: {
-      fontSize: 13,
-      fontWeight: '600',
-      color: tokens.textSecondary,
-      marginBottom: 20,
-    },
-    heroScale: {
-      fontSize: 13,
-      color: tokens.textSecondary,
-      marginTop: 2,
-    },
-    heroScoreSuffix: {
-      fontSize: 16,
-      color: tokens.textTertiary,
-      marginBottom: 8,
-    },
-    statusPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 999,
-    },
-    statusDot: {
-      width: 6,
-      height: 6,
-      borderRadius: 3,
-    },
-    statusPillText: {
-      fontSize: 13,
-      fontWeight: '600',
-    },
-    sectionTitle: {
-      fontSize: 19,
-      fontWeight: '700',
-      color: tokens.textPrimary,
-      marginBottom: 12,
-    },
-    pillarSection: {
-      marginBottom: 8,
-    },
     pillarRow: {
       paddingVertical: 16,
-    },
-    pillarRowDivider: {
-      borderBottomWidth: 1,
-      borderBottomColor: tokens.dividerStrong,   // inside the elevated card the subtle divider was 1.08:1 (design review 2026-12-24)
     },
     pillarRowTop: {
       flexDirection: 'row',

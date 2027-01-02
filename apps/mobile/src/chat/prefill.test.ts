@@ -25,7 +25,7 @@ test('ask is capped at 300 characters', () => {
 });
 
 test('the questions from Stock Detail and Health', () => {
-  assert.equal(stockQuestion('reliance', '1-4 months'), 'Why does RELIANCE have this score for 1-4 months?');
+  assert.equal(stockQuestion('reliance', '1-4 months'), 'Tell me about RELIANCE for 1-4 months.');
   assert.equal(healthQuestion('Medium (1-4 months)'), 'What is weak in my portfolio for Medium (1-4 months), and why?');
 });
 

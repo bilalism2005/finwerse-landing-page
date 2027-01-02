@@ -6,14 +6,7 @@ import { coerceScore } from '../search/indexUtils';
 import { parseLivePrice } from '../probability/lines';
 import type { LivePrice } from '../probability/lines';
 import type { AxiosRequestConfig } from 'axios';
-
-const CACHE_KEY_TOP_STOCKS = '@finwerse/top_stocks_cache_v2_';
-
-export interface StockItem {
-  symbol: string;
-  score: number;
-  sector?: string | null;
-}
+import { parseTopRanked, type TopRanked } from '../home/homeCopy';
 
 export interface StockScoreDetail {
   symbol: string;
@@ -25,41 +18,27 @@ export interface StockScoreDetail {
   last_updated?: string;
 }
 
-/**
- * Fetch the top stocks from the API, with the last answer cached for offline use
- */
-export async function getTopStocks(
-  scoreType: string = 'overall',
-  timeframe: Timeframe = 'short',
-  limit: number = 10
-): Promise<{ stocks: StockItem[]; fromCache?: boolean }> {
-  const cacheKey = `${CACHE_KEY_TOP_STOCKS}${scoreType}_${timeframe}`;
+// Home top 10 by rank (owner 2027-01-02, probability-scores.md rule 73; spec/ui.md Home). Saved per period under its own
+// key, so a list saved from the old GET /stocks/top is never shown in the new tile.
+const CACHE_KEY_TOP_RANKED = 'home-top-ranked-v1:';
 
-  // The server leaves out thinly traded stocks (the same rule as the chat's list), so this is not read straight
-  // from Supabase: that cannot filter by traded value. A failure is thrown: the screen keeps the cached rows it
-  // already shows and says they are not fresh, or shows its error state.
-  const res = await apiClient.get(`/stocks/top?score_type=${scoreType}&timeframe=${timeframe}&limit=${limit}&liquid=true`);
-  if (!Array.isArray(res.data)) throw new Error('unexpected top stocks response');
-  const stocks: StockItem[] = res.data.map((item: any) => ({
-    symbol: item.symbol,
-    score: Number(item.score) || 0,
-    sector: item.sector,
-  }));
-  if (stocks.length > 0) AsyncStorage.setItem(cacheKey, JSON.stringify(stocks)).catch(() => {});
-  return { stocks };
+/**
+ * The period's top 10 from GET /stocks/top-ranked, in the server's order. A failure is thrown: the screen keeps the saved
+ * rows it already shows and says they are not fresh, or shows its error state.
+ */
+export async function getTopRanked(timeframe: Timeframe): Promise<TopRanked> {
+  const res = await apiClient.get(`/stocks/top-ranked?timeframe=${timeframe}`);
+  const parsed = parseTopRanked(res.data, timeframe);
+  if (!parsed) throw new Error('unexpected top-ranked response');
+  if (parsed.items.length > 0) AsyncStorage.setItem(`${CACHE_KEY_TOP_RANKED}${timeframe}`, JSON.stringify(parsed)).catch(() => {});
+  return parsed;
 }
 
-/**
- * Get cached top stocks immediately (0ms synchronous-like read)
- */
-export async function getCachedTopStocks(
-  scoreType: string = 'overall',
-  timeframe: Timeframe = 'short'
-): Promise<StockItem[] | null> {
+/** The saved copy of a period's top 10, or null. */
+export async function getCachedTopRanked(timeframe: Timeframe): Promise<TopRanked | null> {
   try {
-    const cacheKey = `${CACHE_KEY_TOP_STOCKS}${scoreType}_${timeframe}`;
-    const cached = await AsyncStorage.getItem(cacheKey);
-    return cached ? JSON.parse(cached) : null;
+    const cached = await AsyncStorage.getItem(`${CACHE_KEY_TOP_RANKED}${timeframe}`);
+    return cached ? parseTopRanked(JSON.parse(cached), timeframe) : null;
   } catch {
     return null;
   }

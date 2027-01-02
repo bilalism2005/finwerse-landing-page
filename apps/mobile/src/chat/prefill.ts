@@ -17,9 +17,12 @@ export function prefillText(current: string, ask: unknown): string | null {
   return q;
 }
 
-/** Stock Detail's question (K3); `range` is the Finwerse score card's selected tab, e.g. "1-4 months". */
+/**
+ * Stock Detail's question (K3, 2027-01-02): the page no longer shows the Finwerse score, so the question does not say
+ * "this score". `range` is the News mood card's selected tab, e.g. "1-4 months".
+ */
 export function stockQuestion(symbol: string, range: string): string {
-  return `Why does ${symbol.toUpperCase()} have this score for ${range}?`;
+  return `Tell me about ${symbol.toUpperCase()} for ${range}.`;
 }
 
 /** Health's "Ask AI about this" question (portfolio-health.md H4); `period` like "Medium (1-4 months)". */
