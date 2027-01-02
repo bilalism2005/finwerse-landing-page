@@ -406,15 +406,18 @@ class SqlRepository:
 
     def probability_rows(self, symbol):
         """The stock's latest stored scores-card rows, one per timeframe, as GET /stocks/{symbol}/probability reads them:
-        {"score_date": date, "rows": [dict]}; None when the daily stage has written none. Read only."""
+        {"score_date": date, "base_close": float | None, "rows": [dict]}; None when the daily stage has written none. `base_close` is the
+        stored daily close on score_date, read in the same query as the rows (probability-scores.md rule 72b). Read only."""
         import models
         from sqlalchemy import func
+        from services.probability_levels import base_close_column
         T = models.StockProbabilityDaily
 
         def run(db):
             latest = db.query(func.max(T.score_date)).filter(T.stock_symbol == symbol).scalar()
             if latest is None:
                 return None
-            rows = db.query(T).filter(T.stock_symbol == symbol, T.score_date == latest).all()
-            return {"score_date": latest, "rows": [{f: getattr(r, f) for f in self.PROBABILITY_FIELDS} for r in rows]}
+            got = db.query(T, base_close_column(T).label("base_close")).filter(T.stock_symbol == symbol, T.score_date == latest).all()
+            return {"score_date": latest, "base_close": (float(got[0][1]) if got and got[0][1] is not None else None),
+                    "rows": [{f: getattr(g[0], f) for f in self.PROBABILITY_FIELDS} for g in got]}
         return self._q(run)

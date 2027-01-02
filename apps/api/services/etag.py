@@ -15,6 +15,7 @@ from starlette.responses import Response
 ETAG_PATH_PREFIXES = ("/stocks/", "/portfolio/health", "/portfolio/holdings", "/alerts",
                       "/sentiment-feed", "/analyzer/impulse")
 SKIP_PREFIXES = ("/chat", "/stocks/search-index")
+SKIP_SUFFIXES = ("/live-price",)     # GET /stocks/{symbol}/live-price: Cache-Control private, no-store and no ETag (spec/api.md)
 MAX_BODY = 2_000_000
 
 
@@ -29,7 +30,7 @@ def matches(header: str, etag: str) -> bool:
 
 
 def wanted(path: str, prefixes: Iterable[str] = ETAG_PATH_PREFIXES) -> bool:
-    return not path.startswith(SKIP_PREFIXES) and path.startswith(tuple(prefixes))
+    return not path.startswith(SKIP_PREFIXES) and not path.rstrip("/").endswith(SKIP_SUFFIXES) and path.startswith(tuple(prefixes))
 
 
 class ETagMiddleware(BaseHTTPMiddleware):

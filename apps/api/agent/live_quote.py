@@ -112,6 +112,10 @@ class AngelQuoteClient:
         self.http_calls = 0              # requests actually issued (login and quote), for tests and the usage report
 
     # ------------------------------------------------------------------ public
+    def configured(self) -> bool:
+        """True when Angel One credentials are present (checked by name only; no value is read out or logged)."""
+        return (self._creds or AngelCredentials.from_env()) is not None
+
     async def quote(self, symbol: str) -> LiveQuote:
         key = f"quote:{symbol}"
         cached = await self._cache.get(key)
@@ -256,3 +260,38 @@ class AngelQuoteClient:
         prev = _number(row.get("close"))
         as_of = _parse_feed_time(row.get("exchFeedTime")) or _parse_feed_time(row.get("exchTradeTime")) or self._clock().astimezone(IST).isoformat()
         return price, (prev if prev and prev > 0 else None), as_of
+
+
+# ====================================================================================== one client per process
+@dataclass
+class SharedLive:
+    """The process's one Angel One live-quote client with its limiter (Key Value, else in-process) and value cache. The chat
+    runtime (agent/chat_runtime.py) and the stock page's GET /stocks/{symbol}/live-price (routers/stocks.py; probability-scores.md
+    rule 72e) both use this, so they share the quote cache key, the chat-lane rate slot, the circuit breaker and the login."""
+    limiter: Any
+    cache: Any
+    quote: AngelQuoteClient
+
+
+_shared: Optional[SharedLive] = None
+
+
+def shared_live() -> SharedLive:
+    """Built on first use, never at import; building opens no connection."""
+    global _shared
+    if _shared is None:
+        from .limiter import build_limiter
+        from .live_support import build_value_cache
+        from .repo import SqlRepository
+        repo = SqlRepository()
+        limiter = build_limiter()
+        cache = build_value_cache(limiter)
+        _shared = SharedLive(limiter, cache, AngelQuoteClient(repo.angel_token, cache, limiter, CircuitBreaker("angel_one", cache),
+                                                              batch_running=repo.batch_running_today))
+    return _shared
+
+
+def set_shared_live(value: Optional[SharedLive]) -> None:
+    """Tests only: swap the process's shared client (None rebuilds it on next use)."""
+    global _shared
+    _shared = value

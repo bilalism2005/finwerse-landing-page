@@ -55,6 +55,16 @@ def chat_v2_enabled() -> bool:
     return _flag("CHAT_V2_ENABLED", False)
 
 
+def stock_live_price_enabled() -> bool:
+    """STOCK_LIVE_PRICE_ENABLED, default false: GET /stocks/{symbol}/live-price answers 503 not_configured while off
+    (probability-scores.md rule 72e; independent of CHAT_V2_ENABLED)."""
+    return _flag("STOCK_LIVE_PRICE_ENABLED", False)
+
+
+STOCK_LIVE_PRICE_PER_MINUTE = 30    # per user (spec/api.md; a proposal, the owner has not confirmed the number)
+STOCK_LIVE_PRICE_TIMEOUT_SECONDS = 4.0
+
+
 LAUNCH_BATCH_CAP = 8550
 
 

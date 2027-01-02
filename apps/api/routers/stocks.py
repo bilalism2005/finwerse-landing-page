@@ -1,13 +1,19 @@
+import asyncio
 import hashlib
 import json
 import logging
 import time
+from datetime import datetime, timezone
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy import cast, Float, or_, case, func
 from sqlalchemy.orm import Session
 from database import get_db
+import auth
 import models
+from services import probability_levels
 from services.liquidity import liquid_symbols
 from services.stock_aliases import load_curated_file
 
@@ -214,20 +220,115 @@ def get_stock_probability(symbol: str, db: Session = Depends(get_db)):
         return hit[1]
     T = models.StockProbabilityDaily
     latest = db.query(func.max(T.score_date)).filter(T.stock_symbol == sym).scalar_subquery()
-    rows = db.query(T).filter(T.stock_symbol == sym, T.score_date == latest).all()
+    # rule 72b: the stored daily close on the row's own score_date, read in the same query as the rows
+    got = db.query(T, probability_levels.base_close_column(T).label("base_close")).filter(T.stock_symbol == sym, T.score_date == latest).all()
     if len(_prob_cache) >= PROB_CACHE_MAX:
         _prob_cache.clear()
-    if not rows:
+    if not got:
         _prob_cache[sym] = (now + 60, None)       # a stock with no rows yet is asked again after a minute
         raise HTTPException(status_code=404, detail="No probability scores for this stock yet")
+    rows = [g[0] for g in got]
+    base = probability_levels.base_fields(got[0][1], rows[0].score_date)
     order = {"short": 0, "medium": 1, "long": 2}
+
+    def one(r):
+        out = {f: getattr(r, f) for f in PROB_FIELDS}
+        out.update(probability_levels.row_levels(base["base_close"], out))   # rule 72c: the one shared level function
+        return out
+
     body = {
         "symbol": sym,
         "score_date": rows[0].score_date.isoformat(),
-        "timeframes": [{f: getattr(r, f) for f in PROB_FIELDS} for r in sorted(rows, key=lambda r: order.get(r.timeframe, 9))],
+        **base,
+        "timeframes": [one(r) for r in sorted(rows, key=lambda r: order.get(r.timeframe, 9))],
     }
     _prob_cache[sym] = (now + PROB_CACHE_SECONDS, body)
     return body
+
+
+# ---------------------------------------------------------------------------------- the on-tap live price (rule 72e)
+LIVE_PRICE_UNAVAILABLE = "Live price is not available right now."
+LIVE_PRICE_NO_STORE = {"Cache-Control": "private, no-store"}
+_LIVE_NOT_CONFIGURED_CODES = {"angel_not_configured"}
+
+
+def _live_error(status: int, code: str, message: str, headers: Optional[dict] = None) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"code": code, "message": message}, headers={**LIVE_PRICE_NO_STORE, **(headers or {})})
+
+
+def _live_log(sym: str, outcome: str, t0: float, cache_hit: Optional[bool] = None) -> None:
+    # symbol, outcome code, latency, cache hit; never the user's token
+    logger.info("live-price symbol=%s outcome=%s ms=%.0f cache_hit=%s", sym, outcome, (time.perf_counter() - t0) * 1000, cache_hit)
+
+
+def _live_shared():
+    from agent.live_quote import shared_live
+    return shared_live()
+
+
+@router.get("/{symbol}/live-price")
+async def get_stock_live_price(symbol: str, db: Session = Depends(get_db), user_id: str = Depends(auth.get_current_user)):
+    """ONE live price for the stock on the stock page, fetched only when the user taps "Check the live price" (spec/api.md,
+    probability-scores.md rule 72e; the one request-time live fetch outside Ask AI, platform rule 5 as changed 2027-01-02).
+    Reuses Ask AI's Angel One client (agent/live_quote.py: the same quote cache, chat-lane rate slot, circuit breaker and
+    credentials) under a 4 s cap and a per-user limit. Writes nothing and recomputes nothing."""
+    from agent import chat_config
+    from agent.chat_gate import hash_key
+    from agent.live import ProviderUnavailable
+    from agent.live_support import IST, market_is_open
+
+    t0 = time.perf_counter()
+    sym = symbol.upper()
+    if not chat_config.stock_live_price_enabled():
+        _live_log(sym, "not_configured", t0)
+        return _live_error(503, "not_configured", LIVE_PRICE_UNAVAILABLE)
+    live = _live_shared()
+    cap = max(1, int(chat_config.STOCK_LIVE_PRICE_PER_MINUTE * live.limiter.cap_factor()))
+    try:
+        count, reset = await live.limiter.hit(f"stock:live:{hash_key(user_id)}", 60)
+    except Exception as e:  # noqa: BLE001  -- the limiter itself failed: no provider call without a counted limit
+        logger.error("live-price limiter failed: %s", type(e).__name__)
+        _live_log(sym, "live_price_unavailable", t0)
+        return _live_error(503, "live_price_unavailable", LIVE_PRICE_UNAVAILABLE)
+    if count > cap:
+        _live_log(sym, "rate_limited", t0)
+        return _live_error(429, "rate_limited", "Too many checks. Please try again in a minute.", {"Retry-After": str(max(1, int(reset)))})
+    SM = models.SymbolMapping
+    try:
+        known = await asyncio.to_thread(lambda: db.query(SM.stock_symbol).filter(SM.stock_symbol == sym).first() is not None)
+    except Exception as e:  # noqa: BLE001
+        logger.error("live-price symbol lookup failed: %s", type(e).__name__)
+        _live_log(sym, "live_price_unavailable", t0)
+        return _live_error(503, "live_price_unavailable", LIVE_PRICE_UNAVAILABLE)
+    if not known:
+        _live_log(sym, "not_found", t0)
+        return _live_error(404, "not_found", "Stock not found.")
+    client = live.quote
+    if not client.configured():
+        _live_log(sym, "not_configured", t0)
+        return _live_error(503, "not_configured", LIVE_PRICE_UNAVAILABLE)
+    calls_before = getattr(client, "http_calls", 0)
+    try:
+        q = await asyncio.wait_for(client.quote(sym), chat_config.STOCK_LIVE_PRICE_TIMEOUT_SECONDS)
+    except ProviderUnavailable as e:
+        code = "not_configured" if e.code in _LIVE_NOT_CONFIGURED_CODES else "live_price_unavailable"
+        _live_log(sym, f"{code}:{e.code}", t0)
+        return _live_error(503, code, LIVE_PRICE_UNAVAILABLE)
+    except asyncio.TimeoutError:
+        _live_log(sym, "live_price_unavailable:timeout", t0)
+        return _live_error(503, "live_price_unavailable", LIVE_PRICE_UNAVAILABLE)
+    except Exception as e:  # noqa: BLE001
+        logger.error("live-price quote failed: %s", type(e).__name__)
+        _live_log(sym, "live_price_unavailable:error", t0)
+        return _live_error(503, "live_price_unavailable", LIVE_PRICE_UNAVAILABLE)
+    now = datetime.now(timezone.utc)
+    try:
+        as_of = datetime.fromisoformat(str(q.as_of)).astimezone(IST).isoformat()
+    except (TypeError, ValueError):
+        as_of = now.astimezone(IST).isoformat()
+    _live_log(sym, "ok", t0, cache_hit=getattr(client, "http_calls", 0) == calls_before)
+    body = {"symbol": sym, "price": float(q.price), "as_of": as_of, "market_open": market_is_open(now), "source": "live:angel_one"}
+    return JSONResponse(status_code=200, content=body, headers=LIVE_PRICE_NO_STORE)
 
 
 @router.get("/{symbol}/score")

@@ -69,6 +69,15 @@ def fmt(value: Any, unit: str = "") -> str:
     return _trim(v, 2 if abs(v) < 1000 else 0)
 
 
+RUPEE = "\u20b9"
+MINUS = "\u2212"
+
+
+def rupees(value: Any) -> str:
+    """A rupee amount as the app shows it: "\u20b91,286.40"."""
+    return f"{RUPEE}{indian_group(float(value), 2)}"
+
+
 def score_band(value: Any) -> Optional[str]:
     """Platform rule 2 colour band of a score, on the one-decimal value that is shown, the same rule the apps use (apps/mobile theme/score-band.ts):
     under 40 Red, up to 65 Amber (so 40 to 41 falls to Amber), above 65 Green. None for anything that is not a number."""
@@ -147,9 +156,13 @@ def facts_for(res: ToolResult) -> List[Fact]:
                 out.append(_mk(res, f"technical_score_{h}_on_{row['date']}", v,
                                f"Technical score ({h.capitalize()}) on {row['date']}", "", h.capitalize(), as_of=row["date"]))
     elif res.tool == "probability":
-        # The scores card (probability-scores.md): the day's rank and the one move row the stock page shows, with how often
-        # that row came true in past cases, plus how often similar cases beat most stocks and the Nifty 50. Field names carry
-        # no "score" so these N-in-100 numbers never get a -100..100 colour band.
+        # The scores card (probability-scores.md rules 71-72): the day's rank and BOTH move lines (rise and fall), each with its price level
+        # from the score date's close and how often it came true in past cases, plus how often similar cases beat most stocks and the
+        # Nifty 50. Field names carry no "score" so these N-in-100 numbers never get a -100..100 colour band.
+        if d.get("base_close") is not None:
+            out.append(_mk(res, "base_close", d["base_close"], "Closing price the levels are measured from", "Rs",
+                           as_of=d.get("base_date"), display=rupees(d["base_close"])))
+            out.append(_mk(res, "base_date", d.get("base_date"), "Date of that closing price", as_of=d.get("base_date")))
         for h in HORIZONS:
             r = d["rows"].get(h)
             if not r:
@@ -157,17 +170,24 @@ def facts_for(res: ToolResult) -> List[Fact]:
             H = h.capitalize()
             out.append(_mk(res, f"rank_{h}", r.get("rank"), f"Rank among all stocks today ({H}); 1 is the highest", "", H))
             out.append(_mk(res, f"rank_total_{h}", r.get("total"), f"Number of stocks ranked today ({H})", "", H))
-            if r.get("page_side") and r.get("side") and r["page_side"] != r["side"]:
-                # the user asked for the other side than the stock page shows: why the page shows its own (1 top half, 2 stronger rise reading, 3 bottom half)
-                out.append(_mk(res, f"page_side_why_{h}", r.get("page_why"), f"Why the stock page shows the {r['page_side']} side instead ({H})", "", H))
-            if r.get("side") and r.get("move_pct") is not None:
-                rise = r["side"] == "rise"
-                pct = float(r["move_pct"])
-                out.append(_mk(res, f"move_{h}", pct if rise else -pct,
-                               f"Biggest {'rise' if rise else 'fall'} the price reached at some point in {r['move_conf']} of 100 similar past cases ({H})",
-                               "%", H, display=f"{'+' if rise else '-'}{fmt(pct)}%"))
-                out.append(_mk(res, f"move_cases_{h}", r["move_conf"], f"Similar past cases out of 100 that reached that move ({H})", "", H))
-                out.append(_mk(res, f"move_came_true_{h}", r.get("came_true"), f"Times in 100 that this {'rise' if rise else 'fall'} reading came true before ({H})", "", H))
+            if r.get("up_pct") is not None or r.get("dn_pct") is not None:
+                conf = r.get("move_conf") or 60
+                out.append(_mk(res, f"move_cases_{h}", conf, f"Similar past cases out of 100 that reached each level ({H})", "", H))
+                for side, rise in (("up", True), ("dn", False)):
+                    pct = r.get(f"{side}_pct")
+                    if pct is None:
+                        continue
+                    pct = float(pct)
+                    word = "rise" if rise else "fall"
+                    out.append(_mk(res, f"move_{side}_{h}", pct if rise else -pct,
+                                   f"Biggest {word} the price reached at some point in {conf} of 100 similar past cases ({H})",
+                                   "%", H, display=f"{'+' if rise else MINUS}{pct:.1f}%"))
+                    out.append(_mk(res, f"move_{side}_came_true_{h}", r.get(f"{side}_came_true"),
+                                   f"Times in 100 that this {word} reading came true before ({H})", "", H))
+                    lvl = r.get(f"{side}_price")
+                    if lvl is not None:
+                        out.append(_mk(res, f"level_{side}_{h}", lvl, f"Price the {word} reached from that close ({H})", "Rs", H,
+                                       display=rupees(lvl)))
             # Like the stock page, each comparison is given from its telling side: at or above the average stock, how often similar
             # cases did BETTER (field beat_*); below it, how often they did WORSE (field worse_*, 100 - N, against 100 - M).
             for key, n, avg, better, worse in (("most", r.get("beat_most"), r.get("beat_most_avg"), "did better than most stocks", "did worse than most stocks"),

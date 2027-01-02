@@ -42,6 +42,8 @@ SENTENCE_MAX = 22          # a slot fills to one token, so a sentence of the wri
 class Slot:
     value: str            # what the user sees, copied from the stored fact
     means: str            # what the writer is told the slot is (no number)
+    size: Optional[float] = None     # a move's stored size in percent (never shown to the writer): which period stands out
+    level: bool = False              # a move slot that is a price level ("rose to Rs X or more", "fell to Rs Y or lower")
 
 
 def _n(v: Any) -> str:
@@ -70,15 +72,25 @@ def slots_for(ctx: BlockContext, symbol: str, periods: Sequence[str] = PERIODS) 
     out: Dict[str, Slot] = {}
     for p in periods:
         dur = DURATION[p]
-        move = ctx.ix.get("probability", f"move_{p}", symbol)
-        if move is not None and move.get("status") != "missing" and is_num(move.get("value")):
-            up = float(move["value"]) >= 0
-            # the direction is in the words ("went up"), so the number carries no sign: "went up 4.8%", never "went up +4.8%"
-            out[f"move_{p}"] = Slot(str(move.get("display") or move["value"]).lstrip("+-\u2212"),
-                                    f"in times like now, the price went {'UP' if up else 'DOWN'} at least this much at some point within {dur}")
-            came = ctx.ix.get("probability", f"move_came_true_{p}", symbol)
+        # Rule 72 (owner 2027-01-02): BOTH sides, each with its level (when the base price is known) and its own accuracy.
+        for k, word, verb in (("up", "rise", "ROSE"), ("dn", "fall", "FELL")):
+            move = ctx.ix.get("probability", f"move_{k}_{p}", symbol)
+            if move is None or move.get("status") == "missing" or not is_num(move.get("value")):
+                continue
+            size = abs(float(move["value"]))
+            lvl = ctx.ix.get("probability", f"level_{k}_{p}", symbol)
+            if lvl is not None and lvl.get("status") != "missing" and is_num(lvl.get("value")):
+                bound = "or more" if k == "up" else "or lower"
+                out[f"move_{k}_{p}"] = Slot(str(lvl.get("display")), f"in times like now, the price {verb} TO this price level {bound} at some point "
+                                            f"within {dur} (the {word} line)", size, True)
+            else:
+                # the direction is in the words ("went up"), so the number carries no sign: "went up 4.8%", never "went up +4.8%"
+                out[f"move_{k}_{p}"] = Slot(str(move.get("display") or move["value"]).lstrip("+-\u2212"),
+                                            f"in times like now, the price went {'UP' if k == 'up' else 'DOWN'} at least this much at some point "
+                                            f"within {dur} (the {word} line)", size, False)
+            came = ctx.ix.get("probability", f"move_{k}_came_true_{p}", symbol)
             if came is not None and is_num(came.get("value")):
-                out[f"accuracy_{p}"] = Slot(f"{_n(came['value'])}%", f"accuracy: how often this reading came true before (for {dur})")
+                out[f"accuracy_{k}_{p}"] = Slot(_n(came["value"]), f"times out of 100 the {word} reading came true before (for {dur})")
         for key, what in (("most", "most stocks"), ("nifty", "the market (Nifty 50)")):
             sc = _side(ctx, symbol, key, p)
             if sc:
@@ -93,8 +105,12 @@ def slots_for(ctx: BlockContext, symbol: str, periods: Sequence[str] = PERIODS) 
                      else "in the bottom half" if share <= 0.75 else "in the bottom quarter")
             out[f"rank_{p}"] = Slot(f"#{int(round(float(rank['value']))):,} of {int(round(float(total['value']))):,}",
                                     f"its place among all stocks today for {dur} (1 is the best); that is {where} of the list")
-    _mark_largest(out, [p for p in periods if f"move_{p}" in out])
+    _mark_largest(out, [p for p in periods if has_move(out, p)])
     return out
+
+
+def has_move(slots: Dict[str, Slot], p: str) -> bool:
+    return f"move_up_{p}" in slots or f"move_dn_{p}" in slots
 
 
 def _num_of(v: str) -> Optional[float]:
@@ -106,91 +122,88 @@ def _mark_largest(out: Dict[str, Slot], ps: List[str]) -> None:
     """The writer never sees a value, so code tells it which period stands out (so 'the 6-month rise stands out' is grounded)."""
     if len(ps) < 2:
         return
-    for kind, words in (("move", "the biggest move of the periods shown"), ("accuracy", "the highest accuracy of the periods shown")):
-        vals = {p: _num_of(out[f"{kind}_{p}"].value) for p in ps if f"{kind}_{p}" in out}
-        vals = {p: v for p, v in vals.items() if v is not None}
-        if len(vals) >= 2 and list(vals.values()).count(max(vals.values())) == 1:
-            top = max(vals, key=vals.get)
-            out[f"{kind}_{top}"] = Slot(out[f"{kind}_{top}"].value, out[f"{kind}_{top}"].means + f"; this is {words}")
+    for k, word in (("up", "rise"), ("dn", "fall")):
+        for kind, words, val in (("move", f"the biggest {word} of the periods shown", lambda sl: sl.size),
+                                 ("accuracy", f"the highest {word} accuracy of the periods shown", lambda sl: _num_of(sl.value))):
+            vals = {p: val(out[f"{kind}_{k}_{p}"]) for p in ps if f"{kind}_{k}_{p}" in out}
+            vals = {p: v for p, v in vals.items() if v is not None}
+            if len(vals) >= 2 and list(vals.values()).count(max(vals.values())) == 1:
+                top = max(vals, key=vals.get)
+                sl = out[f"{kind}_{k}_{top}"]
+                out[f"{kind}_{k}_{top}"] = Slot(sl.value, sl.means + f"; this is {words}", sl.size, sl.level)
 
 
 def pick_period(stated: Sequence[str], slots: Dict[str, Slot]) -> Optional[str]:
     """The period the answer leads with when the user named one or more (the first with a move). None = the user named no period
     (or none of the named ones has a move): the answer then gives the general picture over every period with a move."""
     for p in stated:
-        if f"move_{p}" in slots:
+        if has_move(slots, p):
             return p
     return None
 
 
 def general_periods(slots: Dict[str, Slot]) -> List[str]:
-    return [p for p in PERIODS if f"move_{p}" in slots]
-
-
-# why the stock page shows its side: the same codes and words as agent/tools.py SIDE_WHY (fall-side codes: 3, 5, 8)
-PAGE_WHY = {1: "it ranks in the top half of today's stocks",
-            2: "its rise reading came true clearly more often than its fall reading",
-            3: "it ranks in the bottom half of today's stocks",
-            4: "its rise reading came true more often, at 60 in 100 or more",
-            5: "its fall reading came true more often, at 60 in 100 or more",
-            6: "it ranks in the top fifth of today's stocks",
-            7: "its rise reading came true at least as often as its fall reading",
-            8: "its fall reading came true more often"}
-FALL_WHY = frozenset({3, 5, 8})
-
-
-def page_side_note(ctx: BlockContext, symbol: str, name: str, periods: Sequence[str] = PERIODS) -> Optional[str]:
-    """Owner 2026-12-25: when the user asks for the other side than the stock page shows (fall when the page shows the rise, or the
-    reverse), one plain sentence says which side the page shows and why. Built from stored facts only; None when the sides agree."""
-    groups: Dict[Tuple[str, int], List[str]] = {}
-    for p in periods:
-        f = ctx.ix.get("probability", f"page_side_why_{p}", symbol)
-        if f is None or not is_num(f.get("value")) or int(f["value"]) not in PAGE_WHY:
-            continue
-        why = int(f["value"])
-        groups.setdefault(("fall" if why in FALL_WHY else "rise", why), []).append(DURATION[p])
-    if not groups:
-        return None
-    parts = []
-    for (side, why), durs in groups.items():
-        when = durs[0] if len(durs) == 1 else ", ".join(durs[:-1]) + " and " + durs[-1]
-        parts.append(f"For {when}, the stock page shows the {side} side, because {PAGE_WHY[why]}.")
-    return " ".join(parts)
+    return [p for p in PERIODS if has_move(slots, p)]
 
 
 # ------------------------------------------------------------------------------------------------ code-built answer and points
-def code_answer(name: str, slots: Dict[str, Slot], period: Optional[str]) -> Optional[str]:
-    """The short answer from the facts: how the stock did before in times like now, for one period, or (no period) for every period."""
+def _order(first: Optional[str]) -> Tuple[str, str]:
+    """Which side a sentence names first: the side the user asked about (the router's `side`), else the rise (rule 10r)."""
+    return ("dn", "up") if first == "fall" else ("up", "dn")
+
+
+def _said(k: str, sl: Slot) -> str:
+    if sl.level:
+        return f"{'rose' if k == 'up' else 'fell'} to {sl.value} {'or more' if k == 'up' else 'or lower'}"
+    return f"went {'up' if k == 'up' else 'down'} {sl.value} or more"
+
+
+def _both(slots: Dict[str, Slot], p: str, first: Optional[str]) -> List[Tuple[str, Slot]]:
+    return [(k, slots[f"move_{k}_{p}"]) for k in _order(first) if f"move_{k}_{p}" in slots]
+
+
+def code_answer(name: str, slots: Dict[str, Slot], period: Optional[str], first: Optional[str] = None) -> Optional[str]:
+    """The short answer from the facts: how the stock did before in times like now, BOTH sides (rule 72), for one period or (no period)
+    for every period. `first` ('rise' or 'fall') only decides which side is named first."""
     if not period:
         ps = general_periods(slots)
         if not ps:
             return None
         out = []
-        for i, p in enumerate(ps):          # one short sentence for each period (plain-language rule)
-            mv = slots[f"move_{p}"]
-            who = f"In times like now, {name}" if i == 0 else "It"
-            out.append(f"{who} went {'up' if 'UP' in mv.means else 'down'} {mv.value} or more within {DURATION[p]}.")
+        for i, p in enumerate(ps):          # short sentences for each period (plain-language rule)
+            sides = _both(slots, p, first)
+            if i == 0:
+                out.append(f"In times like now, {name} {_said(*sides[0])} within {DURATION[p]}.")
+                if len(sides) == 2:
+                    out.append(f"It also {_said(*sides[1])}.")
+            else:
+                out.append(f"Within {DURATION[p]}, it " + " and ".join(_said(k, sl) for k, sl in sides) + ".")
+        if any(len(_both(slots, p, first)) == 2 for p in ps):
+            out.append("Both can happen.")
         return " ".join(out)
-    if f"move_{period}" not in slots:
+    sides = _both(slots, period, first)
+    if not sides:
         return None
-    mv = slots[f"move_{period}"]
-    up = "UP" in mv.means
-    s = f"In times like now, {name} went {'up' if up else 'down'} {mv.value} or more within {DURATION[period]}."
-    acc = slots.get(f"accuracy_{period}")
-    if acc:
-        s += f" This reading was right {acc.value} of the time before."
+    k0, sl0 = sides[0]
+    s = f"In times like now, {name} {_said(k0, sl0)} at some point within {DURATION[period]}."
+    if len(sides) == 2:
+        s += f" It also {_said(*sides[1])}. Both can happen."
+    accs = [(k, slots[f"accuracy_{k}_{period}"]) for k, _ in sides if f"accuracy_{k}_{period}" in slots]
+    if len(accs) == 2:
+        s += (f" The {'rise' if accs[0][0] == 'up' else 'fall'} reading was right {accs[0][1].value} of 100 times,"
+              f" the {'rise' if accs[1][0] == 'up' else 'fall'} reading {accs[1][1].value}.")
+    elif accs:
+        s += f" This reading was right {accs[0][1].value} of 100 times."
     return s
 
 
-def code_points(slots: Dict[str, Slot], period: Optional[str], band_word: Optional[str] = None) -> List[str]:
+def code_points(slots: Dict[str, Slot], period: Optional[str], band_word: Optional[str] = None, first: Optional[str] = None) -> List[str]:
     """Up to four short bullets: what each number on the scores card means, for the lead period."""
     if not period:
         out = []
         for p in general_periods(slots):
-            acc, most = slots.get(f"accuracy_{p}"), slots.get(f"most_{p}")
-            bits = [f"this reading was right {acc.value} of the time before" if acc else "",
-                    f"it beat most stocks {most.value} times out of 100" if most and "better than" in most.means.split(";")[0] else ""]
-            bits = [b for b in bits if b]
+            bits = [f"the {'rise' if k == 'up' else 'fall'} reading was right {slots[f'accuracy_{k}_{p}'].value} of 100 times"
+                    for k in _order(first) if f"accuracy_{k}_{p}" in slots]
             if bits:
                 out.append(f"For {DURATION[p]}, " + ", and ".join(bits) + ".")
         if band_word and len(out) < POINTS_MAX:
@@ -198,13 +211,12 @@ def code_points(slots: Dict[str, Slot], period: Optional[str], band_word: Option
         return out[:POINTS_MAX]
     dur = DURATION[period]
     out: List[str] = []
-    mv = slots.get(f"move_{period}")
-    if mv:
-        up = "UP" in mv.means
-        out.append(f"{'Up' if up else 'Down'} {mv.value} is how far the price {'rose' if up else 'fell'} at some point within {dur} in past times like now. It is not a promise.")
-    acc = slots.get(f"accuracy_{period}")
-    if acc:
-        out.append(f"Accuracy {acc.value} means this kind of reading was right about {acc.value.rstrip('%')} times out of 100 before.")
+    if len(_both(slots, period, first)) == 2:
+        out.append(f"Both lines are from similar past cases within {dur}. Both can happen. It is not a promise.")
+    for k in _order(first):
+        acc = slots.get(f"accuracy_{k}_{period}")
+        if acc:
+            out.append(f"The {'rise' if k == 'up' else 'fall'} reading was right about {acc.value} times out of 100 before.")
     for key, what in (("most", "most stocks"), ("nifty", "the market")):
         sl = slots.get(f"{key}_{period}")
         if sl and len(out) < POINTS_MAX:
@@ -217,9 +229,12 @@ def code_points(slots: Dict[str, Slot], period: Optional[str], band_word: Option
 
 
 # ------------------------------------------------------------------------------------------------ the writer's text
-def writer_view(name: str, slots: Dict[str, Slot], period: Optional[str], band_words: Dict[str, str], decision: bool, forecast: bool) -> str:
+def writer_view(name: str, slots: Dict[str, Slot], period: Optional[str], band_words: Dict[str, str], decision: bool, forecast: bool,
+                first: Optional[str] = None) -> str:
     """What the writer model is shown: the slots with their meaning (never a value), the score band words, and what the system adds."""
     lines = [f"STOCK: {name}"]
+    if first in ("rise", "fall"):
+        lines.append(f"SIDE ASKED FIRST: {first}. Speak about the {first} line first, then name the other line with its own accuracy too.")
     if period:
         lines.append(f"PERIOD TO LEAD WITH: {DURATION[period]}")
     else:
@@ -275,6 +290,15 @@ def check(answer: str, points: Sequence[str], slots: Dict[str, Slot], names: Seq
         reasons.append("stock_name")          # the answer names the resolved company (not an old name or a nickname)
     if any(_WRONG_VERB.search(x) for x in [answer, *points]):
         reasons.append("count_verb")          # "matched the market 49 out of 100" misstates what the count counts
+    used = {k for x in [answer, *points] for k in SLOT_RE.findall(x)}
+    for kind in ("move", "accuracy"):
+        # rule 72: both lines are always named, each with its own accuracy (when the slots have both sides)
+        have = {k for k in slots if k.startswith(kind + "_up_") or k.startswith(kind + "_dn_")}
+        sides_have = {k.split("_")[1] for k in have}
+        sides_used = {k.split("_")[1] for k in used & have}
+        if sides_have == {"up", "dn"} and sides_used and sides_used != {"up", "dn"}:
+            reasons.append("one_side")
+            break
     if not points:
         reasons.append("no_points")
     if len(points) > POINTS_MAX:
@@ -300,13 +324,17 @@ def check(answer: str, points: Sequence[str], slots: Dict[str, Slot], names: Seq
     return sorted(set(reasons))
 
 
-_MOVE_NO_MORE = re.compile(r"(?<!at least )(\[move_[a-z]+\])(?!\s+or\s+more)")
+_MOVE_NO_MORE = re.compile(r"(?<!at least )\[(move_(?:up|dn)_[a-z]+)\](?!\s+or\s+(?:more|lower))")
 
 
-def tidy(part: str) -> str:
-    """Small safe repairs before filling: a move is 'at least this much', so it always reads 'X or more'; a point starts with a capital
-    letter and ends with a full stop."""
-    t = _MOVE_NO_MORE.sub(r"\1 or more", part.strip())
+def tidy(part: str, slots: Optional[Dict[str, Slot]] = None) -> str:
+    """Small safe repairs before filling: a move is 'at least this much', so it always reads 'X or more' (a fall LEVEL reads 'X or
+    lower'); a point starts with a capital letter and ends with a full stop."""
+    def bound(m: "re.Match[str]") -> str:
+        key = m.group(1)
+        sl = (slots or {}).get(key)
+        return f"[{key}] " + ("or lower" if key.startswith("move_dn_") and sl is not None and sl.level else "or more")
+    t = _MOVE_NO_MORE.sub(bound, part.strip())
     if t and t[0].islower():
         t = t[0].upper() + t[1:]
     if t and t[-1] not in ".!?":
@@ -315,7 +343,7 @@ def tidy(part: str) -> str:
 
 
 def fill(part: str, slots: Dict[str, Slot]) -> str:
-    return SLOT_RE.sub(lambda m: slots[m.group(1)].value, tidy(part))
+    return SLOT_RE.sub(lambda m: slots[m.group(1)].value, tidy(part, slots))
 
 
 def points_text(points: Sequence[str]) -> str:
@@ -326,7 +354,7 @@ def retry_note(reasons: Sequence[str], stock_name: str, period: Optional[str]) -
     """What was wrong with the writer's last text, in plain words, for ONE more try (the checks stay exactly the same)."""
     short = _SHORT_NAME.sub("", stock_name or "").strip()
     hints = {
-        "no_period": "In the ANSWER, say over how long with the word 'within', for example 'went up [move_" + (period or "medium") + "] or more within "
+        "no_period": "In the ANSWER, say over how long with the word 'within', for example 'rose to [move_up_" + (period or "medium") + "] or more within "
                      + (DURATION[period] if period else "1.5 months") + "'. Say it once, after the move.",
         "point_no_period": "This answer covers several periods, so start each point that has a number with its period, for example "
                            "'Within 6 months, it beat most stocks [most_long] times out of 100.'",
@@ -335,6 +363,7 @@ def retry_note(reasons: Sequence[str], stock_name: str, period: Optional[str]) -
         "stock_name": f"Call the stock {short}.",
         "count_verb": "Say exactly what a count counts: 'it beat most stocks [slot] times out of 100'. Never 'matched'.",
         "no_points": "Write two to four POINTS.",
+        "one_side": "Name BOTH lines: the rise line and the fall line, each with its own accuracy slot. Both can happen.",
         "too_many_points": f"Write at most {POINTS_MAX} POINTS.",
         "answer_too_long": f"The ANSWER is too long. Keep it under {ANSWER_MAX_WORDS if period else ANSWER_MAX_WORDS_GENERAL} words: "
                            "the cards show every number, so say only the most useful thing.",

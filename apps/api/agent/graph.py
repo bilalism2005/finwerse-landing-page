@@ -1250,9 +1250,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         wanted = hz.get("buckets") or [] if hz.get("source") == "user_words" else []
         steps = build_steps(state.get("intents", []), symbols, held, state.get("step", 0), state.get("followup"),
                             trades=ents.get("trades") or [], horizons=wanted)
-        side = (state.get("flags") or {}).get("card_side")
-        if side:                                   # rule 10r: a question about only falls (or only rises) shows that side of the scores card
-            steps = [{**s, "side": side} if s["tool"] == "probability" else s for s in steps]
+        # rule 72 (2027-01-02): the scores card always shows both sides; the router's `side` only orders the answer's first sentence
         if set(state.get("intents", [])) & {"stock_overview", "decision_question"} and ents.get("others_not_shown", 0) and state.get("step", 0) == 0:
             steps.append({"tool": "portfolio", "symbol": None})
         return {"plan": {"steps": steps, "step_count": state.get("step", 0) + 1}}
@@ -1480,7 +1478,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         budget = dict(state.get("budget", {}))
         reasons: List[str] = []
         if deps.lead_writer and flags.get("writer_unavailable") != "rate_limited":
-            view = lead_mod.writer_view(name, slots, period, bands, decision, bool(flags.get("asks_forecast")))
+            view = lead_mod.writer_view(name, slots, period, bands, decision, bool(flags.get("asks_forecast")), first=flags.get("card_side"))
             window = [m for m in state.get("context", {}).get("messages", [])][-config.WRITER_WINDOW_MESSAGES:]
             user_msg = prompts.build_lead_user_message(state["message"], view, state.get("context", {}).get("summary", ""))
             msgs = _alternate([{"role": m["role"], "content": m["text"]} for m in window] + [{"role": "user", "content": user_msg}])
@@ -1513,14 +1511,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 req = LLMRequest(role=req.role, system=req.system, messages=msgs, max_tokens=req.max_tokens, reasoning_effort=req.reasoning_effort,
                                  timeout_s=req.timeout_s, meta={**(req.meta or {}), "retry": attempt + 1})
         if answer is None:
-            answer = lead_mod.code_answer(name, slots, period)
-            points = lead_mod.code_points(slots, period, band_word)
+            answer = lead_mod.code_answer(name, slots, period, first=flags.get("card_side"))
+            points = lead_mod.code_points(slots, period, band_word, first=flags.get("card_side"))
         if not answer:
             return None
-        if flags.get("card_side"):
-            note = lead_mod.page_side_note(ctx, sym, name, [period] if period else lead_mod.general_periods(slots))
-            if note:
-                answer = answer.rstrip() + " " + note
         return {"draft": _decorate_summary(state, answer), "writer_raw": "", "compose_failed": False, "lead_verified": True, "lead_points": points or [],
                 "budget": budget, "models_used": models_used,
                 "verifier": {"passed": True, "repaired": False, "repairs": [], "issue_codes": reasons}}

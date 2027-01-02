@@ -181,9 +181,16 @@ check("driver_list: Medium by default (named in the title), rows in importance o
       dl["data"]["period"] == "medium" and dl["title"] == "Medium score parts" and [r["key"] for r in dl["data"]["rows"]] == ["technical", "safety", "sentiment"]
       and [r["weight_pct"] for r in dl["data"]["rows"]] == [60.0, 30.0, 10.0] and [r["influence"] for r in dl["data"]["rows"]] == ["Large", "Large", "Large"]
       and all(r["bar"] == {"min": -100, "max": 100, "value": r["score"]} and r["meaning"] is None for r in dl["data"]["rows"]))
+def _rule72_caption(c):
+    """The scores card's caption is fixed by probability-scores.md rule 72d / ask-ai-chatbot.md 10r (owner 2027-01-02): an optional
+    "From ₹X (close on D)." then "In N of 100 similar past cases the price reached at least this level at some point. Both can happen." """
+    tail = " similar past cases the price reached at least this level at some point. Both can happen."
+    return bool(re.fullmatch(r"(From \u20b9[\d,]+\.\d\d \(close on \d{1,2} [A-Z][a-z]{2} \d{4}\)\. )?In \d+ of 100" + re.escape(tail), c))
+
+
 check("every block has id, v, title, caption, as_of, status, data, text and an a11y label; captions are short (owner 2026-12-23: at most one short line, empty allowed)",
       all(set(b) == {"id", "type", "v", "title", "caption", "as_of", "status", "data", "text", "a11y"} and b["title"] and b["text"] and b["a11y"] and b["v"] == 1
-          and isinstance(b["caption"], str) and len(b["caption"].split()) <= 20 for b in bl))
+          and isinstance(b["caption"], str) and (len(b["caption"].split()) <= 20 or (b["title"] == "Scores card" and _rule72_caption(b["caption"]))) for b in bl))
 check("the driver caption is one short line: the order of the parts", dl["caption"] == "Biggest part first.")
 pc = next(b for b in bl if b["type"] == "price_card")["data"]
 check("price_card: price, change with the direction word, source and as-of date", pc["price"] == 1487.5 and pc["price_text"] == "\u20b91,487.50" and pc["direction"] == "up" and pc["source"] == "stored" and pc["as_of"] == "2026-12-18")

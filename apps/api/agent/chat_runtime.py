@@ -260,11 +260,10 @@ def get_runtime() -> ChatRuntime:
         from .cards import CardLibrary
         from .checkpoint import LazyPostgresCheckpointer, make_lazy_saver
         from .graph import AgentDeps, ResolverProvider
-        from .limiter import build_limiter
         from .live import TwitterApiClient
         from .live_news import IndianApiNewsClient, SqlChatLaneStore
-        from .live_quote import AngelQuoteClient
-        from .live_support import CircuitBreaker, build_value_cache
+        from .live_quote import shared_live
+        from .live_support import CircuitBreaker
         from .llm import default_models
         from .action_service import ActionService
         from .pg_store import PostgresContextStore, PostgresPersister, PostgresWriteBackQueue
@@ -274,13 +273,15 @@ def get_runtime() -> ChatRuntime:
         repo = SqlRepository()
         actions = ActionService()
         persister = PostgresPersister()
-        limiter = build_limiter()                       # one limiter: the gate's counters and the live lanes' buckets share Key Value
-        cache = build_value_cache(limiter)              # quote and news caches, breaker state: Key Value, else in this process
+        # one limiter: the gate's counters and the live lanes' buckets share Key Value; quote and news caches, breaker state: Key Value,
+        # else in this process. The Angel One quote client is the process's one client, shared with GET /stocks/{symbol}/live-price.
+        live = shared_live()
+        limiter, cache = live.limiter, live.cache
         models = default_models()
         store = PostgresContextStore()
         deps = AgentDeps(repo=repo, models=models, cards=CardLibrary.load(), resolver=ResolverProvider(repo=repo),
                          store=store, persister=persister, queue=PostgresWriteBackQueue(), twitter=TwitterApiClient(),
-                         live_quote=AngelQuoteClient(repo.angel_token, cache, limiter, CircuitBreaker("angel_one", cache), batch_running=repo.batch_running_today),
+                         live_quote=live.quote,
                          live_news=IndianApiNewsClient(SqlChatLaneStore(), cache, limiter, CircuitBreaker("indianapi", cache)),
                          summarizer=Summarizer(models.summary, store), actions=actions,
                          lead_writer=config.CHAT_LEAD_WRITER)

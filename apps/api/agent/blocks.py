@@ -542,6 +542,19 @@ def price_card(ctx: BlockContext, symbol: Optional[str], market: bool = False) -
 
 
 # ====================================================================================== ranked_list
+def _ranked_moves(ctx: "BlockContext", symbol: str, p: str) -> Dict[str, Tuple[Dict[str, Any], Dict[str, Any], Optional[Dict[str, Any]]]]:
+    """{"up": (cell, move fact, came-true fact), "dn": (...)} for the sides the stock's stored row has, rise first."""
+    out: Dict[str, Tuple[Dict[str, Any], Dict[str, Any], Optional[Dict[str, Any]]]] = {}
+    for k in ("up", "dn"):
+        mv = ctx.ix.get("probability", f"move_{k}_{p}", symbol)
+        if mv is None or mv["status"] == "missing" or not is_num(mv.get("value")):
+            continue
+        ct = ctx.ix.get("probability", f"move_{k}_came_true_{p}", symbol)
+        came = int(round(float(ct["value"]))) if ct is not None and is_num(ct.get("value")) else None
+        out[k] = ({"dir": "up" if k == "up" else "down", "move_text": mv["display"], "came_true": came}, mv, ct if came is not None else None)
+    return out
+
+
 def ranked_list(ctx: BlockContext, periods: Sequence[str], rows_per_period: int) -> Tuple[Dict[str, Any], Trace]:
     tr = Trace()
     plist: List[Dict[str, Any]] = []
@@ -552,38 +565,35 @@ def ranked_list(ctx: BlockContext, periods: Sequence[str], rows_per_period: int)
         for ri, f in enumerate(rows):
             used.append(f)
             cell = _score_cell(f)
-            # The listed stock's scores-card move for this period (owner 2026-12-23), when its stored row exists.
-            mv = ctx.ix.get("probability", f"move_{p}", f["symbol"])
-            ct = ctx.ix.get("probability", f"move_came_true_{p}", f["symbol"])
-            move = None
-            if mv is not None and mv["status"] != "missing" and is_num(mv.get("value")):
-                move = {"dir": "up" if float(mv["value"]) >= 0 else "down", "move_text": mv["display"],
-                        "came_true": int(round(float(ct["value"]))) if ct is not None and is_num(ct.get("value")) else None}
+            # The listed stock's scores-card moves for this period (owner 2026-12-23; both sides since 2027-01-02, rule 72), when its
+            # stored row exists. Percentages only, to keep the row short; `move` (the old one-side field) is no longer filled.
+            moves = _ranked_moves(ctx, f["symbol"], p)
             out.append({"rank": ri + 1, "symbol": f["symbol"], "name": ctx.name(f["symbol"]), "score": cell["score"], "score_text": cell["score_text"], "band": cell["band"],
-                        "band_label": cell["band_label"], "as_of": str(f.get("as_of") or "")[:10] or None, "move": move})
+                        "band_label": cell["band_label"], "as_of": str(f.get("as_of") or "")[:10] or None, "move": None,
+                        "moves": {k: v[0] for k, v in moves.items()} or None})
             _trace_cell(tr, ["periods", pi, "rows", ri], f, cell)
             tr.add(["periods", pi, "rows", ri, "as_of"], f, "date_as_of")
-            if move:
-                tr.add(["periods", pi, "rows", ri, "move", "move_text"], mv, "display")
-                if move["came_true"] is not None:
-                    tr.add(["periods", pi, "rows", ri, "move", "came_true"], ct, "num", 0)
+            for k, (m, mv, ct) in moves.items():
+                tr.add(["periods", pi, "rows", ri, "moves", k, "move_text"], mv, "display")
+                if m["came_true"] is not None:
+                    tr.add(["periods", pi, "rows", ri, "moves", k, "came_true"], ct, "num", 0)
         plist.append({"period": p, "rows": out})
     data = {"heading": "", "periods": plist, "filter_note": RANKED_FILTER_NOTE}      # the title already says it (no duplicate heading line)
     lines = []
 
     def _mv(r: Dict[str, Any]) -> str:
-        m = r.get("move")
-        if not m:
-            return ""
-        return f" {UP if m['dir'] == 'up' else DOWN} {m['move_text']}" + (f", accuracy {m['came_true']}%" if m["came_true"] is not None else "")
+        ms = r.get("moves") or {}
+        bits = [f"{UP if k == 'up' else DOWN} {m['move_text']}" + (f" ({m['came_true']})" if m["came_true"] is not None else "")
+                for k, m in ms.items()]
+        return (" " + " \u00b7 ".join(bits)) if bits else ""
     for pb in plist:
         body = " ".join(f"{r['rank']}. {r['name']} ({r['symbol']}) {r['score_text']} {str(r['band_label']).lower()} ({BAND_COLOUR_WORD[r['band']]}){_mv(r)}." for r in pb["rows"]) or "none listed."
         lines.append(f"{PERIOD_NAME[pb['period']]}: {body}")
     when = _as_of(used)
     text = RANKED_HEADING + ". " + " ".join(lines) + (f" As of {fmt_date(when)}." if when else "")
     a11y = RANKED_HEADING + "." + (f" As of {fmt_date(when)}." if when else "") + " " + " ".join(lines)
-    caption = (f"Highest overall scores today (-100 to 100). {UP}/{DOWN}: the move seen in similar past cases."
-               if any(r.get("move") for pb in plist for r in pb["rows"]) else "Highest overall scores today (-100 to 100). Not a prediction.")
+    caption = (f"Highest overall scores today (-100 to 100). {UP} rise and {DOWN} fall seen in similar past cases, with times right out of 100."
+               if any(r.get("moves") for pb in plist for r in pb["rows"]) else "Highest overall scores today (-100 to 100). Not a prediction.")
     blk = _envelope("ranked_list", RANKED_HEADING, caption, used, data, text, a11y, status=("missing" if not used else None))
     return blk, tr
 
@@ -852,40 +862,64 @@ def _side_cell(ctx: "BlockContext", symbol: str, key: str, p: str) -> Optional[T
     return None
 
 
+def _card_side(ctx: "BlockContext", symbol: str, p: str, k: str) -> Optional[Dict[str, Any]]:
+    """One move line of the scores card (k "up" or "dn"), from stored facts only, or None when the row has no such move."""
+    g = lambda fld: ctx.ix.get("probability", fld, symbol)   # noqa: E731
+    mv = g(f"move_{k}_{p}")
+    if mv is None or mv["status"] == "missing" or not is_num(mv.get("value")):
+        return None
+    lv, ct = g(f"level_{k}_{p}"), g(f"move_{k}_came_true_{p}")
+    lv = lv if lv is not None and lv["status"] != "missing" and is_num(lv.get("value")) else None
+    ct = ct if ct is not None and is_num(ct.get("value")) else None
+    return {"move": mv, "level": lv, "came": ct}
+
+
+def _side_line(k: str, sd: Dict[str, Any]) -> str:
+    """"▲ Rose to ₹1,286.40 (+4.2%) · right 58 of 100 times" (rule 72; without a level: "▲ Rose +4.2%")."""
+    arrow, verb = (UP, "Rose") if k == "up" else (DOWN, "Fell")
+    head = f"{arrow} {verb} to {fmt_price(sd['level']['value'])} ({sd['move']['display']})" if sd["level"] else f"{arrow} {verb} {sd['move']['display']}"
+    return head + (f" \u00b7 right {_n(sd['came']['value'])} of 100 times" if sd["came"] else "")
+
+
 def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PERIODS) -> Tuple[Dict[str, Any], Trace]:
-    """The stock page's scores card as a fact_list, one tight row per holding period (owner 2026-12-23: readable in 3-5 seconds):
-    "▲ Short · two weeks   +4.4%" with "Accuracy 58% · Rank 226 of 2,014" under it. The move row is the one the stock page
-    shows (rank rule, 7-point profit override, agent/tools.py) or the side the user asked about, with the beat-most / beat-Nifty
-    counts. No single-year range (owner 2026-12-24). Every number is a stored fact of the `probability` tool."""
+    """The stock page's scores card as a fact_list, one row per holding period. Since 2027-01-02 (probability-scores.md rule 72,
+    ask-ai-chatbot.md 10r/10v) every period shows BOTH move lines, rise first: "▲ Rose to ₹1,286.40 (+4.2%) · right 58 of 100 times"
+    and "▼ Fell to ₹1,188.85 (−3.7%) · right 57 of 100 times", with the levels from the same shared function as the stock page, then the
+    day's rank and the beat-most / beat-Nifty counts. No single-year range. Every number is a stored fact of the `probability` tool."""
     tr = Trace()
     rows: List[Dict[str, Any]] = []
     used: List[Dict[str, Any]] = []
+    conf: Optional[Dict[str, Any]] = None
     for p in periods:
         H = PERIOD_NAME[p]
         g = lambda fld: ctx.ix.get("probability", f"{fld}_{p}", symbol)   # noqa: E731
-        rank, total, move = g("rank"), g("rank_total"), g("move")
-        if rank is None and move is None:
+        rank, total = g("rank"), g("rank_total")
+        sides = {k: sd for k in ("up", "dn") for sd in [_card_side(ctx, symbol, p, k)] if sd}
+        if rank is None and not sides:
             continue
-        k = len(rows)
+        k_row = len(rows)
         parts: List[str] = []
         ranked = rank is not None and total is not None and is_num(rank.get("value")) and is_num(total.get("value"))
-        # Owner 2026-12-23: the card is drawn as three tiles like the score strip. These fields carry the tile (an older app ignores
-        # them and shows the label / value / meaning list).
-        tile: Dict[str, Any] = {"period": p, "dir": None, "move_text": None, "came_true": None, "rank": None, "total": None,
-                                "vs_most": None, "vs_nifty": None}
-        if move is not None and move["status"] != "missing":
-            rise = float(move["value"]) >= 0
-            label = f"{UP if rise else DOWN} {H} \u00b7 {PROB_PERIOD[p]}"
-            value_text = move["display"]
-            tr.add(["rows", k, "value_text"], move, "display")
-            tile.update({"dir": "up" if rise else "down", "move_text": move["display"]})
-            tr.add(["rows", k, "tile", "move_text"], move, "display")
-            used.append(move)
-            came = g("move_came_true")
-            if came is not None and is_num(came.get("value")):
-                parts.append(f"Accuracy {_n(came['value'])}%")   # owner 2026-12-24: same words as the stock screen
-                tile["came_true"] = int(round(float(came["value"])))
-                tr.add(["rows", k, "tile", "came_true"], came, "num", 0)
+        # The grid's tile. `up` / `dn` carry the two lines (rule 72); the old one-side fields (dir, move_text, came_true) stay null, so no
+        # client shows a single side.
+        tile: Dict[str, Any] = {"period": p, "dir": None, "move_text": None, "came_true": None, "up": None, "dn": None,
+                                "rank": None, "total": None, "vs_most": None, "vs_nifty": None}
+        if sides:
+            label = f"{H} \u00b7 {PROB_PERIOD[p]}"
+            value_text = " \u00b7 ".join(f"{UP if k == 'up' else DOWN} {sd['move']['display']}" for k, sd in sides.items())
+            for k, sd in sides.items():
+                cell = {"level_text": fmt_price(sd["level"]["value"]) if sd["level"] else None, "move_text": sd["move"]["display"],
+                        "came_true": int(round(float(sd["came"]["value"]))) if sd["came"] else None, "line": _side_line(k, sd)}
+                tile[k] = cell
+                tr.add(["rows", k_row, "tile", k, "move_text"], sd["move"], "display")
+                used.append(sd["move"])
+                if sd["level"]:
+                    tr.add(["rows", k_row, "tile", k, "level_text"], sd["level"], "price_text")
+                    used.append(sd["level"])
+                if sd["came"]:
+                    tr.add(["rows", k_row, "tile", k, "came_true"], sd["came"], "num", 0)
+                parts.append(cell["line"])
+            conf = conf or g("move_cases")
             if ranked:
                 parts.append(f"Rank {_n(rank['value'])} of {_n(total['value'])}")
         else:
@@ -894,10 +928,8 @@ def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PE
         if ranked:
             used += [rank, total]
             tile.update({"rank": int(round(float(rank["value"]))), "total": int(round(float(total["value"])))})
-            tr.add(["rows", k, "tile", "rank"], rank, "num", 0)
-            tr.add(["rows", k, "tile", "total"], total, "num", 0)
-        # Owner 2026-12-23: the full scores card always carries the other model numbers too: how often similar cases did better (or
-        # worse) than most stocks and than the Nifty 50, against the average stock. Shown as rows of the grid (and in the text).
+            tr.add(["rows", k_row, "tile", "rank"], rank, "num", 0)
+            tr.add(["rows", k_row, "tile", "total"], total, "num", 0)
         for key, better, worse in (("most", "Better than most stocks", "Worse than most stocks"),
                                    ("nifty", "Beat the Nifty 50", "Worse than the Nifty 50")):
             sc = _side_cell(ctx, symbol, key, p)
@@ -906,17 +938,30 @@ def probability_card(ctx: BlockContext, symbol: str, periods: Sequence[str] = PE
                 continue
             side, f, a = sc
             tile[f"vs_{key}"] = {"side": side, "n": int(round(float(f["value"]))), "avg": int(round(float(a["value"]))) if a else None}
-            tr.add(["rows", k, "tile", f"vs_{key}", "n"], f, "num", 0)
+            tr.add(["rows", k_row, "tile", f"vs_{key}", "n"], f, "num", 0)
             if a:
-                tr.add(["rows", k, "tile", f"vs_{key}", "avg"], a, "num", 0)
+                tr.add(["rows", k_row, "tile", f"vs_{key}", "avg"], a, "num", 0)
             used.append(f)
-            parts.append(f"{better if side == 'better' else worse} {_n(f['value'])} in 100")      # owner 2026-12-24: no "others" / average shown
-        rows.append({"label": label, "value_text": value_text, "as_of": None, "meaning": " \u00b7 ".join(parts) or None, "tile": tile})
-    # "grid": periods across, rows for the move, vs most stocks, vs the Nifty 50 and the rank (owner 2026-12-23). An older app shows the list.
-    data = {"rows": rows, "layout": "grid"}
+            parts.append(f"{better if side == 'better' else worse} {_n(f['value'])} in 100")
+        # separate short sentences (plain-language gate: at most 18 words a sentence)
+        rows.append({"label": label, "value_text": value_text, "as_of": None, "meaning": ". ".join(parts) or None, "tile": tile})
+    base, bdate = ctx.ix.get("probability", "base_close", symbol), ctx.ix.get("probability", "base_date", symbol)
+    base = base if base is not None and base["status"] != "missing" and is_num(base.get("value")) else None
+    has_moves = any(r["tile"]["up"] or r["tile"]["dn"] for r in rows)
+    data = {"rows": rows, "layout": "grid", "base_close": None, "base_text": None, "base_date": None}
+    # Rule 72d: one "both can happen" line under the two lines; "From ₹X (close on D)." first when the base price is known.
+    cap: List[str] = []
+    if has_moves and base:
+        data.update({"base_close": round(float(base["value"]), 2), "base_text": fmt_price(base["value"]),
+                     "base_date": str(bdate["value"])[:10] if bdate is not None and bdate.get("value") else None})
+        tr.add(["base_text"], base, "price_text")
+        used.append(base)
+        cap.append(f"From {fmt_price(base['value'])}" + (f" (close on {fmt_date(data['base_date'])})." if data["base_date"] else "."))
+    if has_moves:
+        n = _n(conf["value"]) if conf is not None and is_num(conf.get("value")) else "60"
+        cap.append(f"In {n} of 100 similar past cases the price reached at least this level at some point. Both can happen.")
+    caption = " ".join(cap) or "From similar past cases. Not a forecast."
     name = ctx.name(symbol)
-    # Owner 2026-12-24: no "reached in 60 of 100" line and no single-year range anywhere; "Accuracy N%" is enough.
-    caption = "From similar past cases. Not a forecast."
     lines = [f"{r['label']}: {r['value_text']}." + (f" {r['meaning']}." if r["meaning"] else "") for r in rows]
     text = f"Scores card for {name}:\n" + "\n".join(lines)
     a11y = f"Scores card for {name}. " + " ".join(lines)

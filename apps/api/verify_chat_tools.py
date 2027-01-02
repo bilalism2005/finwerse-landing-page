@@ -1201,40 +1201,66 @@ check("today's scores read fresh when SUCCESS or RATE_LIMITED, and old only when
 
 
 print("--- the scores card in Ask AI (owner 2026-12-23: the chat must show the model's scores, not say they are not ready)")
-from agent.tools import tool_probability, move_side, PROFIT_OVERRIDE_PTS  # noqa: E402
+from agent.tools import tool_probability  # noqa: E402
+from agent_testing.fakes import fake_close, LAST_TRADING_DAY  # noqa: E402
+from services.probability_levels import levels as _levels  # noqa: E402
 
 _env = ToolEnv(repo=FakeRepository(), clock=_clk)
 _env.repo.probability["SPLITCO"] = _env.repo.probability["RELIANCE"]     # SPLITCO is under a corporate-action review
 _rel, _infy, _tcs, _new, _split = (asyncio.run(tool_probability(_env, s)) for s in ("RELIANCE", "INFY", "TCS", "NEWCO", "SPLITCO"))
-check("the probability tool reads the stored scores card: top-half stock shows the rise row, bottom-half the fall row",
-      _rel.status == "fresh" and _rel.data["rows"]["short"]["side"] == "rise" and _infy.data["rows"]["short"]["side"] == "fall"
-      and _rel.data["rows"]["short"]["move_pct"] == 4.7 and _infy.data["rows"]["short"]["move_pct"] == 4.4 and _rel.as_of == "2026-12-18")
-check("... a bottom-half stock whose rise row came true 7+ points more often shows the rise (same override as the stock page)",
-      _tcs.data["rows"]["short"]["side"] == "rise" and PROFIT_OVERRIDE_PTS == 7)
-_base = {"mv_up_pct": 5.0, "mv_dn_pct": 5.0, "score_rank": 1500, "rank_total": 2000, "mv_dn_came_true": 52}
-check("... override boundary: a gap of exactly 7 overrides, 6 does not; the top half never shows the fall row; no move numbers, no row",
-      move_side({**_base, "mv_up_came_true": 59}) == "rise" and move_side({**_base, "mv_up_came_true": 58}) == "fall"
-      and move_side({**_base, "score_rank": 10, "mv_up_came_true": 30}) == "rise" and move_side({"score_rank": 1}) is None
-      and move_side({**_base, "score_rank": 1000, "mv_up_came_true": 40}) == "rise")
+_relb = fake_close(WORLD["RELIANCE"], LAST_TRADING_DAY)
+_rs = _rel.data["rows"]["short"]
+check("rule 72: the probability tool reads BOTH move lines for every period (no side choice), each with its own came-true number",
+      _rel.status == "fresh" and _rel.as_of == "2026-12-18" and all("side" not in r and "page_side" not in r for r in _rel.data["rows"].values())
+      and (_rs["up_pct"], _rs["up_came_true"], _rs["dn_pct"], _rs["dn_came_true"]) == (4.7, 58, 5.2, 53)
+      and (_infy.data["rows"]["short"]["up_pct"], _infy.data["rows"]["short"]["dn_pct"]) == (3.1, 4.4))
+check("... with the base price (the stored close on the score date) and both levels from the one shared level function",
+      _rel.data["base_close"] == _relb and _rel.data["base_date"] == "2026-12-18"
+      and (_rs["up_price"], _rs["dn_price"]) == _levels(_relb, 4.7, 5.2) and _rs["up_price"] > _relb > _rs["dn_price"])
+_gap = FakeRepository()
+_gap.no_close_days.add(("RELIANCE", LAST_TRADING_DAY))
+_ng = asyncio.run(tool_probability(ToolEnv(repo=_gap, clock=_clk), "RELIANCE"))
+check("... no candle on the score date: base_close, base_date and both levels are null, the percentages stay",
+      _ng.data["base_close"] is None and _ng.data["base_date"] is None and _ng.data["rows"]["short"]["up_price"] is None
+      and _ng.data["rows"]["short"]["dn_price"] is None and _ng.data["rows"]["short"]["up_pct"] == 4.7)
 check("... no stored rows -> missing (a labelled gap), and a stock under review shows none of its rows",
       _new.status == "missing" and _new.reason == "no_probability_rows" and _split.status == "under_review" and not _split.data)
+check("... the side-choice code is gone (move_side, move_side_why, SIDE_WHY, PROFIT_OVERRIDE_PTS) and no 'Shown because' text remains in agent/",
+      not any(hasattr(__import__("agent.tools", fromlist=["x"]), n) for n in ("move_side", "move_side_why", "SIDE_WHY", "PROFIT_OVERRIDE_PTS"))
+      and not any("Shown because" in open(os.path.join(HERE, "agent", fn), encoding="utf-8").read() or "page_side_why" in open(os.path.join(HERE, "agent", fn), encoding="utf-8").read()
+                  for fn in os.listdir(os.path.join(HERE, "agent")) if fn.endswith(".py")))
 
 evs, agent, deps = agent_run("u_none", "Tell me about Reliance")
 txt = text_of(evs)
 rec = last_rec(deps)
-check("an overview reads the scores card and shows it: ▲ rise row, its past accuracy, rank and (since the full card, 2026-12-23) the beat counts",
+_up_t = "\u20b9" + f"{_rs['up_price']:,.2f}"
+_dn_t = "\u20b9" + f"{_rs['dn_price']:,.2f}"
+check("an overview reads the scores card and shows BOTH lines per period (rule 72): ▲ Rose to level (+%) and ▼ Fell to level (−%), each right N of 100, rank, beat counts",
       "probability" in {t["tool"] for t in rec["tools_used"]} and "Scores card for Reliance Industries Limited" in txt
-      and "\u25b2 Short \u00b7 2 weeks: +4.7%" in txt and "Accuracy 58%" in txt and "Rank 120 of 2,000" in txt
-      and "Better than most stocks 56 in 100" in txt and "single years" not in txt)
+      and f"\u25b2 Rose to {_up_t} (+4.7%) \u00b7 right 58 of 100 times" in txt and f"\u25bc Fell to {_dn_t} (\u22125.2%) \u00b7 right 53 of 100 times" in txt
+      and "Rank 120 of 2,000" in txt and "Better than most stocks 56 in 100" in txt and "single years" not in txt and "Shown because" not in txt)
 _pc = next((b for b in last_rec(deps)["payload"]["blocks"] if b["title"] == "Scores card"), None)
-check("... the card is sent as a grid: each row's tile has period, direction, move, came-true count, rank and the two comparisons (owner 2026-12-23)",
+check("... the card is sent as a grid: each row's tile has period, BOTH lines (up, dn: level, %, came-true), rank and the two comparisons; the old one-side fields are null",
       _pc is not None and _pc["data"]["layout"] == "grid"
-      and _pc["data"]["rows"][0]["tile"] == {"period": "short", "dir": "up", "move_text": "+4.7%", "came_true": 58, "rank": 120, "total": 2000,
+      and _pc["data"]["rows"][0]["tile"] == {"period": "short", "dir": None, "move_text": None, "came_true": None,
+                                             "up": {"level_text": _up_t, "move_text": "+4.7%", "came_true": 58, "line": f"\u25b2 Rose to {_up_t} (+4.7%) \u00b7 right 58 of 100 times"},
+                                             "dn": {"level_text": _dn_t, "move_text": "\u22125.2%", "came_true": 53, "line": f"\u25bc Fell to {_dn_t} (\u22125.2%) \u00b7 right 53 of 100 times"},
+                                             "rank": 120, "total": 2000,
                                              "vs_most": {"side": "better", "n": 56, "avg": 50}, "vs_nifty": {"side": "better", "n": 47, "avg": 44}})
+check("... the caption is the rule 72d line with the base price first: 'From ₹X (close on 18 Dec 2026). In 60 of 100 ... Both can happen.'",
+      _pc["caption"] == "From \u20b9" + f"{_relb:,.2f}" + " (close on 18 Dec 2026). In 60 of 100 similar past cases the price reached at least this level at some point. Both can happen."
+      and _pc["data"]["base_close"] == _relb and _pc["data"]["base_date"] == "2026-12-18")
+_agG, _dpG, _ = make_agent(repo=_gap)
+_tG = text_of(run(collect(_agG, user_id="u_none", message="Tell me about Reliance", client_message_id="gap1")))
+_pG = next(b for b in last_rec(_dpG)["payload"]["blocks"] if b["title"] == "Scores card")
+check("... with no candle on the score date the card shows the percentages only and the caption drops its first sentence",
+      "\u25b2 Rose +4.7% \u00b7 right 58 of 100 times" in _tG and "\u25bc Fell \u22125.2% \u00b7 right 53 of 100 times" in _tG and "Rose to" not in _tG
+      and _pG["caption"] == "In 60 of 100 similar past cases the price reached at least this level at some point. Both can happen." and _pG["data"]["base_close"] is None)
 check("... and never says probability scores are not ready (the old 'not ready yet' line is gone)",
       "probability scores" not in txt.lower() and "not ready" not in txt.split("Chart patterns")[0].lower())
 evs, agent, deps = agent_run("u_none", "Tell me about Infosys")
-check("... a bottom-half stock shows the ▼ fall row", "\u25bc Short \u00b7 2 weeks: -4.4%" in text_of(evs) and "Accuracy 55%" in text_of(evs))
+check("... a bottom-half stock shows both lines too (no side choice)", "\u25bc Fell to" in text_of(evs) and "(\u22124.4%) \u00b7 right 55 of 100 times" in text_of(evs)
+      and "\u25b2 Rose to" in text_of(evs) and "(+3.1%) \u00b7 right 52 of 100 times" in text_of(evs))
 _deep = run(collect(make_agent()[0], user_id="u_none", message="Tell me about Infosys", client_message_id="dp", chip_intent=None))
 _intents = last_rec(deps)["payload"]["chip_intents"] if last_rec(deps).get("payload") else {}
 if "deeper" in _intents:
@@ -1266,10 +1292,8 @@ check("the asked-about side is read from the words: fall, rise, or neither / bot
       and _router_mod.card_side("Tell me about Reliance") is None and _router_mod.card_side("rise or fall chances") is None
       and _router_mod.card_cue("fall scores") and not _router_mod.card_cue("what happened last time it looked like this"))
 _fall = asyncio.run(tool_probability(ToolEnv(repo=FakeRepository(), clock=_clk), "RELIANCE", side="fall"))
-_rise = asyncio.run(tool_probability(ToolEnv(repo=FakeRepository(), clock=_clk), "INFY", side="rise"))
-check("... a top-half stock asked about falls shows its fall row; a bottom-half stock asked about rises shows its rise row (stored numbers)",
-      _fall.data["rows"]["short"]["side"] == "fall" and _fall.data["rows"]["short"]["move_pct"] == 5.2 and _fall.data["rows"]["short"]["came_true"] == 53
-      and _rise.data["rows"]["short"]["side"] == "rise" and _rise.data["rows"]["short"]["move_pct"] == 3.1)
+check("... rule 72: a side passed to the tool changes nothing (both lines are always read)",
+      _fall.data == asyncio.run(tool_probability(ToolEnv(repo=FakeRepository(), clock=_clk), "RELIANCE")).data)
 
 
 def _past_perf_router(req):
@@ -1284,9 +1308,11 @@ _agent, _deps, _ = make_agent(router_models=[ScriptedModel("fake-router", _past_
 run(collect(_agent, user_id="u_none", message="Tell me about Reliance", thread_id="fall1", client_message_id="f1"))
 _evs = run(collect(_agent, user_id="u_none", message="Tell me about the fall scores of this stock", thread_id="fall1", client_message_id="f2"))
 _txt = text_of(_evs)
-check("'Tell me about the fall scores of this stock' after Reliance: the scores card with the FALL row for each period, not 'past-results not available'",
+_ans = _txt.split("Scores card for")[0]
+check("'Tell me about the fall scores of this stock' after Reliance: the scores card with BOTH lines for each period (rule 72), the answer naming the fall first, not 'past-results not available'",
       "Past-results data is not available" not in _txt and "Scores card for Reliance Industries Limited" in _txt
-      and "\u25bc Short \u00b7 2 weeks: -5.2%" in _txt and "\u25bc Medium \u00b7 1.5 months: -8.8%" in _txt and "\u25b2" not in _txt)
+      and "(\u22125.2%) \u00b7 right 53 of 100 times" in _txt and "(\u22128.8%) \u00b7 right 53 of 100 times" in _txt and "(+4.7%) \u00b7 right 58 of 100 times" in _txt
+      and "fell to" in _ans and "rose to" in _ans and _ans.index("fell to") < _ans.index("rose to") and "Shown because" not in _txt)
 
 print("--- the stock in focus carries over to a follow-up that names no stock (owner screenshot 2026-12-23, logged turn: intents [])")
 
@@ -1306,15 +1332,17 @@ _ag, _dp, _ = make_agent(router_models=[_fr])
 run(collect(_ag, user_id="u_none", message="Tell me about Reliance", thread_id="focus1", client_message_id="fo1"))
 _e = run(collect(_ag, user_id="u_none", message="Tell me about the fall scores", thread_id="focus1", client_message_id="fo2"))
 _t = text_of(_e)
-check("'Tell me about the fall scores' after Reliance (router: no intents): Reliance's scores card with the FALL rows, not 'What would you like to know?'",
-      "Scores card for Reliance Industries Limited" in _t and "\u25bc Short \u00b7 2 weeks: -5.2%" in _t and "What would you like to know" not in _t
+check("'Tell me about the fall scores' after Reliance (router: no intents): Reliance's scores card with both lines, not 'What would you like to know?'",
+      "Scores card for Reliance Industries Limited" in _t and "(\u22125.2%) \u00b7 right 53 of 100 times" in _t and "What would you like to know" not in _t
       and last_rec(_dp)["stock_symbols"] == ["RELIANCE"])
-check("asking the fall side of a top-half stock says why the stock page shows the rise side",
-      "the stock page shows the rise side, because it ranks in the top half of today's stocks" in _t)
+check("rule 72: asking the fall side no longer adds a 'which side the stock page shows and why' sentence",
+      "the stock page shows" not in _t and "Shown because" not in _t)
 check("... and the router model is told which stock is in focus", any("Stock in focus (the last stock discussed): Reliance Industries Limited (RELIANCE)" in r.system for r in _fr.requests))
 _eT = run(collect(_ag, user_id="u_none", message="Tell me about TCS", thread_id="focus1", client_message_id="fo2b"))
-check("the fall side asked about Reliance does not carry to a new stock: TCS shows the stock page's own row (rise, +3.9%), not its fall row",
-      "+3.9%" in text_of(_eT) and "-4.0%" not in text_of(_eT) and last_rec(_dp)["stock_symbols"] == ["TCS"])
+_aT = text_of(_eT).split("Scores card for")[0]
+check("the fall side asked about Reliance does not carry to a new stock: TCS's answer names the rise first (both lines on the card)",
+      "(+3.9%)" in text_of(_eT) and "(\u22124.0%)" in text_of(_eT) and last_rec(_dp)["stock_symbols"] == ["TCS"]
+      and "rose to" in _aT and "fell to" in _aT and _aT.index("rose to") < _aT.index("fell to"))
 
 
 def _scores_router(req):
@@ -1367,8 +1395,10 @@ run(collect(_ag6, user_id="u_none", message="highest scores today", thread_id="r
 _p6 = last_rec(_dp6)["payload"]
 _rb = next(b for b in _p6["blocks"] if b["type"] == "ranked_list")
 _rows = [r for pb in _rb["data"]["periods"] for r in pb["rows"]]
-check("each listed stock with stored scores-card rows carries its move and came-true count; no duplicate heading, no footer line",
-      any(r.get("move") for r in _rows) and all((r["move"] is None) or (r["move"]["dir"] in ("up", "down") and r["move"]["move_text"]) for r in _rows)
+check("each listed stock with stored scores-card rows carries BOTH moves with their came-true counts (rule 72: '▲ +4.7% (58) · ▼ −5.2% (53)'); no duplicate heading, no footer line",
+      any(r.get("moves") for r in _rows) and all(r["move"] is None for r in _rows)
+      and all((r["moves"] is None) or (set(r["moves"]) == {"up", "dn"} and r["moves"]["up"]["dir"] == "up" and r["moves"]["dn"]["dir"] == "down") for r in _rows)
+      and "\u25b2 +4.7% (58) \u00b7 \u25bc \u22125.2% (53)" in _rb["text"]
       and _rb["data"]["heading"] == "" and "ordered by today's overall scores" not in _p6["prose"]["limits"])
 check("the deeper chip of a list is 'Top 2 in detail' (no plain 'Deeper analysis' that repeats the list)",
       "detail" in _p6["chip_intents"] and "deeper" not in _p6["chip_intents"])
@@ -1401,7 +1431,7 @@ _pc = next(b for b in last_rec(_dpF)["payload"]["blocks"] if b["title"] == "Scor
 _t0 = _pc["data"]["rows"][0]["tile"]
 check("the card is a grid whose Short tile carries the move, came-true, rank, vs most stocks and vs Nifty 50 (stored numbers)",
       _pc["data"]["layout"] == "grid" and _t0["vs_most"] == {"side": "better", "n": 56, "avg": 50} and _t0["vs_nifty"] == {"side": "better", "n": 47, "avg": 44}
-      and _t0["came_true"] == 58 and _t0["rank"] == 120)
+      and _t0["up"]["came_true"] == 58 and _t0["dn"]["came_true"] == 53 and _t0["rank"] == 120)
 _agI, _dpI, _ = make_agent()
 run(collect(_agI, user_id="u_none", message="Tell me about Infosys", thread_id="fi", client_message_id="fi1"))
 _ti = next(b for b in last_rec(_dpI)["payload"]["blocks"] if b["title"] == "Scores card")["data"]["rows"][0]["tile"]
@@ -1495,15 +1525,6 @@ check("a pattern-only question gets the stock's normal analysis with one line sa
       _tQ.count("Chart patterns are not built yet, so here is the normal analysis.") == 1 and "Scores card" in [b["title"] for b in last_rec(_dpQ)["payload"]["blocks"]]
       and "Chart patterns are not available yet." not in _tQ)
 
-print("--- the side rule per period, the same as apps/mobile/src/probability/lines.ts moveSide (owner 2026-12-25)")
-from agent import tools as _T  # noqa: E402
-_R = lambda tf, r, u, d: _T.move_side_why({"timeframe": tf, "score_rank": r, "rank_total": 2014, "mv_up_pct": 1, "mv_dn_pct": 1, "mv_up_came_true": u, "mv_dn_came_true": d})  # noqa: E731
-check("Reliance 24 Dec: 2 weeks rise (top half), 1.5 months fall (65 is 60%+ and higher), 6 months rise (not top 20%, rise 66 >= fall 53)",
-      [_R("short", 121, 58, 62)[0], _R("medium", 246, 58, 65)[0], _R("long", 603, 66, 53)[0]] == ["rise", "fall", "rise"])
-check("1.5 months with neither side 60%+ uses the 2-week rule; 6 months top 20% always rise; 6 months top half with a stronger fall shows the fall",
-      _R("medium", 246, 55, 59)[0] == "rise" and _R("medium", 1800, 55, 59)[0] == "fall" and _R("long", 300, 50, 60)[0] == "rise"
-      and _R("long", 603, 53, 60)[0] == "fall" and _R("short", 1800, 60, 53)[0] == "rise" and _R("short", 121, 50, 65)[0] == "rise")
-
 print("--- the router model names the listed company a name now is, code checks it (owner 2026-12-25: 'Cairn oil', 'Microsoft')")
 
 
@@ -1563,17 +1584,29 @@ def _say(msg, cid):
 
 _say("Tell me about Reliance", "cs1")
 _e2, _r2, _c2 = _say("fall scores", "cs2")
-check("2. 'fall scores' -> Reliance, fall rows", _r2["stock_symbols"] == ["RELIANCE"] and _c2 is not None and all(r["tile"]["dir"] == "down" for r in _c2["data"]["rows"]))
+def _fall_first(evs):
+    a = text_of(evs).split("Scores card for")[0]
+    return "fell to" in a and "rose to" in a and a.index("fell to") < a.index("rose to")
+
+
+def _both_tiles(card):
+    return all(r["tile"]["up"] and r["tile"]["dn"] and r["tile"]["dir"] is None for r in card["data"]["rows"])
+
+
+check("2. 'fall scores' -> Reliance, both lines on every row (rule 72), the answer names the fall first",
+      _r2["stock_symbols"] == ["RELIANCE"] and _c2 is not None and _both_tiles(_c2) and _fall_first(_e2))
 _e3, _r3, _c3 = _say("for 6 months?", "cs3")
 check("3. 'for 6 months?' -> Reliance, Long only, still the fall side",
       _r3["stock_symbols"] == ["RELIANCE"] and _c3 is not None and [r["tile"]["period"] for r in _c3["data"]["rows"]] == ["long"]
-      and _c3["data"]["rows"][0]["tile"]["dir"] == "down")
+      and _both_tiles(_c3) and _fall_first(_e3))
 _e4, _r4, _ = _say("compare with TCS", "cs4")
 check("4. 'compare with TCS' -> Reliance vs TCS, for the Long period in use",
       set(_r4["stock_symbols"]) == {"RELIANCE", "TCS"} and "compare" in _r4["intents"] and (_r4.get("horizon") or {}).get("buckets") == ["long"])
 _e5, _r5, _c5 = _say("and Infosys?", "cs5")
-check("5. 'and Infosys?' -> Infosys, Long, fall side kept",
-      _r5["stock_symbols"] == ["INFY"] and _c5 is not None and [r["tile"]["period"] for r in _c5["data"]["rows"]] == ["long"] and _c5["data"]["rows"][0]["tile"]["dir"] == "down")
+# Rule 72: the card no longer has a side, so only the answer's order could carry one; the compare turn in between stores no side
+# (entity_memory side None), so Infosys's answer names the rise first, with both lines on the card.
+check("5. 'and Infosys?' -> Infosys, Long, both lines on the card",
+      _r5["stock_symbols"] == ["INFY"] and _c5 is not None and [r["tile"]["period"] for r in _c5["data"]["rows"]] == ["long"] and _both_tiles(_c5))
 _e6, _r6, _c6 = _say("Tell me about TCS", "cs6")
 check("6. a full new request ('Tell me about TCS') starts fresh: all three periods, the stock page's own side",
       _r6["stock_symbols"] == ["TCS"] and _c6 is not None and len(_c6["data"]["rows"]) == 3 and (_r6.get("horizon") or {}).get("buckets") in (None, [], ["short", "medium", "long"]))

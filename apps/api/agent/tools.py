@@ -197,91 +197,41 @@ async def tool_scores(env: ToolEnv, symbol: str, **_: Any) -> ToolResult:
 
 
 # ------------------------------------------------------------------------------------ the scores card
-# The stock page's scores card (spec/capabilities/probability-scores.md rule 71 and "Which move row is shown"): ONE move row,
-# chosen by the day's rank (top half: the rise row; bottom half: the fall row), except that a bottom-half stock whose rise
-# row came true at least PROFIT_OVERRIDE_PTS more often than its fall row shows the rise. Must match
-# apps/mobile/src/probability/lines.ts (PROFIT_OVERRIDE_PTS) so the chat and the stock page show the same row.
-PROFIT_OVERRIDE_PTS = 7
+# The stock page's scores card (spec/capabilities/probability-scores.md rules 71-72): since 2027-01-02 BOTH move lines on every period
+# (rise first), each with its own came-true number and its price level from the score date's close. There is no side choice anywhere.
 
 
-MEDIUM_ACCURACY_BAR = 60      # 1.5 months: either side 60%+ -> the side with the higher accuracy (owner 2026-12-25)
-LONG_RISE_SHARE = 0.2         # 6 months: only the top fifth always shows the rise (owner 2026-12-25)
-# why the page shows its side, in words for the chat (codes stored as facts page_side_why_<period>)
-SIDE_WHY = {1: "it ranks in the top half of today's stocks",
-            2: "its rise reading came true clearly more often than its fall reading",
-            3: "it ranks in the bottom half of today's stocks",
-            4: "its rise reading came true more often, at 60 in 100 or more",
-            5: "its fall reading came true more often, at 60 in 100 or more",
-            6: "it ranks in the top fifth of today's stocks",
-            7: "its rise reading came true at least as often as its fall reading",
-            8: "its fall reading came true more often"}
-
-
-def move_side_why(row: Dict[str, Any]) -> Tuple[Optional[str], Optional[int]]:
-    """Which stored move row the scores card shows and why (a SIDE_WHY code), per period (owner 2026-12-25,
-    research/probability-p3/row-choice-by-period.md; must match apps/mobile/src/probability/lines.ts moveSide):
-    2 weeks: top half rise; bottom half fall unless the rise accuracy is 7+ points higher.
-    1.5 months: either accuracy 60%+ -> the higher one; otherwise the 2-week rule.
-    6 months: top 20% rise; everyone else fall unless the rise accuracy is equal or higher."""
-    if row.get("mv_up_pct") is None or row.get("mv_dn_pct") is None:
-        return None, None
+def card_row(row: Dict[str, Any], base_close: Optional[float] = None) -> Dict[str, Any]:
+    """One stored timeframe row reduced to what the scores card shows (a selection of stored numbers; the two levels come from the one
+    shared level function, services/probability_levels.py, the same one GET /stocks/{symbol}/probability uses)."""
+    from services.probability_levels import row_levels
     rank, total = row.get("score_rank"), row.get("rank_total")
-    has = rank is not None and total is not None and total > 0
-    share = rank / total if has else 0.0
-    up_c, dn_c = row.get("mv_up_came_true"), row.get("mv_dn_came_true")
-    both = up_c is not None and dn_c is not None
-
-    def half_rule() -> Tuple[str, int]:
-        if not (has and share > 0.5):
-            return "rise", 1
-        return ("rise", 2) if both and up_c - dn_c >= PROFIT_OVERRIDE_PTS else ("fall", 3)
-
-    tf = row.get("timeframe")
-    if tf == "medium":
-        if both and up_c != dn_c and max(up_c, dn_c) >= MEDIUM_ACCURACY_BAR:
-            return ("fall", 5) if dn_c > up_c else ("rise", 4)
-        return half_rule()
-    if tf == "long":
-        if not has or share <= LONG_RISE_SHARE:
-            return "rise", 6
-        return ("rise", 7) if both and up_c >= dn_c else ("fall", 8)
-    return half_rule()
-
-
-def move_side(row: Dict[str, Any]) -> Optional[str]:
-    """'rise' or 'fall': which stored move row the scores card shows; None when the row has no move numbers."""
-    return move_side_why(row)[0]
-
-
-def card_row(row: Dict[str, Any], side: Optional[str] = None) -> Dict[str, Any]:
-    """One stored timeframe row reduced to what the scores card shows (a selection of stored numbers, nothing computed). `side` ('rise' or
-    'fall') is set when the user asked about only that side; otherwise the stock page's rule chooses (move_side)."""
-    page, why = move_side_why(row)     # why: a SIDE_WHY code, said in the chat when the user asks for the other side
-    if side not in ("rise", "fall") or row.get("mv_up_pct") is None or row.get("mv_dn_pct") is None:
-        side = page
-    pre = "mv_up" if side == "rise" else "mv_dn"
-    rank, total = row.get("score_rank"), row.get("rank_total")
-    out = {"rank": rank, "total": total, "side": side, "page_side": page, "page_why": why,
+    out = {"rank": rank, "total": total,
            "beat_most": row.get("beats_most"), "beat_most_avg": row.get("beats_most_avg"),
            "beat_nifty": row.get("beat_nifty"), "beat_nifty_avg": row.get("beat_nifty_avg")}
-    if side:
-        out.update({"move_pct": row.get(f"{pre}_pct"), "move_conf": row.get("mv_conf") or 60, "came_true": row.get(f"{pre}_came_true"),
-                    "lowest_year": row.get(f"{pre}_lowest_year"), "highest_year": row.get(f"{pre}_highest_year")})
+    if row.get("mv_up_pct") is not None or row.get("mv_dn_pct") is not None:
+        lv = row_levels(base_close, row)
+        out.update({"move_conf": row.get("mv_conf") or 60,
+                    "up_pct": row.get("mv_up_pct"), "up_came_true": row.get("mv_up_came_true"), "up_price": lv["mv_up_price"],
+                    "dn_pct": row.get("mv_dn_pct"), "dn_came_true": row.get("mv_dn_came_true"), "dn_price": lv["mv_dn_price"]})
     return out
 
 
-async def tool_probability(env: ToolEnv, symbol: str, side: Optional[str] = None, **_: Any) -> ToolResult:
-    """The stock's latest scores-card rows from the daily probability stage (stock_probability_daily). Read only."""
+async def tool_probability(env: ToolEnv, symbol: str, **_: Any) -> ToolResult:
+    """The stock's latest scores-card rows from the daily probability stage (stock_probability_daily), with the base price (the stored
+    daily close on the score date) and both levels per period. Read only."""
+    from services.probability_levels import base_fields
     t0 = time.perf_counter()
     got, under_review = await asyncio.gather(_read(env.repo.probability_rows, symbol), _review_status(env, symbol))
     if not got or not got.get("rows"):
         return _result("probability", symbol, {}, "missing", None, "stock_probability_daily", t0, 2, reason="no_probability_rows")
     as_of = ist_date(got["score_date"])
-    rows = {r["timeframe"]: card_row(r, side) for r in got["rows"] if r.get("timeframe") in HORIZONS}
     if under_review:
         return _result("probability", symbol, {}, "under_review", as_of, "stock_probability_daily", t0, 2, reason="under_review")
+    base = base_fields(got.get("base_close"), as_of)
+    rows = {r["timeframe"]: card_row(r, base["base_close"]) for r in got["rows"] if r.get("timeframe") in HORIZONS}
     status = freshness_weekdays(env, as_of, config.STALE_SCORES_DAYS)
-    return _result("probability", symbol, {"score_date": as_of, "rows": rows}, status, as_of, "stock_probability_daily", t0, 2)
+    return _result("probability", symbol, {"score_date": as_of, **base, "rows": rows}, status, as_of, "stock_probability_daily", t0, 2)
 
 
 # ------------------------------------------------------------------------------------ indicators
@@ -597,7 +547,7 @@ async def run_step(env: ToolEnv, step: Dict[str, Any], user_id: str, fast: bool)
         if tool in UNAVAILABLE_REASONS:
             return await tool_unavailable(env, tool, symbol)
         return await TOOLS[tool](env, symbol=symbol, user_id=user_id, fast=fast, horizons=step.get("horizons"), trade_id=step.get("trade_id"),
-                                    compact=step.get("compact"), tag=step.get("tag"), extra_only=step.get("extra_only"), side=step.get("side"))
+                                    compact=step.get("compact"), tag=step.get("tag"), extra_only=step.get("extra_only"))
     except asyncio.TimeoutError:
         return _result(tool, symbol, {}, "error", None, "database", t0, reason="timeout")
     except Exception as e:   # noqa: BLE001  -- degrade, log the type only

@@ -413,7 +413,11 @@ class FakeRepository:
     def probability_rows(self, symbol):
         def go():
             rows = self.probability.get(symbol)
-            return {"score_date": LAST_TRADING_DAY, "rows": [dict(r) for r in rows]} if rows else None
+            if not rows:
+                return None
+            # rule 72b: the stored daily close on score_date (None on a data gap day)
+            base = fake_close(self.world[symbol], LAST_TRADING_DAY) if symbol in self.world and (symbol, LAST_TRADING_DAY) not in self.no_close_days else None
+            return {"score_date": LAST_TRADING_DAY, "base_close": base, "rows": [dict(r) for r in rows]}
         return self._run("probability_rows", go)
 
 
