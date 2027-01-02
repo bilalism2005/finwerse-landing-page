@@ -369,6 +369,8 @@ CREATE TABLE IF NOT EXISTS stock_probability_daily (
     -- rule 71 (2026-12-23, migration probability_move_models, additive)
     mv_conf smallint, mv_up_pct double precision, mv_up_came_true smallint, mv_up_lowest_year smallint, mv_up_highest_year smallint,
     mv_dn_pct double precision, mv_dn_came_true smallint, mv_dn_lowest_year smallint, mv_dn_highest_year smallint,
+    -- mv_up_pct and mv_dn_pct are both non-negative sizes (clamped at 0 by the stage); the price levels of rule 72
+    -- (2027-01-02) are derived at read time from stock_candles' close on score_date and are not stored (no DDL)
     PRIMARY KEY (stock_symbol, score_date, timeframe),
     CONSTRAINT stock_probability_daily_fifth_chk CHECK (score_fifth BETWEEN 1 AND 5 AND nifty_fifth BETWEEN 1 AND 5)
 );
