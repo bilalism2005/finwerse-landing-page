@@ -141,3 +141,30 @@ Medium 8/11 and 8/11; Long 9/11 and 11/11.
 
 With platform rule 2's bands (Red below 40) 83-90% of stocks are Red on this score, because it centres on 0. A score whose
 sign means something needs bands around 0 (owner decision).
+
+## Step 3: a scale where the ends stand out (`apps/api/training/technical_v4_scale.py`)
+
+Owner: "60 doesn't sound nice but 80+ does, and -80 as well." Same elements and points; the raw value is placed on the
+FIXED distribution of all 2016-2021 readings (not a ranking against the day's stocks): score = 200 x share of past
+readings at or below it - 100. So +80 and above = the top 10% of past readings, -80 and below = the bottom 10%. A 0-100
+version is (score + 100) / 2 and carries the same information.
+
+Held-out 2022-2026 (share / ended higher / median return / big fall at some point):
+
+| Score | Short | Medium | Long |
+|---|---|---|---|
+| -100 to -80 | 14% / 44.3 / -0.7% / 32.7 | 14% / 45.7 / -1.1% / 32.6 | 13% / 43.0 / -4.0% / 31.2 |
+| -80 to -40 | 24% / 47.4 / -0.4% / 30.4 | 24% / 49.8 / 0.0% / 28.7 | 24% / 49.8 / -0.1% / 25.1 |
+| -40 to 0 | 21% / 49.0 / -0.1% / 29.2 | 21% / 52.2 / +0.7% / 26.5 | 23% / 55.7 / +3.8% / 19.3 |
+| 0 to 40 | 18% / 50.0 / 0.0% / 27.6 | 18% / 52.6 / +0.8% / 25.2 | 23% / 57.5 / +5.8% / 15.0 |
+| 40 to 80 | 17% / 49.8 / 0.0% / 25.7 | 16% / 52.6 / +1.0% / 24.7 | 15% / 62.6 / +10.4% / 11.3 |
+| 80 to 100 | 8% / 50.1 / 0.0% / 25.6 | 7% / 52.4 / +1.0% / 25.5 | 2% / 57.6 / +7.1% / 10.4 |
+| all | 48.4 / -0.2% / 28.8 | 49.8 / 0.0% / 27.6 | 54.5 / +2.9% / 21.4 |
+
+Year by year 2016-2026, +80 and above against -80 and below: Short ended higher 7/11, fewer big falls 11/11; Medium 9/11
+and 8/11; Long 7/10 and 9/10.
+
+Reading: **-80 and below stands out at every period** (fewer rises, lower median, about a third hit a big fall). The top
+does not: at Short and Medium everything above 0 behaves about the same, and at Long the top group is best from +40 on,
+with +80 and above no better than +40 to +80 on 2022-2026 (it was on 2016-2021: 74.9 against 66.9 ended higher). These
+chart elements warn of trouble much better than they point to extra gains.
