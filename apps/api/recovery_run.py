@@ -8,6 +8,7 @@ Bypasses slow external fundamental and news API calls by reusing existing DB val
 Usage: venv\Scripts\python.exe recovery_run.py
 """
 
+import os
 import sys
 import logging
 import time
@@ -16,10 +17,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import pandas as pd
 
-sys.path.insert(0, r'c:\Users\bilal\OneDrive\Pictures\Screenshots\finwerse\apps\api')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from dotenv import load_dotenv
-load_dotenv(r'c:\Users\bilal\OneDrive\Pictures\Screenshots\finwerse\apps\api\.env')
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env'))
 
 from database import SessionLocal
 import models

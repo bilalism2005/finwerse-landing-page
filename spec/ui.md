@@ -206,7 +206,7 @@ No other token changes; no surface changed; the four anchor colours `#222831 #39
 
 Score-band colours (positive/warning/negative) therefore pass 4.5:1 on Canvas in both themes (dark 11.28 / 8.56 / 6.31; light 4.55 / 4.53 / 4.51). Light margins on positive/warning/negative are thin (0.01-0.05 over the floor) — do not lighten them.
 
-**Verification:** `code-generator` runs the script at `C:\Users\bilal\AppData\Local\Temp\claude\8ede9261f0cdc3b1\b101cf4a-dacd-4fd4-8020-389b834f7d30\scratchpad\contrast.js` (or re-creates it from the formula) after applying the change; it must exit 0. Figures above were computed by hand, not by running that script (no shell was available when this was written) — a script mismatch of more than 0.05 on any cell means the table here is wrong, not the script; fix the table. Header comments in `tokens.ts` and `score-band.ts` that quote old values (e.g. "3.87:1") must be updated to match.
+**Verification:** `code-generator` runs the script at the session scratchpad (`contrast.js`) (or re-creates it from the formula) after applying the change; it must exit 0. Figures above were computed by hand, not by running that script (no shell was available when this was written) — a script mismatch of more than 0.05 on any cell means the table here is wrong, not the script; fix the table. Header comments in `tokens.ts` and `score-band.ts` that quote old values (e.g. "3.87:1") must be updated to match.
 
 ### Theme mechanism (architecture)
 

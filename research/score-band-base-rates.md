@@ -333,7 +333,7 @@ Even at N = 2,687 (30-day Green) the interval is about +-3.6 pp (cluster-adjuste
 
 ## 15. Where the scripts and results are
 
-All in `C:\Users\bilal\AppData\Local\Temp\claude\s\417058692333\scratchpad\study_bands\` (outside the repo, nothing committed):
+All in the session scratchpad (`study_bands\`) (outside the repo, nothing committed):
 
 | File | Purpose |
 |---|---|

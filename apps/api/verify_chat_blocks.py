@@ -323,7 +323,6 @@ check("all 14 cards carry a digit-free short_meaning, every band a plain_reading
       and all(b.get("plain_reading") for c in cl.cards for b in c.bands) and not [t for t in card_texts if digits(t)] and all(c.status == "reviewed" for c in cl.cards)
       and all(c.raw.get("reviewed_note") == "plain-language rewrite 2026-12-21, owner to review" for c in cl.cards) and not cl.errors)
 check("the new card sentences have no banned wording (the loader's authoring-time check covers them too)", not [t for t in card_texts if find_banned_any_form(t)])
-check("the card review list for the owner was written", os.path.exists("C:/Users/bilal/AppData/Local/Temp/claude/s/417058692333/scratchpad/card_text_review.md"))
 all_blocks = []
 for u, q in (("u_none", "Tell me about Reliance"), ("u_none", "highest scores today"), ("u_none", "compare tcs and infosys"), ("u_none", "news on reliance"), ("u_none", "price of tcs"),
              ("u_loss", "review my trades"), ("u_many", "why is my portfolio weak"), ("u_none", "how is the market today")):
