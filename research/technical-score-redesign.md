@@ -168,3 +168,23 @@ Reading: **-80 and below stands out at every period** (fewer rises, lower median
 does not: at Short and Medium everything above 0 behaves about the same, and at Long the top group is best from +40 on,
 with +80 and above no better than +40 to +80 on 2022-2026 (it was on 2016-2021: 74.9 against 66.9 ended higher). These
 chart elements warn of trouble much better than they point to extra gains.
+
+## Step 4: upside chart setups (`apps/api/training/technical_upside_study.py`)
+
+Ten yes/no setups of the stock's own chart (breakout to a 55-day high on 1.5x volume, near the 52-week high after a tight
+60-day range, fresh golden cross, Bollinger squeeze broken upward, trend lined up on daily/weekly/monthly with weekly ADX
+25+, dip below daily RSI 40 in an uptrend, fresh monthly MACD cross-up, weekly RSI 55-70 and rising, bull flag, cup). A setup
+was added only if on 2016-2021 it lifted both "ended higher" and "big rise" by 2+ points (Short: 2 setups, Medium: none,
+Long: 6).
+
+Held-out 2022-2026, setups alone (ended higher / median return, against all cases 48.4 / 49.8 / 54.5): most setups sit within
+about 2 points of all cases at Short and Medium. The clearest at Long: near the high after a tight range 65.6 / +7.9%
+(but big falls 21.5, about average), trend lined up 58.7 / +6.8% with big falls 15.6, fresh monthly MACD cross-up 56.7 / +4.6%.
+Breakouts on volume did not stand out (Short 48.8).
+
+Score +80 and above, held out, before / after adding the setups: Short 50.1 / 50.9 ended higher, Medium 52.4 / 52.4
+(nothing added), Long 57.6 / 59.7 (2.2% / 2.6% of cases). The -80 and below group is unchanged.
+
+Conclusion: classic upside setups lift the top by about 1-2 points at most. On this data, chart readings warn of trouble
+(fewer rises, lower median, about a third hit a big fall) far better than they point to extra gains; the top end stays
+close to "fewer big falls than usual", except at Long where +40 and above is followed by clearly more rises.
